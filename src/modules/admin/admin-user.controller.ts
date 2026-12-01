@@ -64,15 +64,6 @@ export class AdminUserController {
     return ApiResponse.created(created);
   }
 
-  @Get(':userId')
-  @Permissions(Permission.USER_MANAGE)
-  @ApiOperation({ summary: 'Get single user detail by UUID' })
-  @ApiOkResource(AdminUserRowDto, { description: 'User account details.' })
-  async getUser(@Param('userId', new ParseUUIDPipe({ version: '7' })) userId: string) {
-    const user = await this.adminUserService.getUserById(userId);
-    return ApiResponse.ok(user);
-  }
-
   @Patch(':userId/role')
   @Permissions(Permission.USER_GRANT_ROLE)
   @ApiOperation({ summary: 'Update system role of a user' })

@@ -32,7 +32,7 @@ import { AttemptPresenter } from '../presenters/attempt.presenter';
 import { StartAttemptDto, ListMyAttemptsQueryDto, SubmitAnswerDto } from '../../dto/request';
 import {
   AttemptResponseDto,
-  AttemptListResponseDto,
+  AttemptSummaryResponseDto,
   SubmitAnswerResponseDto,
   AbandonAttemptResponseDto,
   CompleteAttemptResponseDto,
@@ -399,7 +399,7 @@ export class AttemptController {
     description:
       'Returns a cursor-paginated list of attempts for the authenticated user. Supports filtering by status, quiz, category, tag, and date range.',
   })
-  @ApiOkResourceList(AttemptListResponseDto, 'cursor', { description: 'Attempts returned' })
+  @ApiOkResourceList(AttemptSummaryResponseDto, 'cursor', { description: 'Attempts returned' })
   @ApiBadRequestResponse({
     description: 'Query parameters failed validation',
     type: ProblemDetailDto,
@@ -422,23 +422,6 @@ export class AttemptController {
       sortBy: query.sortBy,
     });
     return this.presenter.listMyAttempts(result);
-  }
-
-  @Get('users/me/attempts/stats')
-  @ApiAuth()
-  @ApiOperation({
-    summary: 'Get my attempt statistics',
-    description:
-      'Returns aggregated statistics for the authenticated user, including total attempts, average score, total time spent, and favorite category/tag.',
-  })
-  @ApiOkResource(UserAttemptStatsResponseDto, { description: 'Attempt statistics returned' })
-  @ApiInternalServerErrorResponse({
-    type: ProblemDetailDto,
-    example: getMyAttemptStatsInternalErrorExample,
-  })
-  async getMyAttemptStats(@CurrentUser() user: JwtPayload) {
-    const result = await this.attemptApplicationService.getMyAttemptStats(user);
-    return this.presenter.getMyAttemptStats(result);
   }
 
   @Get('attempts/:attemptId/answers')
@@ -482,53 +465,6 @@ export class AttemptController {
   ) {
     const result = await this.attemptApplicationService.getAttemptAnswers(attemptId, user);
     return this.presenter.getAttemptAnswers(result);
-  }
-
-  @Get('attempts/:attemptId/analytics')
-  @ApiAuth()
-  @ApiOperation({
-    summary: 'Get attempt analytics',
-    description:
-      'Returns detailed analytics for a completed attempt, including score, accuracy, percentile rank, and time spent. ' +
-      'Analytics are only available for completed attempts.',
-  })
-  @ApiParam({
-    name: 'attemptId',
-    description: 'Attempt identifier',
-    format: 'uuid',
-    example: '550e8400-e29b-71d4-a716-446655440099',
-  })
-  @ApiOkResource(AttemptAnalyticsResponseDto, { description: 'Analytics returned' })
-  @ApiForbiddenResponse({
-    description: 'Authenticated user does not own this attempt',
-    type: ProblemDetailDto,
-    example: getAttemptAnalyticsForbiddenExample,
-  })
-  @ApiNotFoundResponse({
-    description: 'Quiz attempt not found',
-    type: ProblemDetailDto,
-    example: getAttemptAnalyticsNotFoundExample,
-  })
-  @ApiBadRequestResponse({
-    description: 'Path param is not a valid UUID',
-    type: ProblemDetailDto,
-    example: getAttemptAnalyticsBadRequestExample,
-  })
-  @ApiUnprocessableEntityResponse({
-    description: 'Analytics are only available for completed attempts',
-    type: ProblemDetailDto,
-    example: getAttemptAnalyticsUnprocessableExample,
-  })
-  @ApiInternalServerErrorResponse({
-    type: ProblemDetailDto,
-    example: getAttemptAnalyticsInternalErrorExample,
-  })
-  async getAttemptAnalytics(
-    @Param('attemptId', new ParseUUIDPipe({ version: '7' })) attemptId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    const result = await this.attemptApplicationService.getAttemptAnalytics(attemptId, user);
-    return this.presenter.getAttemptAnalytics(result);
   }
 
   @Get('attempts/:attemptId/review')

@@ -140,25 +140,6 @@ export class AchievementController {
     return this.presenter.getPublicAchievementProfile(result);
   }
 
-  @Get('/users/me/badges/:badgeId/progress')
-  @UseGuards(JwtGuard)
-  @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getMyBadgeProgress })
-  @ApiAuth()
-  @ApiOperation({
-    operationId: 'getMyBadgeProgress',
-    summary: "Get the authenticated user's progress toward a badge",
-  })
-  @ApiParam({ name: 'badgeId', format: 'uuid' })
-  @ApiOkResource(BadgeProgressResponseDto, { description: 'Badge progress returned' })
-  @ApiNotFound('Badge not found')
-  async getMyBadgeProgress(
-    @CurrentUser('sub') userId: string,
-    @Param('badgeId', new ParseUUIDPipe({ version: '7' })) badgeId: string,
-  ) {
-    const result = await this.achievementApplicationService.getMyBadgeProgress(userId, badgeId);
-    return this.presenter.getMyBadgeProgress(result);
-  }
-
   @Get('/users/me/achievements/history')
   @UseGuards(JwtGuard)
   @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getMyAchievementHistory })
@@ -190,19 +171,4 @@ export class AchievementController {
     return this.presenter.getMyAchievementHistory(items);
   }
 
-  @Get('/users/me/badges/analytics')
-  @UseGuards(JwtGuard)
-  @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getMyBadgeAnalytics })
-  @ApiAuth()
-  @ApiOperation({
-    operationId: 'getMyBadgeAnalytics',
-    summary: "Get the authenticated user's badge analytics",
-  })
-  @ApiOkResource(UserBadgeAnalyticsResponseDto, {
-    description: 'Badge analytics returned',
-  })
-  async getMyBadgeAnalytics(@CurrentUser('sub') userId: string) {
-    const result = await this.achievementApplicationService.getMyBadgeAnalytics(userId);
-    return this.presenter.getMyBadgeAnalytics(result);
-  }
 }

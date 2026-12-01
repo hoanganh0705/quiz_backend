@@ -1,10 +1,16 @@
-import { Inject, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import type { OAuthAccountRepositoryPort } from './ports/oauth-account-repository.port';
 import { OAUTH_ACCOUNT_REPOSITORY_PORT } from './ports/oauth-account-repository.port';
 import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from '../ports/user-repository.port';
 import { deriveOAuthUsername } from './utils/derive-oauth-username';
-import type { OAuthProvider } from './oauth.types';
+import type { OAuthAccountRecord, OAuthProvider } from './oauth.types';
 import type { OutboxPort } from '../ports/outbox.port';
 import { OUTBOX_PORT } from '../ports/outbox.port';
 import type { UserRole } from '@/common/types/user-role.type';
@@ -117,5 +123,71 @@ export class OAuthAccountLinker {
       username: result.username,
     });
     return result;
+  }
+
+  async listByUserId(userId: string): Promise<OAuthAccountRecord[]> {
+    return this.oauthAccountRepository.findByUserId(userId);
+  }
+
+  async linkToAuthenticatedUser(params: {
+    userId: string;
+    provider: OAuthProvider;
+    providerUserId: string;
+  }): Promise<OAuthAccountRecord> {
+    const existingByProvider = await this.oauthAccountRepository.findByProviderAndProviderUserId(
+      params.provider,
+      params.providerUserId,
+    );
+
+    if (existingByProvider) {
+      if (existingByProvider.userId !== params.userId) {
+        throw new ConflictException(
+          'This social account is already linked to another QuizHub user',
+        );
+      }
+      return existingByProvider;
+    }
+
+    const userAccounts = await this.oauthAccountRepository.findByUserId(params.userId);
+    const sameProvider = userAccounts.find((account) => account.provider === params.provider);
+    if (sameProvider) {
+      return sameProvider;
+    }
+
+    const record = await this.oauthAccountRepository.linkOAuthAccountToExistingUser(params);
+    this.logger.info({
+      event: 'oauth_account_linked',
+      userId: params.userId,
+      provider: params.provider,
+      providerUserId: params.providerUserId,
+    });
+    return record;
+  }
+
+  async unlinkFromAuthenticatedUser(params: {
+    userId: string;
+    provider: OAuthProvider;
+  }): Promise<void> {
+    const credentials = await this.userRepository.findActiveUserCredentialsById(params.userId);
+    if (!credentials) {
+      throw new NotFoundException('User account not found');
+    }
+
+    if (credentials.passwordHash === '__OAUTH_NO_PASSWORD__') {
+      throw new BadRequestException(
+        'Set a password on your account before disconnecting your only social sign-in method',
+      );
+    }
+
+    const deleted = await this.oauthAccountRepository.deleteByUserIdAndProvider(params);
+    if (!deleted) {
+      throw new NotFoundException('Linked social account not found');
+    }
+
+    this.logger.info({
+      event: 'oauth_account_unlinked',
+      userId: params.userId,
+      provider: params.provider,
+    });
   }
 }

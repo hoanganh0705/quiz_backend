@@ -201,12 +201,20 @@ export class ReviewService {
     cursor?: import('./ports').ReviewListCursor | null,
     rating?: number,
     sort?: import('./ports').ReviewSort,
+    viewerId?: string | null,
   ) {
     const quiz = await this.quizRepository.getActiveQuizRecordById(quizId);
     if (!quiz || !ReviewAuthorizationPolicy.isVisibleToReviewers(quiz)) {
       throw new ReviewNotFoundError(REVIEW_QUIZ_NOT_FOUND_MESSAGE);
     }
-    return this.reviewRepository.listReviewsByQuiz({ quizId, limit, cursor, rating, sort });
+    return this.reviewRepository.listReviewsByQuiz({
+      quizId,
+      limit,
+      cursor,
+      rating,
+      sort,
+      ...(viewerId !== undefined ? { viewerId } : {}),
+    });
   }
 
   async listUserReviews(

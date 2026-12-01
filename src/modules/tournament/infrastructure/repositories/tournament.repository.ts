@@ -57,6 +57,7 @@ export class TournamentRepository implements TournamentRepositoryPort {
     limit: number;
     cursor?: TournamentCursorPayload | null;
     filters?: TournamentListFilters;
+    nowIso?: string;
   }): Promise<TournamentRow[]> {
     return this.crud.listTournaments(params);
   }

@@ -10,7 +10,7 @@ export class InstanceCountdownSchedulerService {
 
   static get CRON_EXPRESSION(): string {
     return (
-      process.env['INSTANCE_COUNTDOWN_CRON_OVERRIDE']?.trim() || CronExpression.EVERY_5_SECONDS
+      process.env['INSTANCE_COUNTDOWN_CRON_OVERRIDE']?.trim() || CronExpression.EVERY_SECOND
     );
   }
 

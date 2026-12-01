@@ -65,6 +65,11 @@ import { CheckUsernameResponseDto } from '../../dto/response/check-username-resp
 import { DeleteAccountDto } from '../../dto/request/delete-account.dto';
 import { DeleteAccountResponseDto } from '../../dto/response/delete-account-response.dto';
 import { GoogleLoginDto } from '../../dto/request/google-login.dto';
+import {
+  OAuthAccountListResponseDto,
+  OAuthLinkedAccountDto,
+  UnlinkOAuthAccountResponseDto,
+} from '../../dto/response/oauth-accounts.dto';
 import { AuthPresenter } from '../presenters/auth.presenter';
 import { AUTH_THROTTLE } from '../../config/throttle.constants';
 // All endpoints now use @ApiOkResource / @ApiCreatedResource with the
@@ -334,6 +339,51 @@ export class AuthController {
     return this.presenter.googleLogin(loginResult.response);
   }
 
+  @Get('oauth/accounts')
+  @ApiAuth()
+  @ApiOperation({ summary: 'List linked social OAuth accounts for the current user' })
+  @ApiOkResource(OAuthAccountListResponseDto, { description: 'Linked OAuth accounts returned' })
+  @ApiUnauthorized()
+  @ApiInternalError()
+  async listOAuthAccounts(@CurrentUser('sub') userId: string) {
+    const result = await this.authApplicationService.listOAuthAccounts(userId);
+    return this.presenter.listOAuthAccounts(result);
+  }
+
+  @Post('oauth/google/link')
+  @ApiAuth()
+  @Throttle({ default: AUTH_THROTTLE.googleLogin })
+  @ApiOperation({ summary: 'Link a verified Google account to the currently signed-in user' })
+  @ApiOkResource(OAuthLinkedAccountDto, { description: 'Google account linked' })
+  @ApiBadRequest()
+  @ApiUnauthorized()
+  @ApiConflict()
+  @ApiTooManyRequests()
+  @ApiInternalError()
+  async linkGoogleAccount(
+    @CurrentUser('sub') userId: string,
+    @Body() googleLoginDto: GoogleLoginDto,
+  ) {
+    const result = await this.authApplicationService.linkGoogleAccount(
+      userId,
+      googleLoginDto.idToken,
+    );
+    return this.presenter.linkGoogleAccount(result);
+  }
+
+  @Delete('oauth/google')
+  @ApiAuth()
+  @ApiOperation({ summary: 'Disconnect the linked Google account from the current user' })
+  @ApiOkResource(UnlinkOAuthAccountResponseDto, { description: 'Google account unlinked' })
+  @ApiBadRequest()
+  @ApiUnauthorized()
+  @ApiNotFound()
+  @ApiInternalError()
+  async unlinkGoogleAccount(@CurrentUser('sub') userId: string) {
+    const result = await this.authApplicationService.unlinkGoogleAccount(userId);
+    return this.presenter.unlinkGoogleAccount(result);
+  }
+
   @Public()
   @Throttle({ default: AUTH_THROTTLE.refreshToken })
   @ApiCookieParam('refreshToken', {
@@ -359,8 +409,11 @@ export class AuthController {
     @RefreshToken({ required: true }) refreshToken: string,
     @RequestContext() context: AuthRequestContext,
   ) {
-    const refreshResult: { response: RefreshTokenResponseDto; refreshToken: string; rememberMe?: boolean } =
-      await this.authApplicationService.refreshToken(refreshToken, context.session);
+    const refreshResult: {
+      response: RefreshTokenResponseDto;
+      refreshToken: string;
+      rememberMe?: boolean;
+    } = await this.authApplicationService.refreshToken(refreshToken, context.session);
     context.setRefreshToken(refreshResult.refreshToken, refreshResult.rememberMe);
     return this.presenter.refreshToken(refreshResult.response);
   }

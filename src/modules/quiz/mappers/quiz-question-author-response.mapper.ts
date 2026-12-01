@@ -1,9 +1,23 @@
+import type { QuizQuestionType } from '../dto/request/create-quiz-question.dto';
 import type { QuizQuestionJoinRow } from '../domain/ports/quiz-question-repository.port';
 import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
 import {
   hydrateQuestions,
   type HydratedQuizQuestion,
 } from '../infrastructure/repositories/hydrators/quiz-question.hydrator';
+
+function deriveQuestionType(
+  options: readonly { value: string; isCorrect: boolean }[],
+): QuizQuestionType {
+  if (options.length === 2) {
+    const normalized = new Set(options.map((o) => o.value.trim().toLowerCase()));
+    if (normalized.has('true') && normalized.has('false')) {
+      return 'true_false';
+    }
+  }
+  const correctCount = options.filter((o) => o.isCorrect).length;
+  return correctCount > 1 ? 'multiple_choice' : 'single_choice';
+}
 
 /**
  * Pure stateless mapper — no DI needed.
@@ -36,6 +50,7 @@ export class QuizQuestionAuthorResponseMapper {
       imageUrl: question.imageUrl,
       createdAt: question.createdAt,
       updatedAt: question.updatedAt,
+      questionType: deriveQuestionType(question.answerOptions),
       answerOptions: question.answerOptions.map((option) => ({
         optionId: option.optionId,
         position: option.position,

@@ -137,6 +137,25 @@ export class InstanceClosedEvent {
   }
 }
 
+export type InstanceFinishReason = 'all_players_finished' | 'timeout' | 'host_ended';
+
+export class InstanceFinishedEvent {
+  constructor(
+    public readonly instanceId: string,
+    public readonly reason: InstanceFinishReason,
+    public readonly nowIso: string,
+    public readonly hostUserId?: string,
+  ) {}
+
+  get eventType(): 'instance.finished' {
+    return 'instance.finished';
+  }
+
+  get timestamp(): Date {
+    return new Date(this.nowIso);
+  }
+}
+
 export class CountdownStartedEvent {
   constructor(
     public readonly instanceId: string,
@@ -216,6 +235,7 @@ export type InstanceDomainEvent =
   | PlayerAnsweredEvent
   | InstanceStartedEvent
   | InstanceClosedEvent
+  | InstanceFinishedEvent
   | CountdownStartedEvent
   | CountdownCancelledEvent
   | CountdownCompletedEvent;

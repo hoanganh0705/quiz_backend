@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { COMMENTS_DEFAULT_PAGE_LIMIT, COMMENTS_MAX_PAGE_LIMIT } from '../../domain/constants';
 
@@ -35,4 +35,12 @@ export class ListCommentsQueryDto {
   @Min(1)
   @Max(COMMENTS_MAX_PAGE_LIMIT)
   limit?: number;
+
+  @ApiPropertyOptional({
+    description: 'Parent comment ID to list paginated replies for a thread',
+    format: 'uuid',
+  })
+  @IsOptional()
+  @IsUUID()
+  parentId?: string;
 }

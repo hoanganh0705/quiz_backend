@@ -13,6 +13,7 @@ import {
 import type {
   CreateQuizQuestionCommand,
   CreateQuizQuestionsCommand,
+  UpdateQuizQuestionCommand,
 } from '../types/quiz-question.commands';
 import { QuizValidationError, QuizNotFoundError, QuizConflictError } from '../errors';
 import { QuizPolicy } from '../policies/quiz.policy';
@@ -247,5 +248,83 @@ export class QuizQuestionService {
     });
 
     return { questions: createdQuestions, rowResults };
+  }
+
+  async updateQuizQuestion(
+    quizId: string,
+    quizVersionId: string,
+    questionId: string,
+    user: JwtPayload,
+    command: UpdateQuizQuestionCommand,
+  ): Promise<QuizQuestionJoinRow[]> {
+    await this.assertCanCreateQuestions(quizId, quizVersionId, user);
+
+    const existingRows = await this.quizQuestionRepository.getQuestionById(questionId);
+    if (existingRows.length === 0 || existingRows[0].quizVersionId !== quizVersionId) {
+      throw new QuizNotFoundError('Quiz question not found');
+    }
+
+    const nowIso = new Date().toISOString();
+    const questionText = command.questionText.trim();
+    const imageUrl = normalizeNullableText(command.imageUrl) ?? null;
+    this.assertValidAnswerOptions(command.answerOptions);
+
+    const updated = await this.quizQuestionRepository.updateQuestionWithOptions({
+      questionId,
+      questionText,
+      imageUrl,
+      updatedAt: nowIso,
+      answerOptions: command.answerOptions.map((option) => ({
+        position: option.position,
+        value: option.value.trim(),
+        isCorrect: option.isCorrect,
+        createdAt: nowIso,
+      })),
+    });
+
+    if (!updated) {
+      throw new QuizNotFoundError('Quiz question not found');
+    }
+
+    const rows = await this.quizQuestionRepository.getQuestionById(questionId);
+    if (rows.length === 0) {
+      throw new QuizNotFoundError('Quiz question not found');
+    }
+
+    this.logger.info({
+      event: 'quiz_question_updated',
+      questionId,
+      quizVersionId,
+      userId: user.sub,
+    });
+
+    return rows;
+  }
+
+  async deleteQuizQuestion(
+    quizId: string,
+    quizVersionId: string,
+    questionId: string,
+    user: JwtPayload,
+  ): Promise<void> {
+    await this.assertCanCreateQuestions(quizId, quizVersionId, user);
+
+    const nowIso = new Date().toISOString();
+    const deleted = await this.quizQuestionRepository.deleteQuestionAndReindex({
+      quizVersionId,
+      questionId,
+      nowIso,
+    });
+
+    if (!deleted) {
+      throw new QuizNotFoundError('Quiz question not found');
+    }
+
+    this.logger.info({
+      event: 'quiz_question_deleted',
+      questionId,
+      quizVersionId,
+      userId: user.sub,
+    });
   }
 }

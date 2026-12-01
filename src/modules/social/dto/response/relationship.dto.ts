@@ -10,12 +10,6 @@ export class RelationshipStatusDto {
   })
   hasPendingRequest!: boolean;
 
-  @ApiProperty({ description: 'Whether the viewed user follows the current user', example: false })
-  isFollower!: boolean;
-
-  @ApiProperty({ description: 'Whether the current user follows the viewed user', example: true })
-  isFollowing!: boolean;
-
   @ApiProperty({
     description: 'Whether the current user has blocked the viewed user',
     example: false,
@@ -27,4 +21,18 @@ export class RelationshipStatusDto {
     example: false,
   })
   isBlockedBy!: boolean;
+}
+
+export class SocialCountsDto {
+  @ApiProperty({ description: 'Number of mutual friends', example: 12 })
+  friendCount!: number;
+
+  @ApiProperty({ description: 'Number of followers (deprecated, always 0)', example: 0 })
+  followerCount!: number;
+
+  @ApiProperty({
+    description: 'Number of accounts the user is following (deprecated, always 0)',
+    example: 0,
+  })
+  followingCount!: number;
 }

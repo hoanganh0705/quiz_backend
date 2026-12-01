@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { QUIZ_QUESTION_TYPES, type QuizQuestionType } from '../request/create-quiz-question.dto';
 import { QuizAnswerOptionAuthorDto } from './quiz-answer-option-author.dto';
 
 /**
@@ -50,6 +51,13 @@ export class QuizQuestionAuthorDto {
     example: '2026-07-13 09:11:05.026+00',
   })
   updatedAt!: string;
+
+  @ApiPropertyOptional({
+    description: 'Question interaction type',
+    enum: QUIZ_QUESTION_TYPES,
+    example: 'single_choice',
+  })
+  questionType?: QuizQuestionType;
 
   @ApiProperty({
     description: 'Answer options (includes `isCorrect` flag — author view)',

@@ -5,6 +5,7 @@ import type { AttemptDomainEventBusPort } from '@/modules/attempt/domain/events/
 import { AttemptCompletedEvent } from '@/modules/attempt/domain/events/attempt-domain.events';
 import {
   INSTANCE_DOMAIN_EVENT_BUS,
+  InstanceFinishedEvent,
   PlayerAttemptStartedEvent,
   PlayerXpEarnedEvent,
   PlayerFinishedEvent,
@@ -12,20 +13,18 @@ import {
 import type { InstanceDomainEventBusPort } from '../../domain/events';
 import { QUIZ_INSTANCE_REPOSITORY_PORT } from '../ports';
 import type { QuizInstanceRepositoryPort } from '../ports';
-import {
-  assertInstancePlayerTransition,
-  assertPlayerFinishedHasAttempt,
-} from '../instance-transitions';
+import { InstanceOptimisticLockError } from '../errors';
 
 /**
- * Subscribes to Attempt domain events to keep instance player state in sync.
+ * Subscribes to Attempt domain events to keep instance player & battle state in sync.
  *
  * Handles:
- * - AttemptStartedEvent  → links attemptId, sets status to 'playing',
- *                          emits PlayerAttemptStartedEvent
- * - AttemptCompletedEvent → looks up attempt context (contextType/contextRefId),
- *                          sets status to 'finished', emits PlayerFinishedEvent
- *                          and PlayerXpEarnedEvent (authoritative xpEarned from the attempt)
+ * - AttemptStartedEvent   → links attemptId, sets player status to 'playing',
+ *                           emits PlayerAttemptStartedEvent
+ * - AttemptCompletedEvent → links attemptId if needed, sets player status to 'finished',
+ *                           emits PlayerFinishedEvent + PlayerXpEarnedEvent, and
+ *                           automatically transitions the instance to 'finished' once
+ *                           all active (non-disconnected) players have finished.
  *
  * Registered in InstanceModule.onModuleInit.
  */
@@ -66,8 +65,6 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
   }
 
   private handleAttemptStarted(event: unknown): void {
-    // AttemptStartedEvent carries contextType/contextRefId — check these properties exist
-    // before accessing them to avoid TS errors on the plain object from the event bus.
     if (
       typeof event === 'object' &&
       event !== null &&
@@ -86,7 +83,9 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
         userId: string;
         quizVersionId: string;
       };
-      if (e.contextType === 'instance' && e.contextRefId) {
+      // Support both explicit 'instance' contextType and 'solo' carrying an instance UUID
+      // in contextRefId (compatible with Postgres quiz_context_type enum ['solo', 'tournament']).
+      if ((e.contextType === 'instance' || e.contextType === 'solo') && e.contextRefId) {
         void this.linkAttemptAndTransitionPlayer(e);
       }
     }
@@ -108,18 +107,15 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
     const instanceId = event.contextRefId;
 
     try {
-      assertInstancePlayerTransition('joined', 'ready');
+      const player = await this.instanceRepository.getPlayer(instanceId, event.userId);
+      if (!player || player.status === 'finished') {
+        return;
+      }
+
       await this.instanceRepository.linkAttemptToPlayer({
         instanceId,
         userId: event.userId,
         attemptId: event.attemptId,
-        status: 'ready',
-      });
-
-      assertInstancePlayerTransition('ready', 'playing');
-      await this.instanceRepository.updatePlayerStatus({
-        instanceId,
-        userId: event.userId,
         status: 'playing',
       });
 
@@ -153,42 +149,60 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
   }
 
   private async handleAttemptFinished(event: AttemptCompletedEvent): Promise<void> {
-    // AttemptCompletedEvent does not carry contextType/contextRefId.
-    // Look up the attempt to get the context.
     const attempt = await this.instanceRepository.getAttemptContextInfo(event.attemptId);
 
-    if (!attempt || attempt.contextType !== 'instance' || !attempt.contextRefId) return;
+    if (
+      !attempt ||
+      !attempt.contextRefId ||
+      (attempt.contextType !== 'instance' && attempt.contextType !== 'solo')
+    ) {
+      return;
+    }
 
     const instanceId = attempt.contextRefId;
     const nowIso = new Date().toISOString();
 
     try {
       const player = await this.instanceRepository.getPlayer(instanceId, event.userId);
-      assertPlayerFinishedHasAttempt(player?.attemptId ?? null, event.userId, instanceId);
-      assertInstancePlayerTransition('playing', 'finished');
-      await this.instanceRepository.updatePlayerStatus({
-        instanceId,
-        userId: event.userId,
-        status: 'finished',
-      });
-
-      this.instanceEventBus.emitPlayerFinished(
-        new PlayerFinishedEvent(instanceId, event.userId, nowIso),
-      );
-
-      if (event.xpEarned > 0) {
-        this.instanceEventBus.emitPlayerXpEarned(
-          new PlayerXpEarnedEvent(instanceId, event.userId, event.xpEarned, event.xpEarned, nowIso),
-        );
+      if (!player) {
+        return;
       }
 
-      this.logger.debug({
-        event: 'instance_player_finished',
-        attemptId: event.attemptId,
-        userId: event.userId,
-        instanceId,
-        xpEarned: event.xpEarned,
-      });
+      if (player.status !== 'finished') {
+        await this.instanceRepository.linkAttemptToPlayer({
+          instanceId,
+          userId: event.userId,
+          attemptId: event.attemptId,
+          status: 'finished',
+        });
+
+        this.instanceEventBus.emitPlayerFinished(
+          new PlayerFinishedEvent(instanceId, event.userId, nowIso),
+        );
+
+        if (event.xpEarned > 0) {
+          this.instanceEventBus.emitPlayerXpEarned(
+            new PlayerXpEarnedEvent(
+              instanceId,
+              event.userId,
+              event.xpEarned,
+              event.xpEarned,
+              nowIso,
+            ),
+          );
+        }
+
+        this.logger.debug({
+          event: 'instance_player_finished',
+          attemptId: event.attemptId,
+          userId: event.userId,
+          instanceId,
+          xpEarned: event.xpEarned,
+        });
+      }
+
+      // Check if all active players in this battle have now finished.
+      await this.tryAutoFinishInstance(instanceId, nowIso);
     } catch (error) {
       this.logger.error({
         event: 'instance_player_finish_failed',
@@ -197,6 +211,45 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
         instanceId,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  private async tryAutoFinishInstance(instanceId: string, nowIso: string): Promise<void> {
+    const instance = await this.instanceRepository.getInstanceById(instanceId);
+    if (!instance || instance.status !== 'running') {
+      return;
+    }
+
+    const players = await this.instanceRepository.listPlayers(instanceId);
+    const activePlayers = players.filter((p) => p.status !== 'disconnected');
+    if (activePlayers.length === 0 || !activePlayers.every((p) => p.status === 'finished')) {
+      return;
+    }
+
+    try {
+      await this.instanceRepository.updateInstanceStatus({
+        instanceId,
+        status: 'finished',
+        closedAt: nowIso,
+        countdownStartedAt: null,
+        nowIso,
+        expectedVersion: instance.version,
+      });
+
+      this.logger.info({
+        event: 'instance_auto_finished_all_players_done',
+        instanceId,
+        playerCount: activePlayers.length,
+      });
+
+      this.instanceEventBus.emitInstanceFinished?.(
+        new InstanceFinishedEvent(instanceId, 'all_players_finished', nowIso, instance.hostUserId),
+      );
+    } catch (error) {
+      if (error instanceof InstanceOptimisticLockError) {
+        return;
+      }
+      throw error;
     }
   }
 }

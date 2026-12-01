@@ -32,12 +32,21 @@ export type PublicAchievementProfileRow = {
   featuredBadges: FeaturedBadgeRow[];
 };
 
+export type BadgeEarnConditionRow = {
+  ruleType: string;
+  metric: string | null;
+  threshold: number | null;
+  description: string;
+};
+
 export type BadgeDetailsRow = {
   badgeId: string;
   name: string;
   description: string | null;
   rarity: string;
   earnedCount: number;
+  evaluationMode: string;
+  earnConditions: BadgeEarnConditionRow[];
 };
 
 export type UserBadgeRow = {

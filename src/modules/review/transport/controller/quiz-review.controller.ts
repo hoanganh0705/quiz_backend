@@ -14,7 +14,7 @@ import {
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '@/common/decorators/public.decorator';
-import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { CurrentUser, OptionalCurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiAuth } from '@/common/swagger/swagger-decorators';
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
@@ -67,6 +67,7 @@ export class QuizReviewController {
   async listReviews(
     @Param('quizId', new ParseUUIDPipe({ version: '7' })) quizId: string,
     @Query() query: ListReviewsQueryDto,
+    @OptionalCurrentUser() viewer?: JwtPayload,
   ) {
     const limit = query.limit ?? 20;
     const cursor = query.cursor
@@ -74,48 +75,23 @@ export class QuizReviewController {
         ? CursorMapper.parseHelpful(query.cursor)
         : CursorMapper.parseReview(query.cursor)
       : null;
-    const result = await this.reviewApplicationService.listReviews(
-      quizId,
-      limit,
-      cursor,
-      query.rating,
-      query.sort,
-    );
+    const result = viewer?.sub
+      ? await this.reviewApplicationService.listReviews(
+          quizId,
+          limit,
+          cursor,
+          query.rating,
+          query.sort,
+          viewer.sub,
+        )
+      : await this.reviewApplicationService.listReviews(
+          quizId,
+          limit,
+          cursor,
+          query.rating,
+          query.sort,
+        );
     return this.presenter.listReviews(result);
-  }
-
-  @Get(':quizId/reviews/stats')
-  @Public()
-  @Throttle({
-    default: {
-      limit: REVIEW_THROTTLE.getQuizReviewStats.limit,
-      ttl: REVIEW_THROTTLE.getQuizReviewStats.ttl,
-    },
-  })
-  @ApiOperation({ summary: 'Get review statistics for a quiz' })
-  @ApiQuizReviewStatsResponses()
-  async getQuizReviewStats(@Param('quizId', new ParseUUIDPipe({ version: '7' })) quizId: string) {
-    const result = await this.reviewApplicationService.getQuizReviewStats(quizId);
-    return this.presenter.getQuizReviewStats(result);
-  }
-
-  @Get(':quizId/reviews/analytics')
-  @ApiAuth()
-  @Permissions(Permission.REVIEW_VIEW_QUIZ_ANALYTICS)
-  @Throttle({
-    default: {
-      limit: REVIEW_THROTTLE.getCreatorQuizReviewAnalytics.limit,
-      ttl: REVIEW_THROTTLE.getCreatorQuizReviewAnalytics.ttl,
-    },
-  })
-  @ApiOperation({ summary: 'Get review analytics for a quiz (creator or moderator)' })
-  @ApiCreatorQuizReviewAnalyticsResponses()
-  async getCreatorQuizReviewAnalytics(
-    @Param('quizId', new ParseUUIDPipe({ version: '7' })) quizId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    const result = await this.reviewApplicationService.getCreatorQuizReviewAnalytics(quizId, user);
-    return this.presenter.getCreatorQuizReviewAnalytics(result);
   }
 
   @Patch(':quizId/reviews')

@@ -8,6 +8,7 @@ import {
 import { and, desc, asc, eq, ilike, or, sql, isNull } from 'drizzle-orm';
 import * as bcrypt from 'bcrypt';
 
+import { activeCurrentStreakSql } from '@/common/database/streak.helper';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { users, userProfiles, userProfileSettings } from '@/core/database/schema';
@@ -73,7 +74,7 @@ export class AdminUserService {
           avatarUrl: userProfiles.avatarUrl,
           role: users.role,
           isVerified: users.isVerified,
-          currentStreak: users.currentStreak,
+          currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
           longestStreak: users.longestStreak,
           createdAt: users.createdAt,
           updatedAt: users.updatedAt,
@@ -121,7 +122,7 @@ export class AdminUserService {
         avatarUrl: userProfiles.avatarUrl,
         role: users.role,
         isVerified: users.isVerified,
-        currentStreak: users.currentStreak,
+        currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
         longestStreak: users.longestStreak,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,

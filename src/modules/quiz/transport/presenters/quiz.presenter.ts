@@ -7,6 +7,8 @@ import type {
   TrendingQuizItemDto,
 } from '../../dto/response/quiz-analytics.dto';
 import type { DeleteQuizResponseDto } from '../../dto/response/delete-quiz-response.dto';
+import type { DeleteQuizVersionResponseDto } from '../../dto/response/delete-quiz-version-response.dto';
+import type { DeleteQuizQuestionResponseDto } from '../../dto/response/delete-quiz-question-response.dto';
 import type { QuizStatsResponseDto } from '../../dto/response/quiz-stats-response.dto';
 import type { QuizStatsHistoryResponseDto } from '../../dto/response/quiz-stats-history-response.dto';
 import type { QuizPreviewResponseDto } from '../../dto/response/quiz-preview-response.dto';
@@ -87,11 +89,14 @@ export class QuizPresenter {
   readonly createQuizVersion = QuizPresenter.ok<QuizVersionResponseDto>;
   readonly updateQuizVersion = QuizPresenter.ok<QuizVersionResponseDto>;
   readonly publishQuizVersion = QuizPresenter.ok<QuizVersionResponseDto>;
+  readonly deleteQuizVersion = QuizPresenter.ok<DeleteQuizVersionResponseDto>;
   readonly listQuizVersions = wrapPaginatedDto<QuizVersionResponseDto>;
   readonly getQuizVersionDetail = QuizPresenter.ok<QuizVersionDetailResponseDto>;
 
   // Questions
   readonly createQuizQuestion = QuizPresenter.ok<QuizQuestionAuthorDto>;
+  readonly updateQuizQuestion = QuizPresenter.ok<QuizQuestionAuthorDto>;
+  readonly deleteQuizQuestion = QuizPresenter.ok<DeleteQuizQuestionResponseDto>;
   readonly createQuizQuestions = (result: { questions: QuizQuestionAuthorDto[] }) =>
     ApiResponse.ok({ questions: [...result.questions] });
 }

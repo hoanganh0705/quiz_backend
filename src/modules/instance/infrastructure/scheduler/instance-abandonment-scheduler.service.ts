@@ -41,6 +41,8 @@ export class InstanceAbandonmentSchedulerService implements OnModuleInit {
 
   @Cron(InstanceAbandonmentSchedulerService.CRON_EXPRESSION)
   async handleAbandonedInstances(): Promise<void> {
+    await this.finishExpiredRunningInstances();
+
     const cutoffIso = new Date(
       Date.now() - InstanceAbandonmentSchedulerService.ABANDONMENT_TTL_MS,
     ).toISOString();
@@ -109,6 +111,37 @@ export class InstanceAbandonmentSchedulerService implements OnModuleInit {
         instanceId: row.instanceId,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+  }
+
+  private async finishExpiredRunningInstances(): Promise<void> {
+    if (!this.instanceRepository.findExpiredRunningInstances) {
+      return;
+    }
+
+    let expired: ReadonlyArray<{ instanceId: string; version: number }>;
+    try {
+      expired = await this.instanceRepository.findExpiredRunningInstances({
+        nowIso: new Date().toISOString(),
+        limit: InstanceAbandonmentSchedulerService.BATCH_SIZE,
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'instance_expiration_scheduler_query_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
+
+    if (expired.length === 0) {
+      return;
+    }
+
+    for (let i = 0; i < expired.length; i += InstanceAbandonmentSchedulerService.PARALLELISM) {
+      const chunk = expired.slice(i, i + InstanceAbandonmentSchedulerService.PARALLELISM);
+      await Promise.allSettled(
+        chunk.map((row) => this.instanceService.finishInstance(row.instanceId, 'timeout')),
+      );
     }
   }
 }

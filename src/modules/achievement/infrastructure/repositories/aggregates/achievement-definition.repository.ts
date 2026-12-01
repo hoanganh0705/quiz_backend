@@ -9,8 +9,69 @@ import type {
   BadgeCatalogRow,
   BadgeDetailsRow,
   BadgeDefinitionRow,
+  BadgeEarnConditionRow,
   BadgeRuleRow,
 } from '../achievement.repository';
+
+const METRIC_LABELS: Readonly<Record<string, { verb: string; noun: string }>> = {
+  quizzes_completed: { verb: 'Complete', noun: 'quizzes' },
+  attempts_completed: { verb: 'Complete', noun: 'quiz attempts' },
+  perfect_scores: { verb: 'Achieve', noun: '100% scores' },
+  streak_days: { verb: 'Maintain a streak of', noun: 'days' },
+  daily_challenge_streak: { verb: 'Complete Daily Challenges for', noun: 'consecutive days' },
+  xp_total: { verb: 'Earn', noun: 'total XP' },
+  tournaments_won: { verb: 'Win', noun: 'tournaments' },
+  followers: { verb: 'Reach', noun: 'followers' },
+  friends: { verb: 'Connect with', noun: 'friends' },
+};
+
+function describeBadgeRule(ruleType: string, rawConfig: unknown): BadgeEarnConditionRow {
+  const cfg =
+    rawConfig && typeof rawConfig === 'object' ? (rawConfig as Record<string, unknown>) : {};
+  const metric = typeof cfg.metric === 'string' ? cfg.metric : null;
+  const thresholdRaw = cfg.threshold ?? cfg.count;
+  const threshold =
+    typeof thresholdRaw === 'number' && Number.isFinite(thresholdRaw) ? thresholdRaw : null;
+  const operator = typeof cfg.operator === 'string' ? cfg.operator : '>=';
+  const period = typeof cfg.period === 'string' ? cfg.period : null;
+
+  if (metric === 'period_rank' && threshold !== null) {
+    const scope = period ? `${period} ` : '';
+    return {
+      ruleType,
+      metric,
+      threshold,
+      description: `Finish in the top ${threshold} on the ${scope}leaderboard`,
+    };
+  }
+
+  if (metric && threshold !== null) {
+    const label = METRIC_LABELS[metric];
+    if (label) {
+      const prefix = operator === '<=' ? 'At most' : '';
+      const countText = prefix ? `${prefix} ${threshold}` : `${threshold.toLocaleString()}`;
+      return {
+        ruleType,
+        metric,
+        threshold,
+        description: `${label.verb} ${countText} ${label.noun}`,
+      };
+    }
+    return {
+      ruleType,
+      metric,
+      threshold,
+      description: `Reach ${metric.replaceAll('_', ' ')} ${operator} ${threshold}`,
+    };
+  }
+
+  return {
+    ruleType,
+    metric,
+    threshold,
+    description: `Satisfy the ${ruleType.replaceAll('_', ' ')} milestone`,
+  };
+}
 import {
   RARITY_THRESHOLDS,
   computeRarityString,
@@ -77,21 +138,32 @@ export class AchievementDefinitionRepository {
   }
 
   async getBadgeDetailsById(badgeId: string): Promise<BadgeDetailsRow | null> {
-    const results = await this.db
-      .select({
-        badgeId: badges.badgeId,
-        name: badges.name,
-        description: badges.description,
-        earnedCount: sql<number>`COUNT(${userBadges.userBadgeId})::int`,
-      })
-      .from(badges)
-      .leftJoin(
-        userBadges,
-        and(eq(userBadges.badgeId, badges.badgeId), sql`${userBadges.revokedAt} IS NULL`),
-      )
-      .where(eq(badges.badgeId, badgeId))
-      .groupBy(badges.badgeId, badges.name, badges.description)
-      .limit(1);
+    const [results, ruleRows] = await Promise.all([
+      this.db
+        .select({
+          badgeId: badges.badgeId,
+          name: badges.name,
+          description: badges.description,
+          evaluationMode: badges.evaluationMode,
+          earnedCount: sql<number>`COUNT(${userBadges.userBadgeId})::int`,
+        })
+        .from(badges)
+        .leftJoin(
+          userBadges,
+          and(eq(userBadges.badgeId, badges.badgeId), sql`${userBadges.revokedAt} IS NULL`),
+        )
+        .where(eq(badges.badgeId, badgeId))
+        .groupBy(badges.badgeId, badges.name, badges.description, badges.evaluationMode)
+        .limit(1),
+      this.db
+        .select({
+          ruleType: badgeRules.ruleType,
+          config: badgeRules.config,
+        })
+        .from(badgeRules)
+        .where(and(eq(badgeRules.badgeId, badgeId), eq(badgeRules.isActive, true)))
+        .orderBy(desc(badgeRules.priority)),
+    ]);
 
     const row = results[0];
     if (!row) {
@@ -104,6 +176,8 @@ export class AchievementDefinitionRepository {
       description: row.description,
       rarity: computeRarityString(row.earnedCount),
       earnedCount: row.earnedCount,
+      evaluationMode: row.evaluationMode,
+      earnConditions: ruleRows.map((rule) => describeBadgeRule(rule.ruleType, rule.config)),
     };
   }
 

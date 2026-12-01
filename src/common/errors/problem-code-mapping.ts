@@ -29,6 +29,7 @@ import { ReviewProblemCodeMapping } from './problem-code-mappings/review.problem
 import { BookmarkProblemCodeMapping } from './problem-code-mappings/bookmark.problem-codes';
 import { InstanceProblemCodeMapping } from './problem-code-mappings/instance.problem-codes';
 import { SocialProblemCodeMapping } from './problem-code-mappings/social.problem-codes';
+import { ChatProblemCodeMapping } from './problem-code-mappings/chat.problem-codes';
 import { AchievementProblemCodeMapping } from './problem-code-mappings/achievement.problem-codes';
 import { CommentProblemCodeMapping } from './problem-code-mappings/comment.problem-codes';
 import { RankingProblemCodeMapping } from './problem-code-mappings/ranking.problem-codes';
@@ -48,6 +49,7 @@ export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Obj
   ...BookmarkProblemCodeMapping,
   ...InstanceProblemCodeMapping,
   ...SocialProblemCodeMapping,
+  ...ChatProblemCodeMapping,
   ...AchievementProblemCodeMapping,
   ...CommentProblemCodeMapping,
   ...RankingProblemCodeMapping,

@@ -179,35 +179,16 @@ export class UserNotBlockedError extends SocialError {
 }
 
 /**
- * Thrown when `DELETE /social/follow/:userId` is called but no
- * active follow relationship exists between the caller and
- * `:userId`.
- *
- * Business rationale: the endpoint means "unfollow an existing
- * follow", not "ensure no follow exists". The notification side
- * effect (`user_unfollowed` event consumed by the social
- * notification listener) is the most user-visible consequence — the
- * target user could be told "X unfollowed you" when X was never
- * following them.
- */
-export class FollowNotFoundError extends SocialError {
-  readonly code = 'SOCIAL_FOLLOW_NOT_FOUND';
-  constructor(followingId: string) {
-    super(`You are not following user ${followingId}`);
-  }
-}
-
-/**
  * Thrown when a write succeeded against an existence precondition
- * but the post-write row count disagrees (e.g. unfollow returned 0
- * rows after `findActiveFollow` returned a row — a different request
+ * but the post-write row count disagrees (e.g. removeFriend returned 0
+ * rows after `findAcceptedFriendship` returned a row — a different request
  * mutated the same row in between). 409 Conflict.
  *
- * Distinct from `FollowNotFoundError`/`FriendshipNotFoundError`/
- * `UserNotBlockedError`: those mean the resource was absent at the
- * initial SELECT. This one means the resource existed at SELECT but
- * was mutated between SELECT and UPDATE by another writer. Returning
- * 409 lets the caller retry instead of receiving a misleading 404.
+ * Distinct from `FriendshipNotFoundError`/`UserNotBlockedError`:
+ * those mean the resource was absent at the initial SELECT. This one means
+ * the resource existed at SELECT but was mutated between SELECT and UPDATE
+ * by another writer. Returning 409 lets the caller retry instead of
+ * receiving a misleading 404.
  */
 export class SocialConsistencyError extends SocialError {
   readonly code = 'SOCIAL_CONSISTENCY_CONFLICT';

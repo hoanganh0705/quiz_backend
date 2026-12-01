@@ -8,6 +8,16 @@ describe('SupportService', () => {
     service = new SupportService();
   });
 
+  describe('getInfo', () => {
+    it('returns configured support contact metadata', () => {
+      const info = service.getInfo();
+      expect(info.email).toContain('@');
+      expect(info.responseSla).toBeTruthy();
+      expect(info.businessHours).toBeTruthy();
+      expect(info.securityNotice).toBeTruthy();
+    });
+  });
+
   describe('getFaqs', () => {
     it('returns FAQ categories with items', () => {
       const categories = service.getFaqs();

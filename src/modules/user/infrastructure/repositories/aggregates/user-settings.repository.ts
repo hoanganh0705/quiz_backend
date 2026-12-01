@@ -4,6 +4,7 @@ import type { DrizzleDB } from '@/core/database/database.module';
 import { userProfileSettings, users } from '@/core/database/schema';
 import { and, eq } from 'drizzle-orm';
 import { notDeleted } from '@/common/database/soft-delete.helper';
+import { activeCurrentStreakSql } from '@/common/database/streak.helper';
 import type { UserMeRow } from '../../../domain/ports/user-repository.port';
 import type { UserMeRowAssembler } from './user.types';
 
@@ -75,7 +76,7 @@ export class UserSettingsRepository {
           userId: users.userId,
           username: users.username,
           email: users.email,
-          currentStreak: users.currentStreak,
+          currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
           longestStreak: users.longestStreak,
           settings: users.settings,
           createdAt: users.createdAt,
@@ -148,7 +149,7 @@ export class UserSettingsRepository {
           userId: users.userId,
           username: users.username,
           email: users.email,
-          currentStreak: users.currentStreak,
+          currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
           longestStreak: users.longestStreak,
           settings: users.settings,
           createdAt: users.createdAt,

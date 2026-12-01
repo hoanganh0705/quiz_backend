@@ -11,6 +11,8 @@ export class CategoryResponseMapper {
       imageUrl: row.imageUrl,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      ...(row.followerCount !== undefined ? { followerCount: row.followerCount } : {}),
+      ...(row.quizCount !== undefined ? { quizCount: row.quizCount } : {}),
     };
   }
 }

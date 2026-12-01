@@ -79,6 +79,7 @@ export class InstanceResponseMapper {
       status: entry.status as QuizInstancePlayerStatus,
       scorePercent: entry.scorePercent,
       correctCount: entry.correctCount,
+      answeredCount: entry.answeredCount ?? 0,
       timeTakenMs: entry.timeTakenMs,
     };
   }

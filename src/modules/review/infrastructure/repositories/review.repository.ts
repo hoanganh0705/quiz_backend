@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, asc, desc, eq, gt, isNotNull, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import { notDeleted } from '@/common/database/soft-delete.helper';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
@@ -153,12 +153,39 @@ export class ReviewRepository implements ReviewRepositoryPort {
     return row ?? null;
   }
 
+  private async attachViewerHelpful(
+    rows: ReviewDetailRow[],
+    viewerId?: string | null,
+  ): Promise<ReviewDetailRow[]> {
+    if (!viewerId || rows.length === 0) {
+      return rows;
+    }
+
+    const reviewIds = rows.map((row) => row.reviewId);
+    const votedRows = await this.db
+      .select({ reviewId: reviewHelpfulVotes.reviewId })
+      .from(reviewHelpfulVotes)
+      .where(
+        and(
+          eq(reviewHelpfulVotes.userId, viewerId),
+          inArray(reviewHelpfulVotes.reviewId, reviewIds),
+        ),
+      );
+    const votedIds = new Set(votedRows.map((row) => row.reviewId));
+
+    return rows.map((row) => ({
+      ...row,
+      viewerMarkedHelpful: votedIds.has(row.reviewId),
+    }));
+  }
+
   async listReviewsByQuiz(params: {
     quizId: string;
     limit: number;
     cursor?: ReviewListCursor | null;
     rating?: number;
     sort?: ReviewSort;
+    viewerId?: string | null;
   }): Promise<ReviewDetailRow[]> {
     const baseWhere =
       params.rating !== undefined
@@ -203,7 +230,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
         .orderBy(desc(quizReviews.helpfulCount), desc(quizReviews.reviewId))
         .limit(params.limit + 1);
 
-      return rows;
+      return this.attachViewerHelpful(rows, params.viewerId);
     }
 
     const cursor = params.cursor as ReviewCursor | null | undefined;
@@ -227,7 +254,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
         .orderBy(desc(quizReviews.rating), desc(quizReviews.reviewId))
         .limit(params.limit + 1);
 
-      return rows;
+      return this.attachViewerHelpful(rows, params.viewerId);
     }
 
     if (params.sort === 'lowest_rating') {
@@ -240,7 +267,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
         .orderBy(asc(quizReviews.rating), desc(quizReviews.reviewId))
         .limit(params.limit + 1);
 
-      return rows;
+      return this.attachViewerHelpful(rows, params.viewerId);
     }
 
     const rows = await this.db
@@ -252,7 +279,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
       .orderBy(desc(quizReviews.createdAt), desc(quizReviews.reviewId))
       .limit(params.limit + 1);
 
-    return rows;
+    return this.attachViewerHelpful(rows, params.viewerId);
   }
 
   async listUserReviews(params: {

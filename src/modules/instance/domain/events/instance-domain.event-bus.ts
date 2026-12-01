@@ -16,6 +16,7 @@ import {
   PlayerAnsweredEvent,
   InstanceStartedEvent,
   InstanceClosedEvent,
+  InstanceFinishedEvent,
   CountdownStartedEvent,
   CountdownCancelledEvent,
   CountdownCompletedEvent,
@@ -131,6 +132,16 @@ export class InstanceDomainEventBus
       eventType: 'instance.closed',
       instanceId: event.instanceId,
       hostUserId: event.hostUserId,
+    });
+    this.dispatch(event);
+  }
+
+  emitInstanceFinished(event: InstanceFinishedEvent): void {
+    this.logger.debug({
+      event: 'instance_event_emitted',
+      eventType: 'instance.finished',
+      instanceId: event.instanceId,
+      reason: event.reason,
     });
     this.dispatch(event);
   }

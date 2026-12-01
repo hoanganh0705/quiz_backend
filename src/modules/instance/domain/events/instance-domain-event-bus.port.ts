@@ -8,6 +8,7 @@ import type {
   PlayerAnsweredEvent,
   InstanceStartedEvent,
   InstanceClosedEvent,
+  InstanceFinishedEvent,
   CountdownStartedEvent,
   CountdownCancelledEvent,
   CountdownCompletedEvent,
@@ -29,6 +30,7 @@ export interface InstanceDomainEventBusPort {
   emitPlayerAnswered(event: PlayerAnsweredEvent): void;
   emitInstanceStarted(event: InstanceStartedEvent): void;
   emitInstanceClosed(event: InstanceClosedEvent): void;
+  emitInstanceFinished?(event: InstanceFinishedEvent): void;
   emitCountdownStarted(event: CountdownStartedEvent): void;
   emitCountdownCancelled(event: CountdownCancelledEvent): void;
   emitCountdownCompleted(event: CountdownCompletedEvent): void;

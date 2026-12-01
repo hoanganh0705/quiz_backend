@@ -181,6 +181,11 @@ export interface ListCommentsParamsForPort {
     commentId: string;
   } | null;
   /**
+   * Optional parent comment ID. When provided, lists paginated replies for
+   * that parent comment instead of top-level comments.
+   */
+  parentId?: string | null;
+  /**
    * The viewer id, used to populate the per-comment `userVote`
    * projection. `undefined` means the call is anonymous and the
    * repository omits the `userVote` join.

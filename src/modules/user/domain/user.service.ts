@@ -1,31 +1,21 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import type {
-  MyTournamentHistoryRow,
-  MyTournamentRow,
-  MyTournamentAnalyticsRow,
-  PublicTournamentProfileRow,
   UserActivityRow,
-  UserBadgeRow,
   UserLookupRow,
   UserMeRow,
   UserRankingRow,
 } from './ports/user-repository.port';
 import { UserProfilePrivateError } from './errors';
 import type {
-  ListUserBadgesQuery,
   UpdateProfileCommand,
   UpdateSettingsCommand,
   UserRankingSummary,
 } from './types/user-commands';
 import type { UserAnalytics } from './types/user-analytics';
 import { USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
-import { UserNotFoundError, UserAnalyticsNotFoundError } from './errors';
+import { UserNotFoundError } from './errors';
 import type { ListUserActivityQuery } from './types/list-user-activity.query';
-import type { GetMyTournamentsQuery } from './types/get-my-tournaments.query';
-import type { GetMyTournamentHistoryQuery } from './types/get-my-tournament-history.query';
-import type { GetPublicTournamentProfileQuery } from './types/get-public-tournament-profile.query';
-import type { GetMyTournamentAnalyticsQuery } from './types/get-my-tournament-analytics.query';
 import {
   PROFILE_AVATAR_URL_MAX_LENGTH,
   PROFILE_BIO_MAX_LENGTH,
@@ -114,48 +104,6 @@ export class UserDomainService {
     if (!allowed) {
       throw new UserProfilePrivateError(targetUserId);
     }
-  }
-
-  assertCanReadCreatorAnalytics(requesterId: string, targetUserId: string): void {
-    if (requesterId !== targetUserId) {
-      throw new UserAnalyticsNotFoundError();
-    }
-  }
-
-  async listUserBadges(
-    userId: string,
-    requesterId: string,
-    query: ListUserBadgesQuery,
-  ): Promise<{
-    items: UserBadgeRow[];
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: { earnedAt: string; userBadgeId: string } | null;
-  }> {
-    await this.assertPrivacyFlag(userId, requesterId, 'showAchievements');
-
-    const limit = query.limit ?? 20;
-    const cursor = query.cursor ?? null;
-
-    const rows = await this.userRepository.listUserBadges({
-      userId,
-      limit,
-      cursor,
-    });
-
-    const hasNextPage = rows.length > limit;
-    const items = hasNextPage ? rows.slice(0, limit) : rows;
-    const lastItem = items.at(-1);
-
-    return {
-      items,
-      limit,
-      hasNextPage,
-      nextCursor:
-        hasNextPage && lastItem
-          ? { earnedAt: lastItem.earnedAt, userBadgeId: lastItem.userBadgeId }
-          : null,
-    };
   }
 
   async getUserRanking(userId: string, requesterId: string): Promise<UserRankingSummary> {
@@ -360,115 +308,5 @@ export class UserDomainService {
           ? { createdAt: lastItem.createdAt, eventId: lastItem.eventId }
           : null,
     };
-  }
-
-  async getMyTournaments(query: GetMyTournamentsQuery & { requesterId: string }): Promise<{
-    items: MyTournamentRow[];
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: { registeredAt: string; participantId: string } | null;
-  }> {
-    await this.assertPrivacyFlag(query.userId, query.requesterId, 'showTournamentActivity');
-
-    const limit = query.limit ?? 20;
-    const cursor = query.cursor ?? null;
-
-    const { items, hasNextPage } = await this.userRepository.listMyTournaments({
-      userId: query.userId,
-      limit,
-      cursor,
-    });
-
-    const lastItem = items.at(-1);
-
-    this.logger.info({
-      event: 'user_my_tournaments_listed',
-      userId: query.userId,
-      limit,
-      hasNextPage,
-    });
-
-    return {
-      items,
-      limit,
-      hasNextPage,
-      nextCursor:
-        hasNextPage && lastItem
-          ? { registeredAt: lastItem.registeredAt, participantId: lastItem.participantId }
-          : null,
-    };
-  }
-
-  async getMyTournamentHistory(
-    query: GetMyTournamentHistoryQuery & { requesterId: string },
-  ): Promise<{
-    items: MyTournamentHistoryRow[];
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: { completedAt: string; participantId: string } | null;
-  }> {
-    await this.assertPrivacyFlag(query.userId, query.requesterId, 'showTournamentActivity');
-
-    const limit = query.limit ?? 20;
-    const cursor = query.cursor ?? null;
-
-    const { items, hasNextPage } = await this.userRepository.listMyTournamentHistory({
-      userId: query.userId,
-      limit,
-      cursor,
-    });
-
-    const lastItem = items.at(-1);
-
-    this.logger.info({
-      event: 'user_my_tournament_history_listed',
-      userId: query.userId,
-      limit,
-      hasNextPage,
-    });
-
-    return {
-      items,
-      limit,
-      hasNextPage,
-      nextCursor:
-        hasNextPage && lastItem
-          ? { completedAt: lastItem.completedAt, participantId: lastItem.participantId }
-          : null,
-    };
-  }
-
-  async getPublicTournamentProfile(
-    query: GetPublicTournamentProfileQuery & { requesterId: string },
-  ): Promise<PublicTournamentProfileRow> {
-    await this.assertPrivacyFlag(query.userId, query.requesterId, 'showTournamentActivity');
-
-    const profile = await this.userRepository.getPublicTournamentProfile(query.userId);
-
-    this.logger.info({
-      event: 'user_public_tournament_profile_retrieved',
-      userId: query.userId,
-      tournamentsPlayed: profile.tournamentsPlayed,
-      tournamentsWon: profile.tournamentsWon,
-    });
-
-    return profile;
-  }
-
-  async getMyTournamentAnalytics(
-    query: GetMyTournamentAnalyticsQuery,
-  ): Promise<MyTournamentAnalyticsRow> {
-    await this.getMe(query.userId);
-
-    const analytics = await this.userRepository.getMyTournamentAnalytics(query.userId);
-
-    this.logger.info({
-      event: 'user_my_tournament_analytics_retrieved',
-      userId: query.userId,
-      tournamentsPlayed: analytics.tournamentsPlayed,
-      wins: analytics.wins,
-    });
-
-    return analytics;
   }
 }

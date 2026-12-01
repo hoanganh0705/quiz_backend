@@ -12,8 +12,6 @@ import type {
   FriendRemovedEvent,
   UserBlockedEvent,
   UserUnblockedEvent,
-  UserFollowedEvent,
-  UserUnfollowedEvent,
 } from '../events/social-domain.events';
 
 export interface SocialDomainEventBusPort {
@@ -26,8 +24,6 @@ export interface SocialDomainEventBusPort {
   emitFriendRemoved(event: FriendRemovedEvent): void;
   emitUserBlocked(event: UserBlockedEvent): void;
   emitUserUnblocked(event: UserUnblockedEvent): void;
-  emitUserFollowed(event: UserFollowedEvent): void;
-  emitUserUnfollowed(event: UserUnfollowedEvent): void;
 }
 
 export type SocialDomainEvent =
@@ -37,8 +33,6 @@ export type SocialDomainEvent =
   | FriendRequestCancelledEvent
   | FriendRemovedEvent
   | UserBlockedEvent
-  | UserUnblockedEvent
-  | UserFollowedEvent
-  | UserUnfollowedEvent;
+  | UserUnblockedEvent;
 
 export const SOCIAL_DOMAIN_EVENT_BUS = Symbol('SOCIAL_DOMAIN_EVENT_BUS');

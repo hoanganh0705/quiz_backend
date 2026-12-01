@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { quizAnswerOptions, quizQuestions } from '@/core/database/schema';
@@ -219,6 +219,103 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
       .where(eq(quizQuestions.quizVersionId, quizVersionId));
 
     return row?.count ?? 0;
+  }
+
+  async updateQuestionWithOptions(params: {
+    questionId: string;
+    questionText: string;
+    imageUrl: string | null;
+    updatedAt: string;
+    answerOptions: {
+      position: number;
+      value: string;
+      isCorrect: boolean;
+      createdAt: string;
+    }[];
+  }): Promise<boolean> {
+    try {
+      return await this.db.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(quizQuestions)
+          .set({
+            questionText: params.questionText,
+            imageUrl: params.imageUrl,
+            updatedAt: params.updatedAt,
+          })
+          .where(eq(quizQuestions.questionId, params.questionId))
+          .returning({ questionId: quizQuestions.questionId });
+
+        if (!updated) {
+          return false;
+        }
+
+        await tx
+          .delete(quizAnswerOptions)
+          .where(eq(quizAnswerOptions.questionId, params.questionId));
+
+        await tx.insert(quizAnswerOptions).values(
+          params.answerOptions.map((option) => ({
+            questionId: params.questionId,
+            position: option.position,
+            value: option.value,
+            isCorrect: option.isCorrect,
+            createdAt: option.createdAt,
+          })),
+        );
+
+        return true;
+      });
+    } catch (error) {
+      this.mapInsertError(error);
+    }
+  }
+
+  async deleteQuestionAndReindex(params: {
+    quizVersionId: string;
+    questionId: string;
+    nowIso: string;
+  }): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(quizQuestions)
+        .where(
+          and(
+            eq(quizQuestions.questionId, params.questionId),
+            eq(quizQuestions.quizVersionId, params.quizVersionId),
+          ),
+        )
+        .returning({ questionId: quizQuestions.questionId });
+
+      if (deleted.length === 0) {
+        return false;
+      }
+
+      const remaining = await tx
+        .select({ questionId: quizQuestions.questionId })
+        .from(quizQuestions)
+        .where(eq(quizQuestions.quizVersionId, params.quizVersionId))
+        .orderBy(asc(quizQuestions.position));
+
+      if (remaining.length > 0) {
+        // Two-pass reindex via temporary positive offset avoids transient unique-key collisions
+        // on `(position, quiz_version_id)` and respects `quiz_questions_position_positive`.
+        const offset = remaining.length + 1000;
+        for (let i = 0; i < remaining.length; i++) {
+          await tx
+            .update(quizQuestions)
+            .set({ position: offset + i + 1 })
+            .where(eq(quizQuestions.questionId, remaining[i].questionId));
+        }
+        for (let i = 0; i < remaining.length; i++) {
+          await tx
+            .update(quizQuestions)
+            .set({ position: i + 1, updatedAt: params.nowIso })
+            .where(eq(quizQuestions.questionId, remaining[i].questionId));
+        }
+      }
+
+      return true;
+    });
   }
 
   private mapInsertError(error: unknown): never {

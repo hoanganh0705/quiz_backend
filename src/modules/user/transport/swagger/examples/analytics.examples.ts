@@ -27,20 +27,3 @@ export const USER_ANALYTICS_EXAMPLE = {
   },
   meta: { timestamp: EXAMPLE_TIMESTAMP },
 } as const;
-
-export const USER_CREATOR_QUIZ_ANALYTICS_EXAMPLE = {
-  data: {
-    userId: '550e8400-e29b-71d4-a716-446655440000',
-    totalQuizzes: 12,
-    draftQuizzes: 3,
-    publishedQuizzes: 9,
-    totalAttempts: 4800,
-    totalPlayers: 2900,
-    averageScore: 76.4,
-    averageRating: 4.4,
-    totalBookmarks: 510,
-    totalReviews: 310,
-    lastUpdated: '2026-06-01T00:00:00.000Z',
-  },
-  meta: { timestamp: EXAMPLE_TIMESTAMP },
-} as const;

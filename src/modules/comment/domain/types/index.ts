@@ -151,6 +151,7 @@ export interface ListQuizCommentsParams {
   quizId: string;
   limit?: number;
   cursor?: CommentCursor | null;
+  parentId?: string | null;
 }
 
 export interface ListMyCommentsParams {

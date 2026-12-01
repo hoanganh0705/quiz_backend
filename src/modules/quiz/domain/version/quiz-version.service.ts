@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { hasPermission, Permission } from '@/common/authorization/permissions';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import {
   QUIZ_VERSION_REPOSITORY_PORT,
@@ -19,7 +20,13 @@ import {
   QUIZ_INSUFFICIENT_QUESTIONS_MESSAGE,
 } from '../../quiz.constants';
 import { QuizQueryService } from '../quiz/quiz-query.service';
-import { QuizNotFoundError, QuizForbiddenError, QuizInsufficientQuestionsError } from '../errors';
+import { canManageOwnOrAny } from '../../authz/quiz-authorization.helper';
+import {
+  QuizNotFoundError,
+  QuizForbiddenError,
+  QuizInsufficientQuestionsError,
+  QuizVersionImmutableError,
+} from '../errors';
 import { assertCanEditOrDraftFrom, isAlreadyPublished } from './quiz-version-state-machine';
 import { QuizPolicy } from '../policies/quiz.policy';
 import { QuizVersionPolicy } from '../policies/quiz-version.policy';
@@ -317,5 +324,44 @@ export class QuizVersionService {
     );
 
     return publishedVersion;
+  }
+
+  async deleteQuizVersion(quizId: string, quizVersionId: string, user: JwtPayload): Promise<void> {
+    const version = await this.quizVersionRepository.getQuizVersionDetailById(quizVersionId);
+
+    if (!version || version.quizId !== quizId) {
+      throw new QuizNotFoundError('Quiz version not found');
+    }
+
+    const isOwner = QuizPolicy.isOwner(version.quizCreatorId, user);
+    const canEdit = canManageOwnOrAny({
+      isOwner,
+      canManageAny: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_ANY),
+      canManageOwn: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_OWN),
+    });
+
+    if (!canEdit) {
+      throw new QuizForbiddenError('You do not have permission to delete this quiz version');
+    }
+
+    if (version.status !== 'draft') {
+      throw new QuizVersionImmutableError('Only draft versions can be deleted');
+    }
+
+    const deleted = await this.quizVersionRepository.deleteDraftQuizVersion({
+      quizId,
+      quizVersionId,
+    });
+
+    if (!deleted) {
+      throw new QuizNotFoundError('Quiz version not found');
+    }
+
+    this.logger.info({
+      event: 'quiz_version_deleted',
+      quizId,
+      quizVersionId,
+      userId: user.sub,
+    });
   }
 }

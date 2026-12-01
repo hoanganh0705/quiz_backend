@@ -81,15 +81,6 @@ export class TagController {
     return this.presenter.getTrendingTags(items);
   }
 
-  @Get('by-slugs')
-  @Public()
-  @ApiOperation({ summary: 'Resolve a list of tag slugs into tag records' })
-  @ApiTagBySlugsResponse()
-  async getTagsBySlugs(@Query() query: TagSlugsQueryDto) {
-    const items = await this.tagApplicationService.getTagsBySlugs(query.slugs ?? []);
-    return this.presenter.getTagsBySlugs(items);
-  }
-
   @Get(':slug/quizzes')
   @Public()
   @ApiOperation({ summary: 'List quizzes in a tag' })
@@ -130,16 +121,6 @@ export class TagController {
   async getTagAnalytics(@Param('id', new ParseUUIDPipe({ version: '7' })) tagId: string) {
     const result = await this.tagApplicationService.getTagAnalytics(tagId);
     return this.presenter.getTagAnalytics(result);
-  }
-
-  @Get(':id')
-  @Public()
-  @ApiOperation({ summary: 'Get a tag by ID' })
-  @ApiTagByIdResponse()
-  @ApiTagIdParam()
-  async getTagById(@Param('id', new ParseUUIDPipe({ version: '7' })) tagId: string) {
-    const result = await this.tagApplicationService.getTagById(tagId);
-    return this.presenter.getTagById(result);
   }
 
   @Post(':id/follow')

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { SessionRequestContext } from '../../types/auth-context.types';
 import type { LoginResult } from '../../types/auth-result.types';
-import type { OAuthProvider } from './oauth.types';
+import type { OAuthAccountRecord, OAuthProvider } from './oauth.types';
 import { OAuthIdentityResolver } from './oauth-identity-resolver';
 import { OAuthAccountLinker } from './oauth-account-linker';
 import { OAuthSessionIssuer } from './oauth-session-issuer';
@@ -129,5 +129,32 @@ export class OAuthLoginService {
     this.events.publishLoginSuccess({ userId: newUser.userId, provider: command.provider });
     void this.events.scheduleLoginIntegrationEvent(newUser.userId, command.provider);
     return result;
+  }
+
+  async listLinkedAccounts(userId: string): Promise<OAuthAccountRecord[]> {
+    return this.accountLinker.listByUserId(userId);
+  }
+
+  async linkAccount(
+    userId: string,
+    provider: OAuthProvider,
+    authentication: OAuthAuthenticationPayload,
+  ): Promise<OAuthAccountRecord> {
+    const claims = await this.identityResolver.resolve(provider, authentication);
+    const linked = await this.accountLinker.linkToAuthenticatedUser({
+      userId,
+      provider,
+      providerUserId: claims.providerUserId,
+    });
+    this.events.publishAccountLinked({
+      userId,
+      provider,
+      providerUserId: claims.providerUserId,
+    });
+    return linked;
+  }
+
+  async unlinkAccount(userId: string, provider: OAuthProvider): Promise<void> {
+    await this.accountLinker.unlinkFromAuthenticatedUser({ userId, provider });
   }
 }

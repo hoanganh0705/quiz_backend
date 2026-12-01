@@ -1,6 +1,7 @@
 import {
   WebSocketGateway,
   WebSocketServer,
+  OnGatewayInit,
   OnGatewayConnection,
   OnGatewayDisconnect,
   SubscribeMessage,
@@ -30,19 +31,25 @@ const USER_ROOM_PREFIX = 'user:';
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
-export class NotificationGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class NotificationGateway
+  implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect
+{
   @WebSocketServer()
   server!: Server;
   private readonly userSockets = new Map<string, Set<string>>();
 
   constructor(
+    private readonly wsJwtGuard: WsJwtGuard,
     @InjectPinoLogger(NotificationGateway.name)
     private readonly logger: PinoLogger,
   ) {}
 
-  handleConnection(client: Socket): void {
-    const authClient = client as AuthenticatedSocket;
-    const user = authClient.user;
+  afterInit(): void {
+    this.wsJwtGuard.attachAuthMiddleware(this.server);
+  }
+
+  async handleConnection(client: Socket): Promise<void> {
+    const user = await this.wsJwtGuard.resolveConnectionUser(client);
     if (!user?.sub) {
       this.logger.info({
         event: 'ws_unauth_disconnect',

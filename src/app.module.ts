@@ -57,10 +57,10 @@ import { THROTTLER_CACHE_PORT, type ThrottlerCachePort } from './common/ports/th
 import { RedisThrottlerStorage } from './core/throttler/redis-throttler.storage';
 import { PermissionsGuard } from './common/authorization/guards/permissions.guard';
 import { SocialModule } from './modules/social/social.module';
+import { ChatModule } from './modules/chat/chat.module';
 import { SearchModule } from './modules/search/search.module';
 import { HealthModule } from './modules/health/health.module';
 import { CoreLoggerModule } from './core/logger/logger.module';
-import { GraphQLModule } from './core/graphql/graphql.module';
 import { graphqlConfig } from './core/config';
 
 @Module({
@@ -112,7 +112,6 @@ import { graphqlConfig } from './core/config';
     }),
     ScheduleModule.forRoot(),
     CoreLoggerModule,
-    GraphQLModule,
     RedisModule,
     DatabaseModule,
     DatabaseCommonModule,
@@ -134,6 +133,7 @@ import { graphqlConfig } from './core/config';
     NotificationModule,
     CommentModule,
     SocialModule,
+    ChatModule,
     SearchModule,
     HealthModule,
     DailyChallengeModule,

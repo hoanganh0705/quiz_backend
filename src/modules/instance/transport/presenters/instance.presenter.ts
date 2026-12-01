@@ -46,4 +46,10 @@ export class InstancePresenter {
 
   readonly listInstances = wrapPaginatedDto<InstanceListResponseDto['items'][number]>;
   readonly getLeaderboard = wrapPaginatedDto<InstanceLeaderboardResponseDto['items'][number]>;
+  readonly finishPlayer = InstancePresenter.ok<{
+    marked: boolean;
+    allFinished: boolean;
+    status: string;
+  }>;
+  readonly leaveInstance = InstancePresenter.ok<{ message: string }>;
 }

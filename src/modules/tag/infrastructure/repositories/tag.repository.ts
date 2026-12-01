@@ -16,6 +16,11 @@ const TAG_COLUMNS = {
   updatedAt: tags.updatedAt,
 };
 
+const TAG_READ_COLUMNS = {
+  ...TAG_COLUMNS,
+  followerCount: sql<number>`(SELECT COUNT(*)::int FROM tag_follows tf WHERE tf.tag_id = ${tags.tagId} AND tf.deleted_at IS NULL)`,
+};
+
 const TAG_COLUMNS_WITH_DELETED = {
   ...TAG_COLUMNS,
   deletedAt: tags.deletedAt,
@@ -27,7 +32,7 @@ export class TagRepository implements TagRepositoryPort {
 
   async findById(tagId: string): Promise<TagRow | null> {
     const [row] = await this.db
-      .select(TAG_COLUMNS)
+      .select(TAG_READ_COLUMNS)
       .from(tags)
       .where(and(eq(tags.tagId, tagId), notDeleted(tags.deletedAt)))
       .limit(1);
@@ -47,7 +52,7 @@ export class TagRepository implements TagRepositoryPort {
 
   async findBySlug(slug: string): Promise<TagRow | null> {
     const [row] = await this.db
-      .select(TAG_COLUMNS)
+      .select(TAG_READ_COLUMNS)
       .from(tags)
       .where(and(eq(tags.slug, slug), notDeleted(tags.deletedAt)))
       .limit(1);
@@ -58,7 +63,7 @@ export class TagRepository implements TagRepositoryPort {
   async findBySlugs(slugs: string[]): Promise<TagRow[]> {
     if (slugs.length === 0) return [];
     const rows = await this.db
-      .select(TAG_COLUMNS)
+      .select(TAG_READ_COLUMNS)
       .from(tags)
       .where(and(inArray(tags.slug, slugs), notDeleted(tags.deletedAt)));
 
@@ -79,7 +84,7 @@ export class TagRepository implements TagRepositoryPort {
       : undefined;
 
     const rows = await this.db
-      .select(TAG_COLUMNS)
+      .select(TAG_READ_COLUMNS)
       .from(tags)
       .where(
         cursorCondition

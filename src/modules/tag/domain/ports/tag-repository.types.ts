@@ -4,6 +4,7 @@ export interface TagRow {
   slug: string;
   createdAt: string;
   updatedAt: string;
+  followerCount?: number;
 }
 
 export interface TagDeleteStatus {

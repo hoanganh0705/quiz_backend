@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, count, desc, eq, inArray, isNotNull, lte, notExists, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, lte, ne, notExists, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
@@ -17,14 +17,15 @@ import {
   TRANSACTIONAL_CONTEXT,
 } from '@/common/interceptors/transactional-context';
 import {
-  quizInstances,
+  quizAttemptAnswers,
+  quizAttempts,
   quizInstancePlayers,
   quizInstancePlayerStatus,
-  quizVersions,
+  quizInstances,
   quizzes,
-  users,
+  quizVersions,
   userProfiles,
-  quizAttempts,
+  users,
 } from '@/core/database/schema';
 import type { QuizInstanceRepositoryPort } from '@/modules/instance/domain/ports';
 
@@ -286,11 +287,40 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .from(quizInstances)
       .where(
         and(
-          inArray(quizInstances.status, ['open', 'countdown', 'running']),
+          inArray(quizInstances.status, ['open', 'countdown']),
           lte(quizInstances.updatedAt, params.cutoffIso),
         ),
       )
       .orderBy(quizInstances.updatedAt)
+      .limit(params.limit);
+
+    return rows;
+  }
+
+  async findExpiredRunningInstances(params: { nowIso: string; limit: number }): Promise<
+    Array<{
+      instanceId: string;
+      version: number;
+    }>
+  > {
+    const rows = await this.db
+      .select({
+        instanceId: quizInstances.instanceId,
+        version: quizInstances.version,
+      })
+      .from(quizInstances)
+      .innerJoin(
+        quizVersions,
+        eq(QUIZ_INSTANCE_COLUMNS.quizVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
+      )
+      .where(
+        and(
+          eq(quizInstances.status, 'running'),
+          isNotNull(quizInstances.startedAt),
+          sql`${quizInstances.startedAt} + (${QUIZ_VERSION_COLUMNS.durationMs} * interval '1 millisecond') <= ${params.nowIso}::timestamptz`,
+        ),
+      )
+      .orderBy(quizInstances.startedAt)
       .limit(params.limit);
 
     return rows;
@@ -443,7 +473,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
           .where(
             and(
               eq(quizInstancePlayers.instanceId, params.instanceId),
-              eq(quizInstancePlayers.status, 'joined'),
+              ne(quizInstancePlayers.status, 'disconnected'),
             ),
           );
 
@@ -510,6 +540,15 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
     // query. `rowRank` is also cast to `int` so the wire shape matches
     // the DTO/contract (number), instead of the Drizzle/PG default
     // serialization as a string.
+    const answerCounts = this.db
+      .select({
+        attemptId: quizAttemptAnswers.attemptId,
+        answeredCount: sql<number>`COUNT(*)::int`.as('answered_count'),
+      })
+      .from(quizAttemptAnswers)
+      .groupBy(quizAttemptAnswers.attemptId)
+      .as('attempt_answer_counts');
+
     const ranked = this.db.$with('leaderboard_ranked').as(
       this.db
         .select({
@@ -527,6 +566,9 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
             'score_percent',
           ),
           correctCount: quizAttempts.correctCount,
+          answeredCount: sql<number>`COALESCE(${answerCounts.answeredCount}, 0)`.as(
+            'answered_count',
+          ),
           timeTakenMs: quizAttempts.timeTakenMs,
           rowRank: sql<number>`row_number() over (
             order by ${quizAttempts.scorePercent} desc nulls last,
@@ -539,14 +581,13 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         .innerJoin(users, eq(quizInstancePlayers.userId, users.userId))
         .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
         .leftJoin(quizAttempts, eq(quizInstancePlayers.attemptId, quizAttempts.attemptId))
+        .leftJoin(answerCounts, eq(quizInstancePlayers.attemptId, answerCounts.attemptId))
         .innerJoin(quizInstances, eq(quizInstancePlayers.instanceId, quizInstances.instanceId))
         .where(eq(quizInstancePlayers.instanceId, params.instanceId)),
     );
 
     const outerConditions = [eq(ranked.instanceId, params.instanceId)];
     if (params.cursor) {
-      // Cursor = last item of previous page (rank, instancePlayerId).
-      // Rows after the cursor: rank > cursor.rank, OR same rank but instancePlayerId > cursor.instancePlayerId.
       outerConditions.push(
         sql`(
           (${ranked.rowRank} > ${params.cursor.rank})
@@ -570,6 +611,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         avatarUrl: ranked.avatarUrl,
         scorePercent: ranked.scorePercent,
         correctCount: ranked.correctCount,
+        answeredCount: ranked.answeredCount,
         timeTakenMs: ranked.timeTakenMs,
         rowRank: ranked.rowRank,
       })
@@ -597,6 +639,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         avatarUrl: row.avatarUrl,
         scorePercent: row.scorePercent,
         correctCount: row.correctCount,
+        answeredCount: row.answeredCount ?? 0,
         timeTakenMs: row.timeTakenMs,
         rank: row.rowRank,
       })),
@@ -611,7 +654,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .where(
         and(
           eq(quizInstancePlayers.instanceId, instanceId),
-          eq(quizInstancePlayers.status, 'joined'),
+          ne(quizInstancePlayers.status, 'disconnected'),
         ),
       );
 
@@ -678,7 +721,8 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .where(
         and(
           eq(quizInstancePlayers.instanceId, instanceId),
-          eq(quizInstancePlayers.status, 'joined'),
+          ne(quizInstancePlayers.status, 'disconnected'),
+          ne(quizInstancePlayers.status, 'finished'),
         ),
       );
   }
@@ -761,7 +805,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         joinedCount: sql<number>`COUNT(*)::int`.as('joined_count'),
       })
       .from(quizInstancePlayers)
-      .where(eq(quizInstancePlayers.status, 'joined'))
+      .where(ne(quizInstancePlayers.status, 'disconnected'))
       .groupBy(quizInstancePlayers.instanceId)
       .as('player_counts');
 
@@ -819,7 +863,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
   }> {
     const conditions = [
       eq(quizInstancePlayers.instanceId, params.instanceId),
-      eq(quizInstancePlayers.status, 'joined'),
+      ne(quizInstancePlayers.status, 'disconnected'),
     ];
 
     if (params.cursor) {
@@ -888,6 +932,9 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .select({
         contextType: quizAttempts.contextType,
         contextRefId: quizAttempts.contextRefId,
+        userId: quizAttempts.userId,
+        quizVersionId: quizAttempts.quizVersionId,
+        status: quizAttempts.status,
       })
       .from(quizAttempts)
       .where(eq(quizAttempts.attemptId, attemptId))

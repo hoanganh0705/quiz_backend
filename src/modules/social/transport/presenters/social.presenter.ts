@@ -5,31 +5,10 @@ import type { PaginatedResult } from '@/common/responses/paginated-result';
 import type { CursorPagination } from '@/common/responses/pagination';
 import type { BlockedUserDto } from '../../dto/response/blocked.dto';
 import type { FriendRequestDto } from '../../dto/response/friend.dto';
-import type {
-  MutualFriendsResponseDto,
-  MutualFollowersResponseDto,
-} from '../../dto/response/mutual.dto';
-import type { SocialFeedResponseDto, UserActivityResponseDto } from '../../dto/response/feed.dto';
-import type { SocialSuggestionsResponseDto } from '../../dto/response/suggestion.dto';
-import type {
-  UserFollowersResponseDto,
-  UserFollowingResponseDto,
-} from '../../dto/response/paginated.dto';
-import type { TrendingUsersListResponseDto } from '../../dto/response/trending.dto';
-import type {
-  SocialCountsDto,
-  UserSocialStatsResponseDto,
-  MySocialAnalyticsResponseDto,
-} from '../../dto/response/stats.dto';
-import type { RelationshipStatusDto } from '../../dto/response/relationship.dto';
+import type { MutualFriendsResponseDto } from '../../dto/response/mutual.dto';
+import type { RelationshipStatusDto, SocialCountsDto } from '../../dto/response/relationship.dto';
 import type { FriendLeaderboardDto } from '../../dto/response/leaderboard.dto';
-import type {
-  Friend,
-  Follower,
-  Following,
-  SearchableUser,
-  FriendRequest,
-} from '../../domain/types/social.types';
+import type { Friend, SearchableUser, FriendRequest } from '../../domain/types/social.types';
 
 /**
  * Wrap a paginated result with cursor pagination metadata.
@@ -52,11 +31,8 @@ const wrapCursorPaginatedDto = <T>(
  * Presenter for the social module. Wraps every application-service response in
  * the canonical `{ data, meta.timestamp }` envelope.
  *
- * One presenter method per endpoint keeps `git grep presenter.<name>` a
- * reliable index of which controllers have been migrated.
- *
  * Endpoints that return 204 No Content (respond / cancel friend request /
- * remove friend / unblock / follow / unfollow) bypass the presenter entirely.
+ * remove friend / unblock) bypass the presenter entirely.
  */
 @Injectable()
 export class SocialPresenter {
@@ -65,25 +41,6 @@ export class SocialPresenter {
   // Search
   readonly searchUsernameSuggestions = (payload: string[]) => ApiResponse.ok(payload);
   readonly searchUsers = (payload: SearchableUser[]) => ApiResponse.ok(payload);
-
-  // Suggestions & feed (cursor paginated)
-  readonly getSuggestions = (
-    payload: PaginatedResult<SocialSuggestionsResponseDto['items'][number]>,
-  ) => wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
-  readonly getFeed = (payload: PaginatedResult<SocialFeedResponseDto['items'][number]>) =>
-    wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
-
-  // Analytics & stats
-  readonly getMySocialAnalytics = SocialPresenter.ok<MySocialAnalyticsResponseDto>;
-  readonly getUserSocialStats = SocialPresenter.ok<UserSocialStatsResponseDto>;
-
-  // Trending
-  readonly getTrendingUsers = (dto: TrendingUsersListResponseDto) =>
-    ApiResponse.ok({ items: dto.items, nextCursor: dto.nextCursor });
-
-  // User activity (cursor paginated)
-  readonly getUserActivity = (payload: PaginatedResult<UserActivityResponseDto['items'][number]>) =>
-    wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
 
   // Friend leaderboard
   readonly getFriendLeaderboard = SocialPresenter.ok<FriendLeaderboardDto>;
@@ -105,25 +62,9 @@ export class SocialPresenter {
   // Blocked users (bare array)
   readonly getBlockedUsers = (payload: BlockedUserDto[]) => ApiResponse.ok(payload);
 
-  // Followers / following (cursor paginated)
-  readonly getFollowers = (payload: PaginatedResult<Follower>) =>
-    ApiResponse.page(payload.items, payload.pagination);
-
-  // Cursor paginated DTOs (anchored to a target user)
-  readonly getFollowersOfUser = (
-    payload: PaginatedResult<UserFollowersResponseDto['items'][number]>,
-  ) => wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
+  // Mutual friends (cursor paginated)
   readonly getMutualFriends = (
     payload: PaginatedResult<MutualFriendsResponseDto['items'][number]>,
-  ) => wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
-  readonly getMutualFollowers = (
-    payload: PaginatedResult<MutualFollowersResponseDto['items'][number]>,
-  ) => wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
-
-  readonly getFollowing = (payload: PaginatedResult<Following>) =>
-    ApiResponse.page(payload.items, payload.pagination);
-  readonly getFollowingOfUser = (
-    payload: PaginatedResult<UserFollowingResponseDto['items'][number]>,
   ) => wrapCursorPaginatedDto(payload.items, payload.pagination as CursorPagination);
 
   // Relationship & counts

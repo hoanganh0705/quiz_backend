@@ -1,5 +1,11 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { ApiExtraModels, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ApiExtraModels,
+  ApiNotFoundResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
 import { Public } from '@/common/decorators/public.decorator';
 import { SupportService } from '../../application/support.service';
 import {
@@ -7,13 +13,25 @@ import {
   ContactFormResponseDto,
   FaqCategoryDto,
   SupportArticleDto,
+  SupportInfoDto,
 } from '../../dto/support.dto';
 
 @ApiTags('Support')
-@ApiExtraModels(FaqCategoryDto, SupportArticleDto, ContactFormResponseDto)
+@ApiExtraModels(FaqCategoryDto, SupportArticleDto, ContactFormResponseDto, SupportInfoDto)
 @Controller('support')
 export class SupportController {
   constructor(private readonly supportService: SupportService) {}
+
+  @Get('info')
+  @Public()
+  @ApiOperation({ summary: 'Get support direct contact metadata and service hours' })
+  @ApiOkResponse({
+    description: 'Support contact metadata returned successfully',
+    type: SupportInfoDto,
+  })
+  getInfo(): SupportInfoDto {
+    return this.supportService.getInfo();
+  }
 
   @Get('faqs')
   @Public()
@@ -35,18 +53,6 @@ export class SupportController {
   })
   getArticles(): SupportArticleDto[] {
     return this.supportService.getArticles();
-  }
-
-  @Get('articles/:slug')
-  @Public()
-  @ApiOperation({ summary: 'Get details of a single support article by slug' })
-  @ApiOkResponse({
-    description: 'Support article returned successfully',
-    type: SupportArticleDto,
-  })
-  @ApiNotFoundResponse({ description: 'Article not found' })
-  getArticleBySlug(@Param('slug') slug: string): SupportArticleDto {
-    return this.supportService.getArticleBySlug(slug);
   }
 
   @Post('contact')

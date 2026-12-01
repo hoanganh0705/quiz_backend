@@ -84,11 +84,6 @@ function makeService() {
   const service = new UserApplicationService(
     userDomainService,
     mapper,
-    // Other dependencies are not exercised by these tests. Cast to
-    // `any` so the constructor is happy without a full DI graph.
-    {} as never,
-    {} as never,
-    {} as never,
     ownership as unknown as StorageApplicationService,
     lifecycle as unknown as StorageImageLifecycleService,
     userRepository,

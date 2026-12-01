@@ -13,9 +13,9 @@ describe('InstanceCountdownSchedulerService — cron cadence', () => {
     }
   });
 
-  it('defaults to EVERY_5_SECONDS when no override env var is set', () => {
+  it('defaults to EVERY_SECOND when no override env var is set', () => {
     delete process.env['INSTANCE_COUNTDOWN_CRON_OVERRIDE'];
-    expect(InstanceCountdownSchedulerService.CRON_EXPRESSION).toBe(CronExpression.EVERY_5_SECONDS);
+    expect(InstanceCountdownSchedulerService.CRON_EXPRESSION).toBe(CronExpression.EVERY_SECOND);
   });
 
   it('honors INSTANCE_COUNTDOWN_CRON_OVERRIDE when provided', () => {
@@ -25,7 +25,7 @@ describe('InstanceCountdownSchedulerService — cron cadence', () => {
 
   it('falls back to the default when the override is whitespace', () => {
     process.env['INSTANCE_COUNTDOWN_CRON_OVERRIDE'] = '   ';
-    expect(InstanceCountdownSchedulerService.CRON_EXPRESSION).toBe(CronExpression.EVERY_5_SECONDS);
+    expect(InstanceCountdownSchedulerService.CRON_EXPRESSION).toBe(CronExpression.EVERY_SECOND);
   });
 });
 

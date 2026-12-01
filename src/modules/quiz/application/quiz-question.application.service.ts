@@ -4,9 +4,15 @@ import { QuizQuestionService } from '../domain/question/quiz-question.service';
 import { QuizQuestionAuthorResponseMapper } from '../mappers/quiz-question-author-response.mapper';
 import { CreateQuizQuestionDto } from '../dto/request/create-quiz-question.dto';
 import { CreateQuizQuestionsDto } from '../dto/request/create-quiz-questions.dto';
+import { UpdateQuizQuestionDto } from '../dto/request/update-quiz-question.dto';
 import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
 import type { BulkQuizQuestionsResponseDto } from '../dto/response/bulk-quiz-questions-response.dto';
-import type { CreateQuizQuestionCommand, CreateQuizQuestionsCommand } from '../domain/types';
+import type { DeleteQuizQuestionResponseDto } from '../dto/response/delete-quiz-question-response.dto';
+import type {
+  CreateQuizQuestionCommand,
+  CreateQuizQuestionsCommand,
+  UpdateQuizQuestionCommand,
+} from '../domain/types';
 import {
   QuizValidationError,
   type QuizValidationErrorCode,
@@ -100,7 +106,64 @@ export class QuizQuestionApplicationService {
     };
   }
 
-  private assertValidPayload(dto: CreateQuizQuestionDto): void {
+  async updateQuizQuestion(
+    quizId: string,
+    quizVersionId: string,
+    questionId: string,
+    user: JwtPayload,
+    dto: UpdateQuizQuestionDto,
+  ): Promise<QuizQuestionAuthorDto> {
+    this.assertValidPayload(dto, false);
+
+    const command: UpdateQuizQuestionCommand = {
+      questionText: dto.questionText,
+      imageUrl: dto.imageUrl ?? null,
+      answerOptions: dto.answerOptions.map((option) => ({
+        position: option.position,
+        value: option.value,
+        isCorrect: option.isCorrect,
+      })),
+    };
+    try {
+      const rows = await this.quizQuestionService.updateQuizQuestion(
+        quizId,
+        quizVersionId,
+        questionId,
+        user,
+        command,
+      );
+      const responses = QuizQuestionAuthorResponseMapper.toAuthorQuestionResponses(rows);
+      return responses[0];
+    } catch (err) {
+      if (err instanceof QuizValidationError) {
+        throw this.translateValidationError(err);
+      }
+      throw err;
+    }
+  }
+
+  async deleteQuizQuestion(
+    quizId: string,
+    quizVersionId: string,
+    questionId: string,
+    user: JwtPayload,
+  ): Promise<DeleteQuizQuestionResponseDto> {
+    await this.quizQuestionService.deleteQuizQuestion(quizId, quizVersionId, questionId, user);
+    return {
+      questionId,
+      deleted: true,
+      message: 'Question deleted successfully',
+    };
+  }
+
+  private assertValidPayload(
+    dto: {
+      questionText?: string;
+      position?: number;
+      answerOptions: Array<{ value?: string; isCorrect: boolean }>;
+    },
+    requirePosition: boolean = true,
+  ): void {
     const fieldErrors: Array<{ field: string; message: string }> = [];
 
     const text = dto.questionText?.trim() ?? '';
@@ -113,7 +176,7 @@ export class QuizQuestionApplicationService {
       });
     }
 
-    if (typeof dto.position !== 'number' || dto.position < 1) {
+    if (requirePosition && (typeof dto.position !== 'number' || dto.position < 1)) {
       fieldErrors.push({ field: 'position', message: 'Position must be a positive integer' });
     }
 

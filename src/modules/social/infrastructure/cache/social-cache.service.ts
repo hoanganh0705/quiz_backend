@@ -41,8 +41,6 @@ export class SocialCacheService implements OnModuleInit, OnModuleDestroy {
     'friendId',
     'blockerId',
     'blockedId',
-    'followerId',
-    'followingId',
   ] as const;
 
   private unsubscribe?: () => void;

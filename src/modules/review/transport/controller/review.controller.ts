@@ -15,14 +15,12 @@ import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiAuth } from '@/common/swagger/swagger-decorators';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { ReviewApplicationService } from '../../application/review.application.service';
-import { HelpfulReviewDto, ReportReviewDto } from '../../dto/request';
+import { HelpfulReviewDto } from '../../dto/request';
 import { ReviewPresenter } from '../presenters/review.presenter';
 import {
   ApiGetReviewByIdResponses,
   ApiMarkReviewHelpfulResponses,
   ApiRemoveHelpfulVoteResponses,
-  ApiReportReviewResponses,
-  ApiReviewDashboardResponses,
 } from '../swagger/review-swagger-decorators';
 import { REVIEW_THROTTLE } from './throttle.constants';
 
@@ -33,21 +31,6 @@ export class ReviewController {
     private readonly reviewApplicationService: ReviewApplicationService,
     private readonly presenter: ReviewPresenter,
   ) {}
-
-  @Get('me')
-  @ApiAuth()
-  @Throttle({
-    default: {
-      limit: REVIEW_THROTTLE.getMyReviewDashboard.limit,
-      ttl: REVIEW_THROTTLE.getMyReviewDashboard.ttl,
-    },
-  })
-  @ApiOperation({ summary: "Get the authenticated user's review dashboard" })
-  @ApiReviewDashboardResponses()
-  async getMyReviewDashboard(@CurrentUser() user: JwtPayload) {
-    const result = await this.reviewApplicationService.getMyReviewDashboard(user);
-    return this.presenter.getMyReviewDashboard(result);
-  }
 
   @Post(':reviewId/helpful')
   @ApiAuth()
@@ -84,22 +67,6 @@ export class ReviewController {
     @CurrentUser() user: JwtPayload,
   ): Promise<void> {
     await this.reviewApplicationService.removeHelpfulVote(reviewId, user);
-  }
-
-  @Post(':reviewId/report')
-  @ApiAuth()
-  @Throttle({
-    default: { limit: REVIEW_THROTTLE.reportReview.limit, ttl: REVIEW_THROTTLE.reportReview.ttl },
-  })
-  @ApiOperation({ summary: 'Report a review' })
-  @ApiReportReviewResponses()
-  async reportReview(
-    @Param('reviewId', new ParseUUIDPipe({ version: '7' })) reviewId: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() payload: ReportReviewDto,
-  ) {
-    const result = await this.reviewApplicationService.reportReview(reviewId, user, payload);
-    return this.presenter.reportReview(result);
   }
 
   @Get(':reviewId')

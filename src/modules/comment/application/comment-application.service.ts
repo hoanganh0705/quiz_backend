@@ -34,7 +34,7 @@ export class CommentApplicationService {
   async listQuizComments(
     viewer: JwtPayload | undefined,
     quizId: string,
-    query: { limit?: number; cursor?: string | null },
+    query: { limit?: number; cursor?: string | null; parentId?: string | null },
   ): Promise<{
     items: CommentWithRepliesView[];
     pagination: { limit: number; hasNextPage: boolean; nextCursor: string | null };
@@ -46,6 +46,7 @@ export class CommentApplicationService {
       limit,
       cursor,
       viewerId: viewer?.sub ?? null,
+      ...(query.parentId !== undefined ? { parentId: query.parentId } : {}),
     });
 
     return {

@@ -2,6 +2,7 @@ import {
   WebSocketGateway,
   WebSocketServer,
   SubscribeMessage,
+  OnGatewayInit,
   OnGatewayConnection,
   OnGatewayDisconnect,
   ConnectedSocket,
@@ -32,7 +33,7 @@ const ERR_FORBIDDEN = { code: 'FORBIDDEN', message: 'You do not have permission 
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
-export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
 
@@ -45,19 +46,7 @@ export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect
 
   afterInit(): void {
     this.instanceAppService.setServer(this.server);
-    this.server.use(async (socket, next) => {
-      try {
-        const user = await this.wsJwtGuard.authenticate(socket);
-        if (user?.sub) {
-          (socket as AuthenticatedSocket).user = user;
-          next();
-        } else {
-          next(new Error('Unauthorized'));
-        }
-      } catch (err) {
-        next(err instanceof Error ? err : new Error('Unauthorized'));
-      }
-    });
+    this.wsJwtGuard.attachAuthMiddleware(this.server);
   }
 
   private async isHostCached(
@@ -76,15 +65,7 @@ export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect
   }
 
   async handleConnection(client: Socket): Promise<void> {
-    const authClient = client as AuthenticatedSocket;
-    if (!authClient.user?.sub) {
-      const authenticatedUser = await this.wsJwtGuard.authenticate(client);
-      if (authenticatedUser) {
-        authClient.user = authenticatedUser;
-      }
-    }
-
-    const user = authClient.user;
+    const user = await this.wsJwtGuard.resolveConnectionUser(client);
     if (!user?.sub) {
       this.logger.info({
         event: 'ws_unauth_disconnect',
@@ -155,6 +136,9 @@ export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
 
     const result = await this.instanceAppService.handleJoinInstanceSocket(instanceId, user);
+    if (result.status === 'running') {
+      await this.instanceAppService.restorePlayerOnReconnect(instanceId, user.sub);
+    }
     const isHost = await this.instanceAppService.handleStartGameSocket(instanceId, user);
     client.data.hostInstances = {
       ...(client.data.hostInstances ?? {}),
@@ -386,6 +370,37 @@ export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect
     return { event: 'ack', data: { received: true } };
   }
 
+  @WsThrottle(WS_RATE_LIMITS.instanceAnswerSubmitted)
+  @SubscribeMessage('player_finished')
+  async handlePlayerFinished(
+    @ConnectedSocket() _client: Socket,
+    @MessageBody() data: { instanceId: string; attemptId?: string | null },
+    @WsCurrentUser() user: JwtPayload,
+  ): Promise<{ event: string; data: Record<string, unknown> }> {
+    const result = await this.instanceAppService.handlePlayerFinishedSocket(
+      data.instanceId,
+      user,
+      data.attemptId ?? null,
+    );
+
+    this.logger.info({
+      event: 'ws_player_finished',
+      instanceId: data.instanceId,
+      userId: user.sub,
+      marked: result.marked,
+      allFinished: result.allFinished,
+    });
+
+    return {
+      event: 'ack',
+      data: {
+        received: true,
+        marked: result.marked,
+        allFinished: result.allFinished,
+      },
+    };
+  }
+
   @WsThrottle(WS_RATE_LIMITS.instanceEndGame)
   @SubscribeMessage('end_game')
   async handleEndGame(
@@ -398,6 +413,8 @@ export class InstanceGateway implements OnGatewayConnection, OnGatewayDisconnect
       return { event: 'error', data: ERR_NOT_HOST };
     }
 
-    return { event: 'ack', data: { received: true } };
+    await this.instanceAppService.handleEndGameSocket(data.instanceId, user);
+
+    return { event: 'ack', data: { received: true, finished: true } };
   }
 }

@@ -6,10 +6,8 @@ import { UserRepository } from './infrastructure/repositories/user.repository';
 import { UserAccountRepository } from './infrastructure/repositories/aggregates/user-account.repository';
 import { UserProfileRepository } from './infrastructure/repositories/aggregates/user-profile.repository';
 import { UserSettingsRepository } from './infrastructure/repositories/aggregates/user-settings.repository';
-import { UserBadgeRepository } from './infrastructure/repositories/aggregates/user-badge.repository';
 import { UserRankingRepository } from './infrastructure/repositories/aggregates/user-ranking.repository';
 import { UserActivityRepository } from './infrastructure/repositories/aggregates/user-activity.repository';
-import { UserTournamentRepository } from './infrastructure/repositories/aggregates/user-tournament.repository';
 import { UserAnalyticsRepository } from './infrastructure/repositories/aggregates/user-analytics.repository';
 import { UserSearchAdapter } from './infrastructure/adapters/user-search.adapter';
 import { UserDomainEventBus } from './domain/events/user-domain.event-bus';
@@ -35,7 +33,6 @@ import { UserSummaryService } from './application/user-summary.service';
 import { CoinModule } from '@/modules/coins/coin.module';
 import { UserResponseMapper } from './mappers/user-response.mapper';
 import { UserActivityCleanupScheduler } from './infrastructure/scheduler/user-activity-cleanup.scheduler';
-import { UserGraphqlResolver } from './graphql/user.graphql-resolver';
 
 @Module({
   imports: [
@@ -57,10 +54,8 @@ import { UserGraphqlResolver } from './graphql/user.graphql-resolver';
     UserAccountRepository,
     UserProfileRepository,
     UserSettingsRepository,
-    UserBadgeRepository,
     UserRankingRepository,
     UserActivityRepository,
-    UserTournamentRepository,
     UserAnalyticsRepository,
     { provide: USER_REPOSITORY_PORT, useExisting: UserRepository },
     { provide: USER_DOMAIN_EVENT_BUS, useExisting: UserDomainEventBus },
@@ -76,7 +71,6 @@ import { UserGraphqlResolver } from './graphql/user.graphql-resolver';
     UserSummaryService,
     UserResponseMapper,
     UserActivityCleanupScheduler,
-    UserGraphqlResolver,
   ],
   exports: [
     UserApplicationService,

@@ -9,6 +9,7 @@ export class CreateQuizQuestionsDto {
     minItems: 1,
     maxItems: 50,
     type: () => CreateQuizQuestionDto,
+    isArray: true,
     example: [
       {
         position: 1,

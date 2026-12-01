@@ -1,6 +1,7 @@
 import {
   WebSocketGateway,
   WebSocketServer,
+  OnGatewayInit,
   OnGatewayConnection,
   OnGatewayDisconnect,
   SubscribeMessage,
@@ -33,20 +34,24 @@ const WIRE_EVENT_TRANSACTION_RECORDED = 'coin:transaction_recorded' as const;
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
-export class CoinGateway implements OnGatewayConnection, OnGatewayDisconnect {
+export class CoinGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
 
   private readonly userSockets = new Map<string, Set<string>>();
 
   constructor(
+    private readonly wsJwtGuard: WsJwtGuard,
     @InjectPinoLogger(CoinGateway.name)
     private readonly logger: PinoLogger,
   ) {}
 
-  handleConnection(client: Socket): void {
-    const authClient = client as AuthenticatedSocket;
-    const user = authClient.user;
+  afterInit(): void {
+    this.wsJwtGuard.attachAuthMiddleware(this.server);
+  }
+
+  async handleConnection(client: Socket): Promise<void> {
+    const user = await this.wsJwtGuard.resolveConnectionUser(client);
     if (!user?.sub) {
       this.logger.info({
         event: 'ws_unauth_disconnect',

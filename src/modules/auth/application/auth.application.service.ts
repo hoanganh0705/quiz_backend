@@ -48,6 +48,11 @@ import { VerifyPasswordResponseDto } from '../dto/response/verify-password-respo
 import { CheckEmailResponseDto } from '../dto/response/check-email-response.dto';
 import { CheckUsernameResponseDto } from '../dto/response/check-username-response.dto';
 import { DeleteAccountResponseDto } from '../dto/response/delete-account-response.dto';
+import {
+  OAuthAccountListResponseDto,
+  OAuthLinkedAccountDto,
+  UnlinkOAuthAccountResponseDto,
+} from '../dto/response/oauth-accounts.dto';
 import { AuthResponseMapper } from '../mappers/auth-response.mapper';
 
 @Injectable()
@@ -102,6 +107,37 @@ export class AuthApplicationService {
       session,
     );
     return this.toLoginApplicationResult(result);
+  }
+
+  async listOAuthAccounts(userId: string): Promise<OAuthAccountListResponseDto> {
+    const records = await this.oauthLoginService.listLinkedAccounts(userId);
+    return {
+      accounts: records.map((record) => ({
+        oauthAccountId: record.oauthAccountId,
+        provider: record.provider,
+        providerUserId: record.providerUserId,
+        createdAt: record.createdAt,
+      })),
+    };
+  }
+
+  async linkGoogleAccount(userId: string, idToken: string): Promise<OAuthLinkedAccountDto> {
+    const linked = await this.oauthLoginService.linkAccount(userId, 'google', { idToken });
+    return {
+      oauthAccountId: linked.oauthAccountId,
+      provider: linked.provider,
+      providerUserId: linked.providerUserId,
+      createdAt: linked.createdAt,
+    };
+  }
+
+  async unlinkGoogleAccount(userId: string): Promise<UnlinkOAuthAccountResponseDto> {
+    await this.oauthLoginService.unlinkAccount(userId, 'google');
+    return {
+      provider: 'google',
+      unlinked: true,
+      message: 'Google account unlinked successfully',
+    };
   }
 
   async refreshToken(

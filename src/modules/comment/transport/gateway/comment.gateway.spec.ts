@@ -15,6 +15,7 @@
  * public `pushToQuiz` / `pushToUser` entry points (which internally
  * call `serializeEvent`) and asserting on what was emitted.
  */
+import type { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { CommentGateway } from '@/modules/comment/transport/gateway/comment.gateway';
 import type {
   CommentCreatedEvent,
@@ -51,7 +52,11 @@ function makeGateway(): {
       fetchSockets: jest.fn().mockResolvedValue([]),
     }),
   };
-  const gateway = new CommentGateway(logger as never);
+  const wsJwtGuard = {
+    attachAuthMiddleware: jest.fn(),
+    resolveConnectionUser: jest.fn().mockResolvedValue(null),
+  } as unknown as WsJwtGuard;
+  const gateway = new CommentGateway(wsJwtGuard, logger as never);
   // Inject the fake socket.io server. The property is non-null at
   // runtime thanks to @WebSocketServer(), so we bypass readonly.
   (gateway as unknown as { server: typeof fakeServer }).server = fakeServer;

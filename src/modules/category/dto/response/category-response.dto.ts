@@ -40,4 +40,16 @@ export class CategoryResponseDto {
     example: '2025-06-01T12:00:00.000Z',
   })
   updatedAt!: string;
+
+  @ApiPropertyOptional({
+    description: 'Number of users following this category',
+    example: 42,
+  })
+  followerCount?: number;
+
+  @ApiPropertyOptional({
+    description: 'Number of published quizzes in this category',
+    example: 18,
+  })
+  quizCount?: number;
 }

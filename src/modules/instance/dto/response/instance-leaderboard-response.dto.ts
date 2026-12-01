@@ -63,6 +63,13 @@ export class InstanceLeaderboardEntryDto {
   })
   correctCount!: number | null;
 
+  @ApiProperty({
+    description: 'Submitted answer count',
+    type: Number,
+    example: 20,
+  })
+  answeredCount!: number;
+
   @ApiPropertyOptional({
     description: 'Total time in milliseconds',
     type: Number,

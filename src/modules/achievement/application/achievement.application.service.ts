@@ -244,6 +244,8 @@ export class AchievementApplicationService {
       description: badgeDetails.description,
       rarity: badgeDetails.rarity,
       earnedCount: badgeDetails.earnedCount,
+      evaluationMode: badgeDetails.evaluationMode,
+      earnConditions: badgeDetails.earnConditions,
     };
   }
 
