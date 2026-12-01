@@ -90,6 +90,7 @@ export class CommentService {
       limit: limit + 1,
       cursor: repoCursor,
       viewerId: params.viewerId ?? undefined,
+      ...(params.parentId !== undefined ? { parentId: params.parentId } : {}),
     });
     const hasNextPage = items.length > limit;
     const pageItems = hasNextPage ? items.slice(0, limit) : items;

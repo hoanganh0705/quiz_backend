@@ -21,3 +21,9 @@ export type CreateQuizQuestionsCommand = {
     answerOptions: AnswerOptionCommand[];
   }[];
 };
+
+export type UpdateQuizQuestionCommand = {
+  questionText: string;
+  imageUrl: string | null;
+  answerOptions: AnswerOptionCommand[];
+};

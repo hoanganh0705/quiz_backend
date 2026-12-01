@@ -242,51 +242,6 @@ export class BookmarkController {
     await this.bookmarkApplicationService.removeBookmark(collectionId, quizId, user);
   }
 
-  @Patch('collections/:collectionId/quizzes/:quizId')
-  @Throttle({ default: BOOKMARK_THROTTLE.updateBookmark })
-  @ApiAuth()
-  @ApiUpdateBookmarkResponse()
-  @ApiCollectionIdParam()
-  @ApiBookmarkQuizIdParam()
-  @ApiOperation({
-    summary: 'Update bookmark',
-    description: 'Updates the personal notes for a bookmarked quiz in a collection.',
-  })
-  async updateBookmark(
-    @Param('collectionId', new ParseUUIDPipe({ version: '7' })) collectionId: string,
-    @Param('quizId', new ParseUUIDPipe({ version: '7' })) quizId: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() payload: UpdateBookmarkDto,
-  ) {
-    const result = await this.bookmarkApplicationService.updateBookmark(
-      collectionId,
-      quizId,
-      payload,
-      user,
-    );
-    return this.presenter.updateBookmark(result);
-  }
-
-  @Post('collections/:collectionId/move')
-  @Throttle({ default: BOOKMARK_THROTTLE.moveBookmark })
-  @ApiAuth()
-  @ApiMoveBookmarkResponse()
-  @ApiCollectionIdParam()
-  @ApiOperation({
-    summary: 'Move bookmark',
-    description:
-      'Moves a bookmark from the collection identified by the path parameter ' +
-      'into the target collection supplied in the request body.',
-  })
-  async moveBookmark(
-    @Param('collectionId', new ParseUUIDPipe({ version: '7' })) collectionId: string,
-    @CurrentUser() user: JwtPayload,
-    @Body() payload: MoveBookmarkDto,
-  ) {
-    const result = await this.bookmarkApplicationService.moveBookmark(user, collectionId, payload);
-    return this.presenter.moveBookmark(result);
-  }
-
   @Patch('collections/:collectionId')
   @Throttle({ default: BOOKMARK_THROTTLE.updateCollection })
   @ApiAuth()
@@ -307,16 +262,6 @@ export class BookmarkController {
       user,
     );
     return this.presenter.updateCollection(result);
-  }
-
-  @Get('me/stats')
-  @Throttle({ default: BOOKMARK_THROTTLE.getMyBookmarkStats })
-  @ApiAuth()
-  @ApiMyBookmarkStatsResponse()
-  @ApiOperation({ summary: 'Get my bookmark statistics' })
-  async getMyBookmarkStats(@CurrentUser() user: JwtPayload) {
-    const result = await this.bookmarkApplicationService.getMyBookmarkStats(user);
-    return this.presenter.getMyBookmarkStats(result);
   }
 
   @Delete('collections/:collectionId')

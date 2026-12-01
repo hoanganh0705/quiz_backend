@@ -70,32 +70,6 @@ export class RankingAdminController {
     private readonly presenter: RankingPresenter,
   ) {}
 
-  // ─── GET /admin/ranking/status ─────────────────────────────────────────
-  //
-  // PermissionsGuard enforces RANKING_ADMIN. No 400/404 possible.
-  @Get('status')
-  @Permissions(Permission.RANKING_ADMIN)
-  @rankingAdminUnauthorizedResponse()
-  @rankingAdminForbiddenResponse()
-  @ApiOperation({
-    summary: 'Get ranking system status',
-    description:
-      'Returns the current operational status of the ranking system: ' +
-      'dirty queue size (users awaiting recalculation). ' +
-      'The scheduler runs in the infrastructure layer and is managed by the application lifecycle.',
-  })
-  @ApiOkResource(RankingStatusResponseDto, { description: 'Ranking status returned' })
-  async getStatus() {
-    const status = await this.rankingAppService.getStatus();
-    const result: RankingStatusResponseDto = {
-      schedulerRunning: status.schedulerRunning,
-      dirtyQueueSize: status.dirtyQueueSize,
-      nextConsistencyCheck: status.nextConsistencyCheck,
-      nextPeriodReset: status.nextPeriodReset,
-    };
-    return this.presenter.getStatus(result);
-  }
-
   // ─── POST /admin/ranking/recalculate ────────────────────────────────────
   //
   // PermissionsGuard enforces RANKING_ADMIN. No 400/404 possible.

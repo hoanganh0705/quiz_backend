@@ -69,6 +69,7 @@ export class DailyChallengeAnswerDto {
 
   @ApiPropertyOptional({
     description: 'Selected option identifier (UUIDv7) — null for skipped questions',
+    type: String,
     format: 'uuid',
     nullable: true,
     example: '550e8400-e29b-71d4-a716-446655440000',

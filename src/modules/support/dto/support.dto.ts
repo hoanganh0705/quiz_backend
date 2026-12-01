@@ -1,5 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEmail, IsIn, IsNotEmpty, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class ContactFormDto {
   @ApiProperty({ description: 'Name of the sender', example: 'Alex Smith' })
@@ -26,18 +34,13 @@ export class ContactFormDto {
     example: 'general',
   })
   @IsString()
-  @IsIn([
-    'general',
-    'account',
-    'billing',
-    'quiz-creation',
-    'tournaments',
-    'privacy',
-    'technical',
-  ])
+  @IsIn(['general', 'account', 'billing', 'quiz-creation', 'tournaments', 'privacy', 'technical'])
   category!: string;
 
-  @ApiProperty({ description: 'Message body', example: 'I encountered an issue where my score did not register.' })
+  @ApiProperty({
+    description: 'Message body',
+    example: 'I encountered an issue where my score did not register.',
+  })
   @IsString()
   @IsNotEmpty()
   @MinLength(20)
@@ -51,7 +54,9 @@ export class ContactFormDto {
 }
 
 export class ContactFormResponseDto {
-  @ApiProperty({ example: 'Your support ticket has been submitted. We will get back to you shortly.' })
+  @ApiProperty({
+    example: 'Your support ticket has been submitted. We will get back to you shortly.',
+  })
   message!: string;
 
   @ApiProperty({ example: '01934f82-a7d2-7930-b328-98e948c2b531' })
@@ -78,6 +83,20 @@ export class FaqCategoryDto {
 
   @ApiProperty({ type: [FaqItemDto] })
   faqs!: FaqItemDto[];
+}
+
+export class SupportInfoDto {
+  @ApiProperty({ example: 'support@quizhub.com' })
+  email!: string;
+
+  @ApiProperty({ example: 'Under 4 hours' })
+  responseSla!: string;
+
+  @ApiProperty({ example: 'Monday – Friday, 9am – 6pm EST' })
+  businessHours!: string;
+
+  @ApiProperty({ example: 'We will never ask for your password or secret keys.' })
+  securityNotice!: string;
 }
 
 export class SupportArticleDto {

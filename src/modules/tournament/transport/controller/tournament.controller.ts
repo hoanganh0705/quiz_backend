@@ -235,108 +235,6 @@ export class TournamentController {
       .then((result) => this.presenter.listTournaments(result));
   }
 
-  @Get('upcoming')
-  @Public()
-  @Throttle({ default: TOURNAMENT_THROTTLE.getUpcomingTournaments })
-  @ApiOperation({
-    summary: 'List upcoming tournaments',
-    description:
-      'Returns an offset-paginated list of tournaments that are in `upcoming` status and have a future startAt. ' +
-      'Ordered by startAt ascending by default, or by registration deadline if specified.',
-  })
-  @ApiOkResourceList(UpcomingTournamentItemDto, 'offset', {
-    description: 'Upcoming tournaments returned',
-    example: UPCOMING_TOURNAMENTS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Query parameters failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  getUpcomingTournaments(@Query() query: GetUpcomingTournamentsQueryDto) {
-    return this.tournamentApplicationService
-      .getUpcomingTournaments(query)
-      .then((result) => this.presenter.getUpcomingTournaments(result));
-  }
-
-  @Get('active')
-  @Public()
-  @Throttle({ default: TOURNAMENT_THROTTLE.getActiveTournaments })
-  @ApiOperation({
-    summary: 'List active tournaments',
-    description:
-      'Returns an offset-paginated list of tournaments that are currently active ' +
-      '(in `registration` or `ongoing` status and within their time window).',
-  })
-  @ApiOkResourceList(ActiveTournamentItemDto, 'offset', {
-    description: 'Active tournaments returned',
-    example: ACTIVE_TOURNAMENTS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Query parameters failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  getActiveTournaments(@Query() query: GetActiveTournamentsQueryDto) {
-    return this.tournamentApplicationService
-      .getActiveTournaments(query)
-      .then((result) => this.presenter.getActiveTournaments(result));
-  }
-
-  @Get('completed')
-  @Public()
-  @Throttle({ default: TOURNAMENT_THROTTLE.getCompletedTournaments })
-  @ApiOperation({
-    summary: 'List completed tournaments',
-    description:
-      'Returns an offset-paginated list of tournaments that are in `finished` status ' +
-      'and have ended (endAt < now).',
-  })
-  @ApiOkResourceList(CompletedTournamentItemDto, 'offset', {
-    description: 'Completed tournaments returned',
-    example: COMPLETED_TOURNAMENTS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Query parameters failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  getCompletedTournaments(@Query() query: GetCompletedTournamentsQueryDto) {
-    return this.tournamentApplicationService
-      .getCompletedTournaments(query)
-      .then((result) => this.presenter.getCompletedTournaments(result));
-  }
-
-  @Get(':id/related')
-  @Public()
-  @Throttle({ default: TOURNAMENT_THROTTLE.getRelatedTournaments })
-  @ApiOperation({
-    summary: 'List related tournaments',
-    description:
-      'Returns tournaments related to the given tournament, ranked by category match (+3), description word overlap (+1 per word), and title word overlap (+0.5 per word). ' +
-      'Includes tournaments with any status except `cancelled` (includes finished tournaments for historical browsing). ' +
-      'The list is bounded by `limit` (default 5) and is returned as a non-paginated bare array.',
-  })
-  @ApiTournamentIdParam()
-  @ApiOkResourceArray(RelatedTournamentItemDto, {
-    description: 'Related tournaments returned',
-    example: RELATED_TOURNAMENTS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Path or query parameters failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  @tournamentNotFoundResponse()
-  getRelatedTournaments(
-    @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
-    @Query() query: GetRelatedTournamentsQueryDto,
-  ) {
-    return this.tournamentApplicationService
-      .getRelatedTournaments(tournamentId, query)
-      .then((result) => this.presenter.getRelatedTournaments(result));
-  }
-
   @Get(':id/stats')
   @Public()
   @Throttle({ default: TOURNAMENT_THROTTLE.getTournamentStats })
@@ -359,36 +257,6 @@ export class TournamentController {
     return this.tournamentApplicationService
       .getTournamentStats(tournamentId)
       .then((result) => this.presenter.getTournamentStats(result));
-  }
-
-  @Get(':id/winners')
-  @Public()
-  @Throttle({ default: TOURNAMENT_THROTTLE.getTournamentWinners })
-  @ApiOperation({
-    summary: 'Get tournament winners',
-    description:
-      'Returns the final winners of the tournament sorted by rank ascending. ' +
-      'The default limit is 10; pass `limit` to fetch more. ' +
-      'The list is bounded by `limit` and is returned as a non-paginated bare array.',
-  })
-  @ApiTournamentIdParam()
-  @ApiOkResourceArray(TournamentWinnerDto, {
-    description: 'Tournament winners returned',
-    example: TOURNAMENT_WINNERS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Path or query parameters failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  @tournamentNotFoundResponse()
-  getTournamentWinners(
-    @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
-    @Query() query: GetTournamentWinnersQueryDto,
-  ) {
-    return this.tournamentApplicationService
-      .getTournamentWinners(tournamentId, query)
-      .then((result) => this.presenter.getTournamentWinners(result));
   }
 
   @Get(':id')
@@ -535,48 +403,6 @@ export class TournamentController {
       .then((result) => this.presenter.softDeleteTournament(result));
   }
 
-  @Post(':id/cancel')
-  @Permissions(Permission.TOURNAMENT_CANCEL)
-  @Throttle({ default: TOURNAMENT_THROTTLE.cancelTournament })
-  @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Cancel tournament',
-    description:
-      'Transitions a tournament to the `cancelled` lifecycle status. Requires the ' +
-      '`TOURNAMENT_CANCEL` permission. Cancelling is only allowed while the ' +
-      'tournament is in `upcoming` or `registration`; an `ongoing`/`finished` tournament is protected ' +
-      'because the audit reserves those states for the finalization pipeline.',
-  })
-  @tournamentUnauthorizedResponse()
-  @ApiTournamentIdParam()
-  @ApiOkResource(CancelTournamentResponseDto, {
-    description: 'Tournament cancelled',
-    example: CANCEL_TOURNAMENT_SUCCESS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Path parameter failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  @tournamentNotFoundResponse()
-  @tournamentForbiddenResponse()
-  @tournamentConflictResponse('Tournament cannot be cancelled in its current lifecycle state')
-  @ApiConflictResponse({
-    description:
-      'Lifecycle conflict — the tournament is already in `finished` or `cancelled` status. The wire ' +
-      'example is `tournamentTerminalStateExample` (see `errors.examples.ts`).',
-    type: ProblemDetailDto,
-    example: tournamentTerminalStateExample,
-  })
-  cancelTournament(
-    @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    return this.tournamentApplicationService
-      .cancelTournament(tournamentId, user)
-      .then((result) => this.presenter.cancelTournament(result));
-  }
-
   // registerForTournament can throw:
   //   - TournamentRegistrationClosedError (400)     — status not 'registration'
   //   - TournamentFullError (400)                   — maxParticipants reached
@@ -649,40 +475,6 @@ export class TournamentController {
       .then((result) => this.presenter.getLeaderboard(result));
   }
 
-  // getMyTournamentStanding can throw:
-  //   - TournamentNotFoundError (404)         — tournament missing
-  //   - TournamentNotRegisteredError (404)    — user not registered
-  //   - TournamentForbiddenError (403)        — user is withdrawn or no standing
-  @Get(':id/my-standing')
-  @Throttle({ default: TOURNAMENT_THROTTLE.getMyTournamentStanding })
-  @ApiOperation({
-    summary: 'Get my tournament standing',
-    description:
-      'Returns the authenticated user current rank, score, percentile, and total ' +
-      'participants for the tournament. Requires the user to be an active participant.',
-  })
-  @tournamentUnauthorizedResponse()
-  @ApiTournamentIdParam()
-  @ApiOkResource(MyTournamentStandingResponseDto, {
-    description: 'Standing returned',
-    example: MY_STANDING_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description: 'Path parameter failed validation',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  @tournamentNotFoundResponse('Tournament not found, or you are not registered for this tournament')
-  @tournamentForbiddenResponse()
-  getMyTournamentStanding(
-    @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
-    @CurrentUser('sub') userId: string,
-  ) {
-    return this.tournamentApplicationService
-      .getMyTournamentStanding(tournamentId, userId)
-      .then((result) => this.presenter.getMyTournamentStanding(result));
-  }
-
   // startRoundAttempt can throw:
   //   - TournamentRoundNotOpenError (400)            — round not in 'open' status
   //   - TournamentNotFoundError (404)                — tournament missing
@@ -725,50 +517,6 @@ export class TournamentController {
     return this.tournamentApplicationService
       .startRoundAttempt(tournamentId, roundId, user)
       .then((result) => this.presenter.startRoundAttempt(result));
-  }
-
-  // unregisterFromTournament can throw:
-  //   - TournamentUnregisterClosedError (400)      — tournament not in 'registration'
-  //   - TournamentNotFoundError (404)              — tournament missing
-  //   - TournamentNotRegisteredError (404)         — user not registered
-  //   - TournamentParticipantStateError (409)      — user already withdrawn
-  //   - TournamentForbiddenError (403)             — participant not in 'active' state
-  // 400 can also be a path-validation failure (ParseUUIDPipe) — RFC 7807 ProblemDetail.
-  @Delete(':id/register')
-  @Permissions(Permission.TOURNAMENT_REGISTER)
-  @Throttle({ default: TOURNAMENT_THROTTLE.unregisterFromTournament })
-  @ApiOperation({
-    summary: 'Unregister from tournament',
-    description:
-      'Removes the authenticated user from the tournament participant list. ' +
-      'Only allowed while the tournament is still in the registration phase. ' +
-      'Returns 200 with a success message body. ' +
-      'Requires the `TOURNAMENT_REGISTER` permission.',
-  })
-  @tournamentUnauthorizedResponse()
-  @ApiTournamentIdParam()
-  @ApiOkResource(UnregisterTournamentResponseDto, {
-    description: 'Unregistered successfully',
-    example: UNREGISTER_SUCCESS_EXAMPLE,
-  })
-  @ApiBadRequestResponse({
-    description:
-      'Path parameter is malformed, or the tournament domain rejected the unregistration. ' +
-      'Returns the RFC 7807 ProblemDetail envelope. Domain reason: "Tournament unregistration ' +
-      'is only allowed during the registration phase".',
-    type: ProblemDetailDto,
-    example: ErrorResponseExamples.badRequest,
-  })
-  @tournamentNotFoundResponse('Tournament not found, or you are not registered for this tournament')
-  @tournamentConflictResponse('Invalid participant state for this operation')
-  @tournamentForbiddenResponse()
-  unregisterFromTournament(
-    @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    return this.tournamentApplicationService
-      .unregisterFromTournament(tournamentId, user)
-      .then((result) => this.presenter.unregisterFromTournament(result));
   }
 
   // withdrawFromTournament can throw:

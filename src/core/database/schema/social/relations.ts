@@ -1,19 +1,12 @@
 import { relations } from 'drizzle-orm/relations';
-import { socialFeedActivities, friendships, blockedUsers, userFollows } from './schema';
+import { friendships, blockedUsers } from './schema';
 import { users } from '../auth/schema';
 
 // =============================================================================
 // Social Domain Relations
 //
-// Relations for: socialFeedActivities, friendships, blockedUsers, userFollows
+// Relations for: friendships, blockedUsers
 // =============================================================================
-
-export const socialFeedActivitiesRelations = relations(socialFeedActivities, ({ one }) => ({
-  user: one(users, {
-    fields: [socialFeedActivities.userId],
-    references: [users.userId],
-  }),
-}));
 
 export const friendshipsRelations = relations(friendships, ({ one }) => ({
   requester: one(users, {
@@ -38,18 +31,5 @@ export const blockedUsersRelations = relations(blockedUsers, ({ one }) => ({
     fields: [blockedUsers.blockedId],
     references: [users.userId],
     relationName: 'blocked',
-  }),
-}));
-
-export const userFollowsRelations = relations(userFollows, ({ one }) => ({
-  follower: one(users, {
-    fields: [userFollows.followerId],
-    references: [users.userId],
-    relationName: 'follower',
-  }),
-  following: one(users, {
-    fields: [userFollows.followingId],
-    references: [users.userId],
-    relationName: 'following',
   }),
 }));

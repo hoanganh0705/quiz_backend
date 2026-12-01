@@ -12,6 +12,7 @@ export type ReviewDetailRow = ReviewRow & {
   username: string;
   userAvatarUrl: string | null;
   helpfulCount?: number;
+  viewerMarkedHelpful?: boolean;
 };
 
 export type ReviewDetailByIdRow = {
@@ -89,6 +90,7 @@ export interface ReviewRepositoryPort {
     cursor?: ReviewListCursor | null;
     rating?: number;
     sort?: ReviewSort;
+    viewerId?: string | null;
   }): Promise<ReviewDetailRow[]>;
 
   listUserReviews(params: {

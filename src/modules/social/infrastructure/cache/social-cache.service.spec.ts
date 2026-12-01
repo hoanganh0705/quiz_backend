@@ -39,8 +39,6 @@ function makeBus(): BusFake {
     emitFriendRemoved: jest.fn(),
     emitUserBlocked: jest.fn(),
     emitUserUnblocked: jest.fn(),
-    emitUserFollowed: jest.fn(),
-    emitUserUnfollowed: jest.fn(),
   };
   return bus;
 }
@@ -94,29 +92,6 @@ describe('SocialCacheService — domain-event invalidation', () => {
       blockerId: 'u1',
       blockedId: 'u2',
       reason: null,
-      timestamp: new Date(),
-    });
-
-    await new Promise((resolve) => setImmediate(resolve));
-
-    expect((cache.del as jest.Mock).mock.calls.map(([key]) => key)).toEqual(
-      expect.arrayContaining(['social:counts:u1', 'social:counts:u2']),
-    );
-  });
-
-  it('invalidates the cache for both users on user_followed', async () => {
-    const bus = makeBus();
-    const cache = makeCache();
-    const service = new SocialCacheService(cache, makeLogger(), bus);
-    service.onModuleInit();
-
-    bus.handlers[0]({
-      eventType: 'user_followed',
-      followId: 'f1',
-      followerId: 'u1',
-      followerUsername: 'a',
-      followingId: 'u2',
-      followingUsername: 'b',
       timestamp: new Date(),
     });
 

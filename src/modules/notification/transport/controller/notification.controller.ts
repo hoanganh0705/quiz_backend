@@ -120,33 +120,6 @@ export class NotificationController {
     return this.presenter.getUnreadCount({ count });
   }
 
-  @Get('analytics')
-  @Permissions(Permission.NOTIFICATION_ANALYTICS)
-  @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.getAnalytics })
-  @ApiAuthAction({
-    summary: 'Get notification analytics',
-    description:
-      'Returns platform-wide notification analytics. Requires `NOTIFICATION_ANALYTICS` permission. ' +
-      'Authentication via Bearer token is required.',
-    operationId: 'getNotificationAnalytics',
-  })
-  @ApiOkResource(NotificationAnalyticsDto, {
-    description: 'Notification analytics',
-    example: NOTIFICATION_ANALYTICS_EXAMPLE,
-  })
-  async getAnalytics() {
-    const result = await this.notificationService.getAnalytics();
-    const analytics: NotificationAnalyticsDto = {
-      total: result.total,
-      unread: result.unread,
-      byType: result.byType,
-      byChannel: result.byChannel,
-      last24h: result.last24h,
-      last7d: result.last7d,
-    };
-    return this.presenter.getAnalytics(analytics);
-  }
-
   @Get('preferences')
   @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.getPreferences })
   @ApiAuthAction({
@@ -179,39 +152,6 @@ export class NotificationController {
   ) {
     const result = await this.notificationService.updatePreferences(user, updateDto);
     return this.presenter.updatePreferences(result);
-  }
-
-  @Get(':notificationId')
-  @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.getNotificationDetail })
-  @ApiAuthAction({
-    summary: 'Get notification detail',
-    operationId: 'getNotificationDetail',
-  })
-  @ApiParam({
-    name: 'notificationId',
-    type: String,
-    format: 'uuid',
-    description: 'Notification UUID',
-  })
-  @ApiOkResource(NotificationResponseDto, {
-    description: 'Notification detail',
-    example: NOTIFICATION_DETAIL_EXAMPLE,
-  })
-  @ApiNotFoundResponse({
-    description:
-      'No notification exists with this `notificationId` for the authenticated user. ' +
-      '`notificationApplicationService.getNotificationDetail` throws `NotificationNotFoundError` ' +
-      'which `GlobalExceptionFilter` emits as RFC 7807 `ProblemDetailDto` with ' +
-      "`extensions.code = 'NOTIFICATION_NOT_FOUND'`.",
-    type: ProblemDetailDto,
-    example: getNotificationNotFoundExample,
-  })
-  async getNotificationDetail(
-    @Param('notificationId', new ParseUUIDPipe({ version: '7' })) notificationId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    const result = await this.notificationService.getNotificationDetail(notificationId, user);
-    return this.presenter.getNotificationDetail(result);
   }
 
   @Post(':notificationId/read')
@@ -292,23 +232,6 @@ export class NotificationController {
   @ApiAuthActionNoContent('All notifications marked as read')
   async markAllAsRead(@CurrentUser() user: JwtPayload): Promise<void> {
     await this.notificationService.markAllAsRead(user);
-  }
-
-  @Delete('read-all')
-  @Transactional()
-  @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.deleteReadNotifications })
-  @ApiAuthActionNoContent('Read notifications deleted')
-  async deleteReadNotifications(@CurrentUser() user: JwtPayload): Promise<void> {
-    await this.notificationService.deleteReadNotifications(user);
-  }
-
-  @Delete('all')
-  @Transactional()
-  @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.deleteReadNotifications })
-  @ApiAuthActionNoContent('All notifications deleted')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  async deleteAllNotificationsPath(@CurrentUser() user: JwtPayload): Promise<void> {
-    await this.notificationService.deleteAllNotifications(user);
   }
 
   @Delete()

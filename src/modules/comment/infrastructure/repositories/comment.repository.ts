@@ -183,6 +183,7 @@ export class CommentRepository implements CommentRepositoryPort {
       quizId: params.quizId,
       limit,
       cursor: scanCursor,
+      parentId: params.parentId ?? null,
     });
 
     const trimmedTopLevel = hasNextPage ? topLevel.slice(0, limit) : topLevel;
@@ -191,7 +192,9 @@ export class CommentRepository implements CommentRepositoryPort {
     const topLevelIds = trimmedTopLevel.map((c) => c.id);
 
     const [repliesResult, topLevelVotes] = await Promise.all([
-      multiReplyScan(this.db, topLevelIds, MAX_REPLIES_PER_COMMENT),
+      params.parentId
+        ? Promise.resolve([])
+        : multiReplyScan(this.db, topLevelIds, MAX_REPLIES_PER_COMMENT),
       params.viewerId
         ? this.db
             .select({

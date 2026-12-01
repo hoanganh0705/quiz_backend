@@ -172,15 +172,6 @@ export class CategoryController {
     return this.categoryPresenter.listCategories(result);
   }
 
-  @Get(':id')
-  @Public()
-  @ApiOperation({ summary: 'Get a category by ID' })
-  @ApiCategoryByIdResponse()
-  async getCategoryById(@Param('id', new ParseUUIDPipe({ version: '7' })) categoryId: string) {
-    const result = await this.categoryQueryService.getCategoryById(categoryId);
-    return this.categoryPresenter.getCategoryById(result);
-  }
-
   @Get(':slug')
   @Public()
   @ApiOperation({ summary: 'Get a category by slug' })

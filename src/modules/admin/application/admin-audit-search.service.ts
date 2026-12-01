@@ -6,6 +6,82 @@ import { authAuditLogs } from '@/core/database/schema';
 import type { AdminAuditSearchQueryDto } from '../dto/admin-audit-search-query.dto';
 import type { AdminAuditRowDto } from '../dto/admin-audit-row.dto';
 
+const MAX_EXPORT_ROWS = 5000;
+const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+
+const mapAuditRow = (r: {
+  auditLogId: string;
+  userId: string | null;
+  eventType: string;
+  ipAddress: string | null;
+  metadata: unknown;
+  createdAt: string;
+}): AdminAuditRowDto => ({
+  auditLogId: r.auditLogId,
+  userId: r.userId,
+  eventType: r.eventType,
+  ipAddress: r.ipAddress,
+  metadata: (r.metadata as Record<string, unknown> | null) ?? {},
+  createdAt: r.createdAt,
+  domain: stringField(r.metadata, 'domain'),
+  action: stringField(r.metadata, 'action'),
+  actorId: stringField(r.metadata, 'actorId'),
+  subjectUserId: stringField(r.metadata, 'subjectUserId'),
+});
+
+export function formatAuditRowsAsCsv(rows: readonly AdminAuditRowDto[]): string {
+  const headers = [
+    'auditLogId',
+    'createdAt',
+    'eventType',
+    'domain',
+    'action',
+    'actorId',
+    'subjectUserId',
+    'userId',
+    'ipAddress',
+    'metadata',
+  ];
+
+  const escapeCell = (raw: unknown): string => {
+    const str =
+      raw === null || raw === undefined
+        ? ''
+        : typeof raw === 'string' ||
+            typeof raw === 'number' ||
+            typeof raw === 'boolean' ||
+            typeof raw === 'bigint'
+          ? String(raw)
+          : JSON.stringify(raw);
+    const safe = CSV_FORMULA_PREFIX.test(str) ? `'${str}` : str;
+    if (/[",\n\r]/.test(safe)) {
+      return `"${safe.replaceAll('"', '""')}"`;
+    }
+    return safe;
+  };
+
+  const lines = [headers.join(',')];
+  for (const row of rows) {
+    lines.push(
+      [
+        row.auditLogId,
+        row.createdAt,
+        row.eventType,
+        row.domain,
+        row.action,
+        row.actorId,
+        row.subjectUserId,
+        row.userId,
+        row.ipAddress,
+        row.metadata,
+      ]
+        .map(escapeCell)
+        .join(','),
+    );
+  }
+  return `${lines.join('\n')}\n`;
+}
+
 @Injectable()
 export class AdminAuditSearchService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
@@ -43,21 +119,26 @@ export class AdminAuditSearchService {
         .where(conditions.length > 0 ? and(...conditions) : undefined),
     ]);
 
-    const items = rows.map((r) => ({
-      auditLogId: r.auditLogId,
-      userId: r.userId,
-      eventType: r.eventType,
-      ipAddress: r.ipAddress,
-      metadata: (r.metadata as Record<string, unknown> | null) ?? {},
-      createdAt: r.createdAt,
-      // Structured fields are read out of the metadata column.
-      domain: stringField(r.metadata, 'domain'),
-      action: stringField(r.metadata, 'action'),
-      actorId: stringField(r.metadata, 'actorId'),
-      subjectUserId: stringField(r.metadata, 'subjectUserId'),
-    }));
+    return { items: rows.map(mapAuditRow), page, limit, total: Number(total) };
+  }
 
-    return { items, page, limit, total: Number(total) };
+  async exportRows(query: AdminAuditSearchQueryDto): Promise<AdminAuditRowDto[]> {
+    const conditions = buildConditions(query);
+    const rows = await this.db
+      .select({
+        auditLogId: authAuditLogs.auditLogId,
+        userId: authAuditLogs.userId,
+        eventType: authAuditLogs.eventType,
+        ipAddress: authAuditLogs.ipAddress,
+        metadata: authAuditLogs.metadata,
+        createdAt: authAuditLogs.createdAt,
+      })
+      .from(authAuditLogs)
+      .where(conditions.length > 0 ? and(...conditions) : undefined)
+      .orderBy(desc(authAuditLogs.createdAt))
+      .limit(MAX_EXPORT_ROWS);
+
+    return rows.map(mapAuditRow);
   }
 }
 

@@ -213,11 +213,13 @@ export interface TopLevelScanOptions {
   quizId: string;
   limit: number;
   cursor?: CommentCursor | null;
+  parentId?: string | null;
 }
 
 /**
- * Scan the per-quiz top-level comment feed. Returns one extra row
- * beyond `limit` so the caller can detect `hasNextPage`.
+ * Scan the per-quiz top-level comment feed (or replies for a specific
+ * `parentId` when provided). Returns one extra row beyond `limit` so
+ * the caller can detect `hasNextPage`.
  *
  * Uses the two-level index
  * `idx_comments_quiz_parent_created` to satisfy the
@@ -228,13 +230,16 @@ export async function topLevelCommentScan(
   options: TopLevelScanOptions,
 ): Promise<{ items: CommentView[]; hasNextPage: boolean }> {
   const cursorCondition = cursorDesc(options.cursor);
+  const parentCondition = options.parentId
+    ? eq(commentRows.parentCommentId, options.parentId)
+    : isNull(commentRows.parentCommentId);
   const rows = await db
     .select(commentScanSelection)
     .from(commentRows)
     .where(
       and(
         eq(commentRows.quizId, options.quizId),
-        isNull(commentRows.parentCommentId),
+        parentCondition,
         isNull(commentRows.deletedAt),
         cursorCondition,
       ),

@@ -2,15 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import {
   SOCIAL_REPOSITORY_PORT,
   FRIENDSHIP_REPOSITORY_PORT,
-  USER_FOLLOW_REPOSITORY_PORT,
   BLOCK_REPOSITORY_PORT,
   type SocialRepositoryPort,
   type FriendshipRepositoryPort,
-  type UserFollowRepositoryPort,
   type BlockRepositoryPort,
 } from '../ports';
 import { SOCIAL_DOMAIN_EVENT_BUS, type SocialDomainEventBusPort } from '../ports';
@@ -23,30 +20,17 @@ import {
   USER_REPOSITORY_PORT,
   type UserRepositoryPort,
 } from '@/modules/user/domain/ports/user-repository.port';
-import { USER_DOMAIN_SERVICE, type UserDomainService } from '@/modules/user/domain/user.service';
 import type { UsernameSuggestion } from '@/modules/user/domain/ports/user-search.port';
 import type {
   FriendRequest,
   Friend,
-  Follower,
-  Following,
   SocialCounts,
   RelationshipStatus,
   CreateFriendRequestParams,
   SearchableUser,
   FriendLeaderboard,
   FriendRankingEntry,
-  PaginatedFollowersResult,
-  PaginatedFollowingResult,
-  PaginatedSocialSuggestionsResult,
   PaginatedMutualFriendsResult,
-  PaginatedMutualFollowersResult,
-  PaginatedSocialFeedResult,
-  PaginatedUserActivityResult,
-  SocialFeedActivityType,
-  UserSocialStats,
-  MySocialAnalytics,
-  TrendingUsersResult,
 } from '../types/social.types';
 import {
   SelfFriendRequestError,
@@ -59,31 +43,19 @@ import {
   FriendListForbiddenError,
   FriendshipNotFoundError,
   UserNotBlockedError,
-  FollowNotFoundError,
   SocialConsistencyError,
 } from '../errors/social.errors';
-import { UserNotFoundError } from '@/modules/user/domain/errors';
 import { isPostgresUniqueViolation } from '@/common/utils/db-error.util';
 import { AuditLogService } from '@/common/audit/audit-log.service';
 import { SocialCacheService } from '../../infrastructure/cache/social-cache.service';
-import { SocialFeedCache } from '../../infrastructure/cache/social-feed-cache.service';
 import { STORAGE_PORT, type StoragePort } from '@/core/storage/storage.port';
 
 @Injectable()
 export class SocialService {
-  private static readonly FEED_ACTIVITY_PER_USER_LIMIT = 30;
-  private static readonly FEED_ACTIVITY_PER_USER_WINDOW_MS = 60_000;
-  private static readonly FEED_ACTIVITY_BUCKET_KEY_PREFIX = 'social:feed_activity';
-  private static readonly FEED_ACTIVITY_BUCKET_TTL_SECONDS = Math.ceil(
-    SocialService.FEED_ACTIVITY_PER_USER_WINDOW_MS / 1000,
-  );
-
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(FRIENDSHIP_REPOSITORY_PORT)
     private readonly friendshipRepository: FriendshipRepositoryPort,
-    @Inject(USER_FOLLOW_REPOSITORY_PORT)
-    private readonly userFollowRepository: UserFollowRepositoryPort,
     @Inject(BLOCK_REPOSITORY_PORT)
     private readonly blockRepository: BlockRepositoryPort,
     @Inject(SOCIAL_REPOSITORY_PORT)
@@ -96,15 +68,10 @@ export class SocialService {
     private readonly ranking: RankingPort,
     @Inject(USER_REPOSITORY_PORT)
     private readonly userRepository: UserRepositoryPort,
-    @Inject(USER_DOMAIN_SERVICE)
-    private readonly userDomainService: UserDomainService,
     @Inject(STORAGE_PORT)
     private readonly storage: StoragePort,
     private readonly auditLogService: AuditLogService,
     private readonly socialCacheService: SocialCacheService,
-    private readonly socialFeedCache: SocialFeedCache,
-    @Inject(CACHE_PROVIDER)
-    private readonly cacheProvider: CacheProvider,
     @InjectPinoLogger(SocialService.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -192,11 +159,6 @@ export class SocialService {
     );
 
     if (updatedCount === 0) {
-      // Race: the requester cancelled (or another caller already
-      // responded) between our SELECT and UPDATE. The repository's
-      // `isNull(deletedAt)` + `status='pending'` filter excluded
-      // every row, so the UPDATE was a no-op. Surface as not-found
-      // to mirror `cancelFriendRequest`'s contract.
       throw new FriendRequestNotFoundError(friendshipId);
     }
 
@@ -211,23 +173,15 @@ export class SocialService {
 
     // Emit domain event
     if (accept) {
-      // `getUsernamesForUsers(a, b)` returns { followerUsername: a's username,
-      // followingUsername: b's username }. The notification is delivered to the
-      // requester (see social-notification-listener.adapter.ts) and the body
-      // reads "`<addressee>` accepted your friend request", so the value bound
-      // to `addresseeUsername` must be the addressee's username — i.e. the
-      // `followingUsername` half of the result.
-      const { followingUsername } = await this.userFollowRepository.getUsernamesForUsers(
-        friendship.requesterId,
-        friendship.addresseeId,
-      );
+      const addressee = await this.userRepository.findMeById(friendship.addresseeId);
+      const addresseeUsername = addressee?.username ?? '';
 
       this.eventBus.emitFriendRequestAccepted({
         eventType: 'friend_request_accepted',
         friendshipId,
         requesterId: friendship.requesterId,
         addresseeId: friendship.addresseeId,
-        addresseeUsername: followingUsername,
+        addresseeUsername,
         timestamp: new Date(),
       });
     } else {
@@ -253,10 +207,6 @@ export class SocialService {
     }
 
     if (friendship.status !== 'pending') {
-      // The request has already been accepted, rejected, or otherwise
-      // moved to a terminal state — there is nothing left to cancel
-      // and we want the caller (and the addressee) to see the row
-      // disappear from the Sent list rather than silently succeed.
       throw new FriendRequestNotFoundError(friendshipId);
     }
 
@@ -264,9 +214,6 @@ export class SocialService {
     const updatedCount = await this.friendshipRepository.cancelFriendRequestById(friendshipId);
 
     if (updatedCount === 0) {
-      // The row was soft-deleted by another tab / race condition
-      // between the SELECT and the UPDATE. Surface the same error
-      // the frontend already knows how to render (already cancelled).
       throw new FriendRequestNotFoundError(friendshipId);
     }
 
@@ -308,10 +255,6 @@ export class SocialService {
    *   - the requester is the target themselves (own data), or
    *   - the requester and the target are mutual friends and
    *     neither side has blocked the other.
-   *
-   * Otherwise throws `FriendListForbiddenError` (a 403). If
-   * either side has blocked the other, throws `BlockedUserError`
-   * regardless of the friendship status — blocks always win.
    */
   async getFriendsOfUser(
     requesterId: string,
@@ -476,116 +419,6 @@ export class SocialService {
     return blocked.map((b) => ({ blockedId: b.blockedId, reason: b.reason }));
   }
 
-  async followUser(followerId: string, followingId: string): Promise<void> {
-    if (followerId === followingId) {
-      throw new SelfFriendRequestError();
-    }
-
-    const relationship = await this.socialRepository.getRelationshipStatus(followerId, followingId);
-
-    if (relationship.isBlocked || relationship.isBlockedBy) {
-      throw new BlockedUserError();
-    }
-
-    const follow = await this.userFollowRepository.followUser(followerId, followingId);
-
-    await this.socialCacheService.invalidateCountsBatch([followerId, followingId]);
-
-    this.logger.info({
-      event: 'user_followed',
-      followerId,
-      followingId,
-    });
-
-    this.eventBus.emitUserFollowed({
-      eventType: 'user_followed',
-      followId: follow.followId,
-      followerId,
-      followerUsername: follow.followerUsername,
-      followingId,
-      followingUsername: follow.followingUsername,
-      timestamp: new Date(),
-    });
-  }
-
-  async unfollowUser(followerId: string, followingId: string): Promise<void> {
-    if (followerId === followingId) {
-      throw new SelfFriendRequestError();
-    }
-
-    const follow = await this.userFollowRepository.findActiveFollow(followerId, followingId);
-    if (!follow) {
-      throw new FollowNotFoundError(followingId);
-    }
-
-    const affected = await this.userFollowRepository.unfollowUser(followerId, followingId);
-    if (affected === 0) {
-      throw new SocialConsistencyError('unfollowing user', followingId);
-    }
-
-    await this.socialCacheService.invalidateCountsBatch([followerId, followingId]);
-
-    this.logger.info({
-      event: 'user_unfollowed',
-      followerId,
-      followingId,
-    });
-
-    // Emit domain event
-    this.eventBus.emitUserUnfollowed({
-      eventType: 'user_unfollowed',
-      followerId,
-      followerUsername: follow.followerUsername,
-      followingId,
-      followingUsername: follow.followingUsername,
-      timestamp: new Date(),
-    });
-  }
-
-  async getFollowers(userId: string, limit: number, cursor?: string | null): Promise<Follower[]> {
-    return this.userFollowRepository.getFollowers(userId, limit, cursor ?? undefined);
-  }
-
-  async getFollowersOfUser(
-    requesterId: string,
-    targetUserId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedFollowersResult> {
-    const relationship = await this.socialRepository.getRelationshipStatus(
-      requesterId,
-      targetUserId,
-    );
-
-    if (relationship.isBlocked || relationship.isBlockedBy) {
-      throw new BlockedUserError();
-    }
-
-    return this.userFollowRepository.getFollowersOfUser(targetUserId, cursor, limit);
-  }
-
-  async getFollowing(userId: string, limit: number, cursor?: string | null): Promise<Following[]> {
-    return this.userFollowRepository.getFollowing(userId, limit, cursor ?? undefined);
-  }
-
-  async getFollowingOfUser(
-    requesterId: string,
-    targetUserId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedFollowingResult> {
-    const relationship = await this.socialRepository.getRelationshipStatus(
-      requesterId,
-      targetUserId,
-    );
-
-    if (relationship.isBlocked || relationship.isBlockedBy) {
-      throw new BlockedUserError();
-    }
-
-    return this.userFollowRepository.getFollowingOfUser(targetUserId, cursor, limit);
-  }
-
   async getMutualFriends(
     requesterId: string,
     targetUserId: string,
@@ -604,111 +437,6 @@ export class SocialService {
     return this.friendshipRepository.getMutualFriends(requesterId, targetUserId, cursor, limit);
   }
 
-  async getMutualFollowers(
-    requesterId: string,
-    targetUserId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedMutualFollowersResult> {
-    const relationship = await this.socialRepository.getRelationshipStatus(
-      requesterId,
-      targetUserId,
-    );
-
-    if (relationship.isBlocked || relationship.isBlockedBy) {
-      throw new BlockedUserError();
-    }
-
-    return this.userFollowRepository.getMutualFollowers(requesterId, targetUserId, cursor, limit);
-  }
-
-  async getFeed(
-    userId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedSocialFeedResult> {
-    return this.socialFeedCache.getOrSetFeed(userId, '1', () =>
-      this.socialRepository.getFeed(userId, cursor, limit),
-    );
-  }
-
-  async getUserActivity(
-    requesterId: string,
-    targetUserId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedUserActivityResult> {
-    const relationship = await this.socialRepository.getRelationshipStatus(
-      requesterId,
-      targetUserId,
-    );
-
-    if (relationship.isBlocked || relationship.isBlockedBy) {
-      throw new BlockedUserError();
-    }
-    await this.userDomainService.assertPrivacyFlag(targetUserId, requesterId, 'showActivity');
-
-    return this.socialRepository.findActivitiesByUserId(targetUserId, cursor, limit);
-  }
-
-  async recordFeedActivity(params: {
-    userId: string;
-    activityType: SocialFeedActivityType;
-    occurredAt: string;
-    payload: Record<string, unknown>;
-  }): Promise<void> {
-    const allowed = await this.assertUnderFeedActivityThrottle(params.userId, params.activityType);
-    if (!allowed) {
-      return;
-    }
-    await this.socialRepository.createFeedActivity(params);
-  }
-
-  private async assertUnderFeedActivityThrottle(
-    userId: string,
-    activityType: SocialFeedActivityType,
-  ): Promise<boolean> {
-    const bucketKey = `${SocialService.FEED_ACTIVITY_BUCKET_KEY_PREFIX}:${userId}:${activityType}`;
-
-    let count: number;
-    try {
-      count = await this.cacheProvider.incrementCounterWithInitialTtlSeconds(
-        bucketKey,
-        SocialService.FEED_ACTIVITY_BUCKET_TTL_SECONDS,
-      );
-    } catch (error) {
-      this.logger.warn({
-        event: 'social_feed_activity_throttle_unavailable',
-        userId,
-        activityType,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-      return true;
-    }
-
-    if (count > SocialService.FEED_ACTIVITY_PER_USER_LIMIT) {
-      this.logger.warn({
-        event: 'social_feed_activity_throttled',
-        userId,
-        activityType,
-        windowMs: SocialService.FEED_ACTIVITY_PER_USER_WINDOW_MS,
-        limit: SocialService.FEED_ACTIVITY_PER_USER_LIMIT,
-        count,
-      });
-      return false;
-    }
-
-    return true;
-  }
-
-  async getSuggestions(
-    userId: string,
-    cursor?: string | null,
-    limit?: number,
-  ): Promise<PaginatedSocialSuggestionsResult> {
-    return await this.socialRepository.getSuggestions(userId, cursor, limit);
-  }
-
   async getRelationshipStatus(userId: string, targetId: string): Promise<RelationshipStatus> {
     return await this.socialRepository.getRelationshipStatus(userId, targetId);
   }
@@ -719,73 +447,6 @@ export class SocialService {
     );
   }
 
-  async getUserSocialStats(userId: string): Promise<UserSocialStats> {
-    const user = await this.userRepository.findMeById(userId);
-
-    if (!user) {
-      this.logger.warn({ event: 'social_user_stats_user_not_found', userId });
-      throw new UserNotFoundError();
-    }
-
-    return await this.socialRepository.getUserSocialStats(userId);
-  }
-
-  async getMySocialAnalytics(userId: string): Promise<MySocialAnalytics> {
-    const user = await this.userRepository.findMeById(userId);
-
-    if (!user) {
-      this.logger.warn({ event: 'social_my_analytics_user_not_found', userId });
-      throw new UserNotFoundError();
-    }
-
-    return await this.socialRepository.getSocialAnalytics(userId);
-  }
-
-  async getTrendingUsers(limit: number, cursor?: string | null): Promise<TrendingUsersResult> {
-    const result = await this.socialRepository.getTrendingUsers(limit, cursor);
-
-    if (result.items.length === 0) {
-      return result;
-    }
-
-    const userIds = result.items.map((u) => u.userId);
-
-    const trends = await this.ranking.getRankTrendsForUsers(userIds, ['weekly', 'monthly']);
-
-    const enrichedItems = result.items.map((user) => {
-      const userTrends = trends.get(user.userId) ?? [];
-      const weeklyTrend = userTrends.find((t) => t.period === 'weekly') ?? null;
-      const monthlyTrend = userTrends.find((t) => t.period === 'monthly') ?? null;
-      return {
-        ...user,
-        weeklyRankTrend: weeklyTrend
-          ? {
-              period: weeklyTrend.period,
-              currentRank: weeklyTrend.currentRank,
-              previousRank: weeklyTrend.previousRank,
-              change: weeklyTrend.change,
-              direction: weeklyTrend.direction,
-              currentXp: weeklyTrend.currentXp,
-              previousXp: weeklyTrend.previousXp,
-            }
-          : null,
-        monthlyRankTrend: monthlyTrend
-          ? {
-              period: monthlyTrend.period,
-              currentRank: monthlyTrend.currentRank,
-              previousRank: monthlyTrend.previousRank,
-              change: monthlyTrend.change,
-              direction: monthlyTrend.direction,
-              currentXp: monthlyTrend.currentXp,
-              previousXp: monthlyTrend.previousXp,
-            }
-          : null,
-      };
-    });
-
-    return { items: enrichedItems, nextCursor: result.nextCursor };
-  }
-
   async searchUsernameSuggestions(query: string, limit: number): Promise<UsernameSuggestion[]> {
     return await this.userSearch.searchUsernameSuggestions(query, limit);
   }
@@ -793,10 +454,7 @@ export class SocialService {
   /**
    * Search users for adding as friends.
    * Excludes the searcher, users the searcher has blocked, and
-   * users who have blocked the searcher (the latter is a
-   * privacy-preserving no-op: if B blocked A, A cannot see B
-   * in search results). Returns users with their relationship
-   * status to the searcher.
+   * users who have blocked the searcher.
    */
   async searchUsers(searcherId: string, query: string, limit: number): Promise<SearchableUser[]> {
     const trimmed = query.trim();
@@ -814,8 +472,6 @@ export class SocialService {
       const status = statusMap.get(user.userId) ?? {
         isFriend: false,
         hasPendingRequest: false,
-        isFollower: false,
-        isFollowing: false,
         isBlocked: false,
         isBlockedBy: false,
       };
@@ -845,20 +501,12 @@ export class SocialService {
   /**
    * Get leaderboard of friends sorted by XP.
    * Supports weekly, monthly, and all-time rankings.
-   *
-   * Optimization: Fetches a capped number of friends (max of 3x limit or 50)
-   * instead of always fetching 1000. This reduces database load for small limits
-   * while still fetching enough candidates to fill the leaderboard after filtering
-   * friends with zero XP.
    */
   async getFriendLeaderboard(
     userId: string,
     period: 'weekly' | 'monthly' | 'all_time',
     limit: number = 20,
   ): Promise<FriendLeaderboard> {
-    // Optimization: Fetch enough friends to get `limit` entries after XP filtering.
-    // Use 3x multiplier as a balance between fetching too many and having enough candidates.
-    // Minimum of 50 ensures we have enough candidates for small limits.
     const friendFetchLimit = Math.max(limit * 3, 50);
     const friends = await this.socialRepository.getFriends(userId, friendFetchLimit, null);
 
@@ -871,16 +519,13 @@ export class SocialService {
       };
     }
 
-    // Get friend IDs
     const friendIds = friends.map((f) => f.userId);
 
-    // Get rankings and trends for friends in parallel
     const [rankings, trends] = await Promise.all([
       this.ranking.getRankingsForUsers(friendIds, period),
       this.ranking.getRankTrendsForUsers(friendIds, ['weekly', 'monthly']),
     ]);
 
-    // Build entries with rankings and trends
     const entries: FriendRankingEntry[] = friends
       .map((friend) => {
         const ranking = rankings.get(friend.userId);
@@ -888,7 +533,7 @@ export class SocialService {
         const weeklyTrend = userTrends.find((t) => t.period === 'weekly') ?? null;
         const monthlyTrend = userTrends.find((t) => t.period === 'monthly') ?? null;
         return {
-          rank: 0, // Will be calculated
+          rank: 0,
           userId: friend.userId,
           username: friend.username,
           displayName: friend.displayName,
@@ -919,10 +564,9 @@ export class SocialService {
             : null,
         };
       })
-      .filter((e) => e.xp > 0) // Only include friends with XP
-      .sort((a, b) => b.xp - a.xp); // Sort by XP descending
+      .filter((e) => e.xp > 0)
+      .sort((a, b) => b.xp - a.xp);
 
-    // Assign ranks (handle ties)
     let currentRank = 0;
     let currentXp = -1;
     for (let i = 0; i < entries.length; i++) {
@@ -933,11 +577,9 @@ export class SocialService {
       entries[i].rank = currentRank;
     }
 
-    // Get current user's rank in the friend leaderboard
     const currentUserEntry = entries.find((e) => e.userId === userId);
     const currentUserRank = currentUserEntry?.rank ?? null;
 
-    // Apply limit
     const limitedEntries = entries.slice(0, limit);
 
     return {

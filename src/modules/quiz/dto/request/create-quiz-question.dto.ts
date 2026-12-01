@@ -4,6 +4,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -16,7 +17,16 @@ import {
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { trimString, trimStringToNullIfBlank } from '@/common/utils/text.util';
 
-class CreateQuizAnswerOptionDto {
+export const QUIZ_QUESTION_TYPES = [
+  'single_choice',
+  'multiple_choice',
+  'true_false',
+  'short_answer',
+] as const;
+
+export type QuizQuestionType = (typeof QUIZ_QUESTION_TYPES)[number];
+
+export class CreateQuizAnswerOptionDto {
   @ApiProperty({ description: 'Display order of the option (1-based)', minimum: 1, example: 1 })
   @Type(() => Number)
   @IsInt()
@@ -77,11 +87,21 @@ export class CreateQuizQuestionDto {
   @MaxLength(2048)
   imageUrl?: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Question interaction type',
+    enum: QUIZ_QUESTION_TYPES,
+    example: 'single_choice',
+  })
+  @IsOptional()
+  @IsIn(QUIZ_QUESTION_TYPES)
+  questionType?: QuizQuestionType;
+
   @ApiProperty({
     description: 'Answer options (minimum 2, maximum 10)',
     minItems: 2,
     maxItems: 10,
     type: () => CreateQuizAnswerOptionDto,
+    isArray: true,
     example: [
       { position: 1, value: 'Outputs text to the console', isCorrect: true },
       { position: 2, value: 'Creates a new variable', isCorrect: false },

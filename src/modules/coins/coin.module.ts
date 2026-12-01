@@ -2,7 +2,6 @@ import { forwardRef as nestForwardRef, Module } from '@nestjs/common';
 import { DatabaseModule } from '@/core/database/database.module';
 import { RedisModule } from '@/core/redis/redis.module';
 import { CoinController } from './transport/controller/coin.controller';
-import { CoinAdminController } from './transport/controller/coin-admin.controller';
 
 import { CoinIngestionService } from './domain/services/coin-ingestion.service';
 import { CoinSpendService } from './domain/services/coin-spend.service';
@@ -49,7 +48,7 @@ import { USER_DOMAIN_EVENT_BUS } from '@/modules/user/domain/events/user-domain-
     nestForwardRef(() => DailyChallengeModule),
     nestForwardRef(() => UserModule),
   ],
-  controllers: [CoinController, CoinAdminController],
+  controllers: [CoinController],
   providers: [
     CoinIngestionService,
     {

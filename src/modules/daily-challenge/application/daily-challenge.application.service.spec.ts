@@ -26,6 +26,7 @@ type Row = DailyChallengeRow & DailyChallengeHistoryItem;
 class FakeRepository implements DailyChallengeRepositoryPort {
   rows: Row[] = [];
   breakdown: DailyChallengeCategoryBreakdownRow[] = [];
+  completedDatesDesc: string[] = [];
   leaderboard: DailyChallengeLeaderboardEntry[] = [];
   attempts = new Map<string, DailyChallengeAttemptRow>();
   callLog: string[] = [];
@@ -110,6 +111,10 @@ class FakeRepository implements DailyChallengeRepositoryPort {
   async getCategoryBreakdown(userId: string): Promise<DailyChallengeCategoryBreakdownRow[]> {
     this.callLog.push(userId);
     return this.breakdown;
+  }
+
+  async getCompletedChallengeDatesDesc(_userId: string, _maxDate: string): Promise<string[]> {
+    return this.completedDatesDesc;
   }
 
   async runInTransaction<T>(
@@ -1029,6 +1034,58 @@ describe('DailyChallengeApplicationService', () => {
       const padded = recorded?.answers ?? [];
       expect(padded.length).toBe(1);
       expect(padded[0]).toBe(SKIPPED_ANSWER_SENTINEL);
+    });
+  });
+
+  describe('getToday — dedicated daily challenge streak', () => {
+    it('returns streak: null when unauthenticated', async () => {
+      const repo = new FakeRepository();
+      repo.rows.push({
+        challengeId: 'dc-1',
+        challengeDate: '2099-01-01',
+        quizId: 'q-1',
+        quizVersionId: 'qv-1',
+        rewardXp: 100,
+        createdAt: '2099-01-01T00:00:00.000Z',
+        expiresAt: '2099-01-02T00:00:00.000Z',
+        quizTitle: 'Today Quiz',
+        quizSlug: 'today-quiz',
+        difficulty: 'easy',
+        totalQuestions: 5,
+        scorePercent: 0,
+        completedAt: '',
+      });
+      repo.completedDatesDesc = ['2099-01-01'];
+
+      const { service } = makeService(repo);
+      const today = await service.getToday(null);
+      expect(today.streak).toBeNull();
+    });
+
+    it('computes consecutive daily challenge streak when authenticated', async () => {
+      const repo = new FakeRepository();
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const yesterdayUtc = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      repo.rows.push({
+        challengeId: 'dc-1',
+        challengeDate: todayUtc,
+        quizId: 'q-1',
+        quizVersionId: 'qv-1',
+        rewardXp: 100,
+        createdAt: `${todayUtc}T00:00:00.000Z`,
+        expiresAt: `${todayUtc}T23:59:59.000Z`,
+        quizTitle: 'Today Quiz',
+        quizSlug: 'today-quiz',
+        difficulty: 'easy',
+        totalQuestions: 5,
+        scorePercent: 0,
+        completedAt: '',
+      });
+      repo.completedDatesDesc = [yesterdayUtc];
+
+      const { service } = makeService(repo);
+      const today = await service.getToday('user-1');
+      expect(today.streak).toBe(1);
     });
   });
 });

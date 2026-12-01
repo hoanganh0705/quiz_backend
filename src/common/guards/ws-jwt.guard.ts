@@ -6,7 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { Socket } from 'socket.io';
+import type { Server, Socket } from 'socket.io';
 import { jwtConfig } from '@/core/config';
 import type { JwtConfig } from '@/core/config';
 import { isUserRole } from '@/common/types/user-role.type';
@@ -35,6 +35,40 @@ export class WsJwtGuard implements CanActivate {
 
     client.user = payload;
     return true;
+  }
+
+  /** Registers Socket.IO handshake middleware to populate `socket.user` before connect. */
+  attachAuthMiddleware(server: Server): void {
+    server.use((socket, next) => {
+      void this.authenticate(socket)
+        .then((user) => {
+          if (user?.sub) {
+            (socket as AuthenticatedSocket).user = user;
+            next();
+          } else {
+            next(new Error('Unauthorized'));
+          }
+        })
+        .catch((err: unknown) => {
+          next(err instanceof Error ? err : new Error('Unauthorized'));
+        });
+    });
+  }
+
+  /** Returns the authenticated user on a connecting socket, running JWT verification if needed. */
+  async resolveConnectionUser(client: Socket): Promise<JwtPayload | null> {
+    const authClient = client as AuthenticatedSocket;
+    if (authClient.user?.sub) {
+      return authClient.user;
+    }
+
+    const authenticatedUser = await this.authenticate(client);
+    if (authenticatedUser?.sub) {
+      authClient.user = authenticatedUser;
+      return authenticatedUser;
+    }
+
+    return null;
   }
 
   async authenticate(client: Socket): Promise<JwtPayload | null> {

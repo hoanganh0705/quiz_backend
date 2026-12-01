@@ -9,6 +9,7 @@ export class TagResponseMapper {
       slug: row.slug,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      ...(row.followerCount !== undefined ? { followerCount: row.followerCount } : {}),
     };
   }
 }

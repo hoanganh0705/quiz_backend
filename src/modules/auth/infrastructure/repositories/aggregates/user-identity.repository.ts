@@ -1,6 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
 import { notDeleted } from '@/common/database/soft-delete.helper';
+import { activeCurrentStreakSql } from '@/common/database/streak.helper';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { users, userProfiles, userRanking, userSessions } from '@/core/database/schema';
@@ -108,7 +109,7 @@ export class UserIdentityRepository {
         username: users.username,
         email: users.email,
         xpTotal: sql<number>`COALESCE(${userRanking.allTimeXp}, 0)`,
-        currentStreak: users.currentStreak,
+        currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
         longestStreak: users.longestStreak,
         settings: users.settings,
         createdAt: users.createdAt,

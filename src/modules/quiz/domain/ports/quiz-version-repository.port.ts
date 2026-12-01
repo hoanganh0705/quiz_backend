@@ -100,6 +100,12 @@ export interface QuizVersionRepositoryPort {
     command?: UpdateQuizVersionCommand;
     nowIso: string;
   }): Promise<QuizVersionRow>;
+
+  /**
+   * Deletes a draft quiz version owned by the given quiz inside a transaction.
+   * Returns false if no matching draft version exists.
+   */
+  deleteDraftQuizVersion(params: { quizId: string; quizVersionId: string }): Promise<boolean>;
 }
 
 export const QUIZ_VERSION_REPOSITORY_PORT = Symbol('QUIZ_VERSION_REPOSITORY_PORT');

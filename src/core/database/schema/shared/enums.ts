@@ -134,22 +134,6 @@ export const activityEventType = pgEnum('activity_event_type', [
   'streak_milestone',
 ]);
 
-export const socialFeedActivityType = pgEnum('social_feed_activity_type', [
-  'badge_earned',
-  'badge_revoked',
-  'rank_milestone',
-  'peak_rank_achieved',
-  'tournament_joined',
-  'tournament_completed',
-  'tournament_won',
-  'comment_created',
-  'quiz_completed',
-  'quiz_milestone',
-  'instance_created',
-  'instance_joined',
-  'instance_completed',
-]);
-
 export const friendshipStatus = pgEnum('friendship_status', [
   'pending',
   'accepted',

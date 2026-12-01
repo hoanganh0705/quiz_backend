@@ -12,11 +12,6 @@ export type UpdateSettingsCommand = {
   privacy?: UserPrivacySettingsDto;
 };
 
-export type ListUserBadgesQuery = {
-  limit?: number;
-  cursor?: { earnedAt: string; userBadgeId: string } | null;
-};
-
 export type UserRankingSummary = {
   userId: string;
   globalRank: number | null;

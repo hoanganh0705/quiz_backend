@@ -98,5 +98,13 @@ export class DailyChallengeResponseDto {
     nullable: true,
   })
   categoryName?: string | null;
-}
 
+  @ApiPropertyOptional({
+    description:
+      'Consecutive daily challenge days completed by the authenticated viewer (UTC). ' +
+      'Null when unauthenticated.',
+    example: 3,
+    nullable: true,
+  })
+  streak?: number | null;
+}

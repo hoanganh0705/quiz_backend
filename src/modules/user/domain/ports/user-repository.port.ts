@@ -1,5 +1,4 @@
 import type { UserAnalytics } from '../types/user-analytics';
-import type { TournamentStatus } from '@/modules/tournament/types/tournament.types';
 import type { DrizzleDB } from '@/core/database/database.module';
 
 export interface UserMeRow {
@@ -37,14 +36,6 @@ export interface UserLookupRow {
 
 export type ModeratorRole = 'admin' | 'moderator';
 
-export interface UserBadgeRow {
-  userBadgeId: string;
-  badgeId: string;
-  name: string;
-  description: string | null;
-  earnedAt: string;
-}
-
 export interface UserRankingRow {
   userId: string;
   globalRank: number | null;
@@ -65,50 +56,6 @@ export interface UserActivityRow {
   metadata: unknown;
 }
 
-export interface MyTournamentRow {
-  participantId: string;
-  tournamentId: string;
-  name: string;
-  status: TournamentStatus;
-  registeredAt: string;
-  startAt: string;
-  endAt: string;
-}
-
-export interface MyTournamentHistoryRow {
-  participantId: string;
-  tournamentId: string;
-  tournamentName: string;
-  finalRank: number | null;
-  finalScore: number;
-  participantCount: number;
-  completedAt: string;
-}
-
-export interface PublicTournamentProfileRow {
-  userId: string;
-  tournamentsPlayed: number;
-  tournamentsWon: number;
-  bestRank: number | null;
-  averageRank: number | null;
-  top10Finishes: number;
-  totalTournamentScore: number;
-  lastTournamentAt: string | null;
-}
-
-export interface MyTournamentAnalyticsRow {
-  tournamentsPlayed: number;
-  wins: number;
-  top3Finishes: number;
-  top10Finishes: number;
-  averageRank: number | null;
-  bestRank: number | null;
-  averageScore: number;
-  totalTournamentScore: number;
-  completionRate: number;
-  lastTournamentAt: string | null;
-}
-
 export interface UserRepositoryPort {
   findMeById(userId: string): Promise<UserMeRow | null>;
   findAvatarPublicIdByUserId(userId: string): Promise<string | null>;
@@ -121,11 +68,6 @@ export interface UserRepositoryPort {
     showRankImprovement: boolean;
     showTournamentActivity: boolean;
   } | null>;
-  listUserBadges(params: {
-    userId: string;
-    limit: number;
-    cursor?: { earnedAt: string; userBadgeId: string } | null;
-  }): Promise<UserBadgeRow[]>;
   getUserRanking(userId: string): Promise<UserRankingRow | null>;
   createUserRanking(userId: string): Promise<UserRankingRow>;
   getUserAnalytics(userId: string): Promise<UserAnalytics>;
@@ -134,18 +76,6 @@ export interface UserRepositoryPort {
     limit: number;
     cursor?: { createdAt: string; eventId: string } | null;
   }): Promise<UserActivityRow[]>;
-  listMyTournaments(params: {
-    userId: string;
-    limit: number;
-    cursor?: { registeredAt: string; participantId: string } | null;
-  }): Promise<{ items: MyTournamentRow[]; hasNextPage: boolean }>;
-  listMyTournamentHistory(params: {
-    userId: string;
-    limit: number;
-    cursor?: { completedAt: string; participantId: string } | null;
-  }): Promise<{ items: MyTournamentHistoryRow[]; hasNextPage: boolean }>;
-  getPublicTournamentProfile(userId: string): Promise<PublicTournamentProfileRow>;
-  getMyTournamentAnalytics(userId: string): Promise<MyTournamentAnalyticsRow>;
   updateProfile(
     userId: string,
     patch: {

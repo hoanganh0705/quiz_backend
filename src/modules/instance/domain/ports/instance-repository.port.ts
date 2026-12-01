@@ -56,6 +56,7 @@ export type InstanceLeaderboardEntry = {
   avatarUrl: string | null;
   scorePercent: number | null;
   correctCount: number | null;
+  answeredCount: number;
   timeTakenMs: number | null;
   rank: number;
 };
@@ -85,6 +86,9 @@ export type LeaderboardCursorPayload = {
 export type AttemptContextInfo = {
   contextType: string;
   contextRefId: string | null;
+  userId: string;
+  quizVersionId: string;
+  status: string;
 };
 
 export interface QuizInstanceRepositoryPort {
@@ -174,6 +178,13 @@ export interface QuizInstanceRepositoryPort {
   >;
 
   findAbandonedInstances(params: { cutoffIso: string; limit: number }): Promise<
+    Array<{
+      instanceId: string;
+      version: number;
+    }>
+  >;
+
+  findExpiredRunningInstances?(params: { nowIso: string; limit: number }): Promise<
     Array<{
       instanceId: string;
       version: number;

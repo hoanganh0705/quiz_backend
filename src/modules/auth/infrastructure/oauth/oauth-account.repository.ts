@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { oauthAccounts, users } from '@/core/database/schema';
@@ -159,5 +159,55 @@ export class OAuthAccountRepository implements OAuthAccountRepositoryPort {
       providerUserId: result.providerUserId,
       createdAt: result.createdAt,
     };
+  }
+
+  async findByUserId(userId: string): Promise<OAuthAccountRecord[]> {
+    const rows = await this.db
+      .select({
+        oauthAccountId: oauthAccounts.oauthAccountId,
+        userId: oauthAccounts.userId,
+        provider: oauthAccounts.provider,
+        providerUserId: oauthAccounts.providerUserId,
+        createdAt: oauthAccounts.createdAt,
+      })
+      .from(oauthAccounts)
+      .where(eq(oauthAccounts.userId, userId));
+
+    return rows.filter((row): row is OAuthAccountRecord => row.provider === 'google');
+  }
+
+  async deleteByUserIdAndProvider(params: {
+    userId: string;
+    provider: OAuthProvider;
+  }): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+
+    return this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(oauthAccounts)
+        .where(
+          and(eq(oauthAccounts.userId, params.userId), eq(oauthAccounts.provider, params.provider)),
+        )
+        .returning({ oauthAccountId: oauthAccounts.oauthAccountId });
+
+      if (deleted.length === 0) {
+        return false;
+      }
+
+      await this.outbox.scheduleEvent(
+        {
+          aggregateType: 'oauth_account',
+          eventType: 'oauth_account_unlinked',
+          payload: {
+            userId: params.userId,
+            provider: params.provider,
+          },
+          nowIso,
+        },
+        tx,
+      );
+
+      return true;
+    });
   }
 }

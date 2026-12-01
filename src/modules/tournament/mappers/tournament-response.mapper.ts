@@ -12,6 +12,35 @@ import {
   TournamentLeaderboardEntryDto,
 } from '../dto/response';
 
+import type { TournamentStatus } from '../types/tournament.types';
+
+function resolveEffectiveStatus(
+  status: TournamentStatus,
+  startAt: string,
+  endAt: string,
+  nowMs: number = Date.now(),
+): TournamentStatus {
+  if (status === 'cancelled' || status === 'finished') {
+    return status;
+  }
+
+  const endMs = Date.parse(endAt);
+  if (!Number.isNaN(endMs) && endMs <= nowMs) {
+    return 'finished';
+  }
+
+  if (status === 'ongoing') {
+    return 'ongoing';
+  }
+
+  const startMs = Date.parse(startAt);
+  if (!Number.isNaN(startMs) && startMs <= nowMs) {
+    return 'ongoing';
+  }
+
+  return status;
+}
+
 @Injectable()
 export class TournamentResponseMapper {
   toTournamentResponse(row: TournamentRow): TournamentResponseDto {
@@ -20,7 +49,7 @@ export class TournamentResponseMapper {
       title: row.title,
       description: row.description,
       difficulty: row.difficulty,
-      status: row.status,
+      status: resolveEffectiveStatus(row.status, row.startAt, row.endAt),
       prize: row.prize,
       startAt: row.startAt,
       endAt: row.endAt,
@@ -42,7 +71,7 @@ export class TournamentResponseMapper {
       title: row.title,
       description: row.description,
       difficulty: row.difficulty,
-      status: row.status,
+      status: resolveEffectiveStatus(row.status, row.startAt, row.endAt),
       prize: row.prize,
       startAt: row.startAt,
       endAt: row.endAt,

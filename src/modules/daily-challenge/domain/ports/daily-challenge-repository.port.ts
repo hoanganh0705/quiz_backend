@@ -57,6 +57,7 @@ export interface DailyChallengeRepositoryPort {
     createdAt: string;
   }): Promise<{ challengeId: string }>;
   getCategoryBreakdown(userId: string): Promise<DailyChallengeCategoryBreakdownRow[]>;
+  getCompletedChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]>;
   runInTransaction<T>(
     work: (
       tx: DailyChallengeTx,

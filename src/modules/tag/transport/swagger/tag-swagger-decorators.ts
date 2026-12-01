@@ -27,7 +27,7 @@ import {
   TagAnalyticsResponseDto,
 } from '../../dto/response/parity-response.dto';
 import { TagResponseDto } from '../../dto/response/tag-response.dto';
-import { QuizListResponseDto } from '@/modules/quiz/dto/response/quiz-list-response.dto';
+import { QuizListItemDto } from '@/modules/quiz/dto/response/quiz-list-item.dto';
 import { TAG_QUIZZES_EXAMPLE } from './examples/tag.examples';
 import {
   analyticsBadRequestExample,
@@ -181,7 +181,7 @@ export const ApiTrendingTagsResponse = (): MethodDecorator =>
 
 export const ApiTagQuizzesResponse = (): MethodDecorator =>
   applyDecorators(
-    ApiOkResourceList(QuizListResponseDto, 'cursor', {
+    ApiOkResourceList(QuizListItemDto, 'cursor', {
       description: 'Returns the quizzes in the tag.',
       example: TAG_QUIZZES_EXAMPLE,
     }),

@@ -104,15 +104,46 @@ export class TournamentCrudRepository {
     };
   }
 
+  private buildEffectiveStatusCondition(
+    status: TournamentStatus,
+    nowIso: string,
+  ): ReturnType<typeof sql<unknown>> {
+    switch (status) {
+      case 'cancelled':
+        return eq(tournaments.status, 'cancelled');
+      case 'finished':
+        return or(
+          eq(tournaments.status, 'finished'),
+          and(ne(tournaments.status, 'cancelled'), sql`${tournaments.endAt} <= ${nowIso}`),
+        ) as ReturnType<typeof sql<unknown>>;
+      case 'ongoing':
+        return and(
+          ne(tournaments.status, 'cancelled'),
+          ne(tournaments.status, 'finished'),
+          sql`${tournaments.endAt} > ${nowIso}`,
+          or(eq(tournaments.status, 'ongoing'), sql`${tournaments.startAt} <= ${nowIso}`),
+        ) as ReturnType<typeof sql<unknown>>;
+      case 'upcoming':
+      case 'registration':
+        return and(
+          eq(tournaments.status, status),
+          sql`${tournaments.startAt} > ${nowIso}`,
+          sql`${tournaments.endAt} > ${nowIso}`,
+        ) as ReturnType<typeof sql<unknown>>;
+    }
+  }
+
   async listTournaments(params: {
     limit: number;
     cursor?: TournamentCursorPayload | null;
     filters?: TournamentListFilters;
+    nowIso?: string;
   }): Promise<TournamentRow[]> {
+    const nowIso = params.nowIso ?? new Date().toISOString();
     const filters: ReturnType<typeof sql<unknown>>[] = [notDeleted(tournaments.deletedAt)];
 
     if (params.filters?.status) {
-      filters.push(eq(tournaments.status, params.filters.status));
+      filters.push(this.buildEffectiveStatusCondition(params.filters.status, nowIso));
     }
 
     if (params.filters?.difficulty) {

@@ -10,8 +10,6 @@ import type {
   FriendRemovedEvent,
   UserBlockedEvent,
   UserUnblockedEvent,
-  UserFollowedEvent,
-  UserUnfollowedEvent,
 } from './social-domain.events';
 import { TracingProvider } from '@/core/observability/tracing.provider';
 
@@ -59,14 +57,6 @@ export class SocialDomainEventBus
   }
 
   emitUserUnblocked(event: UserUnblockedEvent): void {
-    this.dispatch(event);
-  }
-
-  emitUserFollowed(event: UserFollowedEvent): void {
-    this.dispatch(event);
-  }
-
-  emitUserUnfollowed(event: UserUnfollowedEvent): void {
     this.dispatch(event);
   }
 }

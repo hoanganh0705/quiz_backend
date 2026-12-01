@@ -14,8 +14,6 @@ describe('UserController.getUserByUsername — privacy + throttle', () => {
     const controller = new UserController(
       userApplicationService as never,
       presenter as never,
-      { getRecommendedQuizzes: jest.fn() } as never,
-      {} as never,
       {} as never,
       {} as never,
       {} as never,

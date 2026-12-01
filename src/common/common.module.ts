@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtGuard } from './guards/jwt.guard';
+import { WsJwtGuard } from './guards/ws-jwt.guard';
 import { WsThrottlerGuard } from './guards/ws-throttler.guard';
 import {
   CommonExternalEventBus,
@@ -20,6 +21,7 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
   imports: [JwtModule.register({}), IdGeneratorModule],
   providers: [
     JwtGuard,
+    WsJwtGuard,
     WsThrottlerGuard,
     { provide: EXTERNAL_EVENT_BUS, useExisting: CommonExternalEventBus },
     { provide: EXTERNAL_EVENT_BUS_PRODUCER_PORT, useExisting: CommonExternalEventBus },
@@ -39,6 +41,7 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
   exports: [
     JwtModule,
     JwtGuard,
+    WsJwtGuard,
     WsThrottlerGuard,
     EXTERNAL_EVENT_BUS,
     EXTERNAL_EVENT_BUS_PRODUCER_PORT,

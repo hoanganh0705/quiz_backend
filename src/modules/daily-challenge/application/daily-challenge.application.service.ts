@@ -24,6 +24,7 @@ import {
   DailyChallengeConflictError,
   DailyChallengeNotFoundError,
 } from '../domain/errors/daily-challenge.errors';
+import { computeDailyChallengeStreak } from '../domain/daily-challenge-streak.util';
 import { DailyChallengeDomainEventBus } from '../domain/events/daily-challenge-domain.event-bus';
 import { DailyChallengeCompletedEvent } from '../domain/events/daily-challenge-domain.events';
 import { createCorrelationId } from '@/common/interceptors/correlation-id';
@@ -60,15 +61,25 @@ export class DailyChallengeApplicationService {
     if (!row) {
       const expired = await this.repository.findMostRecentExpired(nowIso);
       if (expired) {
-        return this.buildResponseDto(expired, userId, 'expired');
+        const completedDates = userId
+          ? await this.repository.getCompletedChallengeDatesDesc(userId, today)
+          : [];
+        const streak = userId ? computeDailyChallengeStreak(completedDates, today) : null;
+        return this.buildResponseDto(expired, userId, 'expired', null, streak);
       }
       throw new DailyChallengeNotFoundError();
     }
 
-    const attempt = userId ? await this.repository.findAttempt(row.challengeId, userId) : null;
+    const [attempt, completedDates] = userId
+      ? await Promise.all([
+          this.repository.findAttempt(row.challengeId, userId),
+          this.repository.getCompletedChallengeDatesDesc(userId, today),
+        ])
+      : [null, []];
     const status = attempt?.completedAt ? 'completed' : 'pending';
+    const streak = userId ? computeDailyChallengeStreak(completedDates, today) : null;
 
-    return this.buildResponseDto(row, userId, status, attempt);
+    return this.buildResponseDto(row, userId, status, attempt, streak);
   }
 
   async getHistory(
@@ -348,6 +359,7 @@ export class DailyChallengeApplicationService {
     _userId: string | null,
     status: 'pending' | 'completed' | 'expired',
     attempt?: DailyChallengeAttemptRow | null,
+    streak: number | null = null,
   ): DailyChallengeResponseDto {
     return {
       date: row.challengeDate,
@@ -365,6 +377,7 @@ export class DailyChallengeApplicationService {
           : null,
       rank: null,
       categoryName: row.categoryName ?? null,
+      streak,
     };
   }
 

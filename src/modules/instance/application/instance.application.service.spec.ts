@@ -421,5 +421,210 @@ describe('InstanceApplicationService', () => {
         userId: 'guest-456',
       });
     });
+
+    it('preserves finished player status on disconnect and ignores non-explicit reload disconnects while running', async () => {
+      (mockSocketRegistry.consume as jest.Mock).mockResolvedValue({
+        instanceId: 'inst-running',
+        userId: 'guest-456',
+      });
+      (mockInstanceService.getInstanceById as jest.Mock).mockResolvedValue({
+        instanceId: 'inst-running',
+        hostUserId: 'host-123',
+        status: 'running',
+      });
+      (mockInstanceService.getPlayerByUserAndInstance as jest.Mock).mockResolvedValue({
+        instancePlayerId: 'ip-1',
+        status: 'finished',
+      });
+
+      await service.handlePlayerLeftSocket({
+        socketId: 'sock-reload',
+        instanceId: 'inst-running',
+        isExplicitLeave: false,
+      });
+
+      expect(mockInstanceService.leaveInstancePlayer).not.toHaveBeenCalled();
+      expect(mockInstanceService.eliminateInstance).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('authoritative battle completion & host end game', () => {
+    it('lazily finishes a running instance on timeout during getInstanceByIdForController', async () => {
+      const expiredRow = {
+        instanceId: 'inst-expired',
+        hostUserId: 'host-1',
+        status: 'running',
+        startedAt: new Date(Date.now() - 120_000).toISOString(),
+        durationMs: 60_000,
+        updatedAt: new Date().toISOString(),
+        version: 1,
+      };
+      const finishedRow = { ...expiredRow, status: 'finished', closedAt: new Date().toISOString() };
+
+      mockInstanceService.getInstanceById = jest
+        .fn()
+        .mockResolvedValueOnce(expiredRow)
+        .mockResolvedValueOnce(finishedRow);
+      mockInstanceService.listInstancePlayers = jest.fn().mockResolvedValue({
+        items: [{ userId: 'host-1', status: 'playing' }],
+      });
+      mockInstanceService.finishInstance = jest
+        .fn()
+        .mockResolvedValue({ finished: true, closedAt: finishedRow.closedAt });
+      mockMapper.toInstanceDetailResponse = jest.fn((row) => row as never);
+      mockMapper.toInstancePlayerResponse = jest.fn((p) => p as never);
+
+      const res = await service.getInstanceByIdForController('inst-expired');
+
+      expect(mockInstanceService.finishInstance).toHaveBeenCalledWith('inst-expired', 'timeout');
+      expect((res as unknown as { status: string }).status).toBe('finished');
+    });
+
+    it('lazily finishes a running instance when all non-disconnected players are finished', async () => {
+      const runningRow = {
+        instanceId: 'inst-all-done',
+        hostUserId: 'host-1',
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        durationMs: 600_000,
+        updatedAt: new Date().toISOString(),
+        version: 1,
+      };
+      const finishedRow = { ...runningRow, status: 'finished', closedAt: new Date().toISOString() };
+
+      mockInstanceService.getInstanceById = jest
+        .fn()
+        .mockResolvedValueOnce(runningRow)
+        .mockResolvedValueOnce(finishedRow);
+      mockInstanceService.listInstancePlayers = jest.fn().mockResolvedValue({
+        items: [
+          { userId: 'host-1', status: 'finished' },
+          { userId: 'guest-2', status: 'finished' },
+          { userId: 'guest-3', status: 'disconnected' },
+        ],
+      });
+      mockInstanceService.finishInstance = jest
+        .fn()
+        .mockResolvedValue({ finished: true, closedAt: finishedRow.closedAt });
+      mockMapper.toInstanceDetailResponse = jest.fn((row) => row as never);
+      mockMapper.toInstancePlayerResponse = jest.fn((p) => p as never);
+
+      const res = await service.getInstanceByIdForController('inst-all-done');
+
+      expect(mockInstanceService.finishInstance).toHaveBeenCalledWith(
+        'inst-all-done',
+        'all_players_finished',
+      );
+      expect((res as unknown as { status: string }).status).toBe('finished');
+    });
+
+    it('ends the battle as host_ended when host invokes handleEndGameSocket', async () => {
+      mockInstanceService.isHost = jest.fn().mockResolvedValue(true);
+      mockInstanceService.finishInstance = jest
+        .fn()
+        .mockResolvedValue({ finished: true, closedAt: new Date().toISOString() });
+
+      const ended = await service.handleEndGameSocket('inst-host-end', { sub: 'host-1' } as never);
+
+      expect(ended).toBe(true);
+      expect(mockInstanceService.finishInstance).toHaveBeenCalledWith(
+        'inst-host-end',
+        'host_ended',
+      );
+    });
+
+    it('rejects handleEndGameSocket when called by a non-host', async () => {
+      mockInstanceService.isHost = jest.fn().mockResolvedValue(false);
+      mockInstanceService.finishInstance = jest.fn();
+
+      const ended = await service.handleEndGameSocket('inst-host-end', { sub: 'guest-2' } as never);
+
+      expect(ended).toBe(false);
+      expect(mockInstanceService.finishInstance).not.toHaveBeenCalled();
+    });
+
+    it('marks player finished and reports allFinished via handlePlayerFinishedSocket', async () => {
+      mockInstanceService.markPlayerFinished = jest
+        .fn()
+        .mockResolvedValue({ marked: true, allFinished: true });
+
+      const result = await service.handlePlayerFinishedSocket(
+        'inst-1',
+        { sub: 'guest-2' } as never,
+        'att-99',
+      );
+
+      expect(mockInstanceService.markPlayerFinished).toHaveBeenCalledWith(
+        'inst-1',
+        'guest-2',
+        'att-99',
+      );
+      expect(result).toEqual({ marked: true, allFinished: true });
+    });
+
+    it('lazily completes a due countdown during getInstanceByIdForController', async () => {
+      const countdownRow = {
+        instanceId: 'inst-countdown-due',
+        hostUserId: 'host-1',
+        status: 'countdown',
+        countdownStartedAt: new Date(Date.now() - 10_000).toISOString(),
+        startedAt: null,
+        durationMs: 60_000,
+        updatedAt: new Date().toISOString(),
+        version: 2,
+      };
+      const runningRow = {
+        ...countdownRow,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        countdownStartedAt: null,
+        version: 3,
+      };
+
+      mockInstanceService.getInstanceById = jest
+        .fn()
+        .mockResolvedValueOnce(countdownRow)
+        .mockResolvedValueOnce(runningRow);
+      mockInstanceService.getPlayerByUserAndInstance = jest
+        .fn()
+        .mockResolvedValue({ userId: 'host-1', status: 'joined' });
+      mockInstanceService.completeCountdownByScheduler = jest
+        .fn()
+        .mockResolvedValue({ completed: true, status: 'running', startedAt: runningRow.startedAt });
+      mockInstanceService.listInstancePlayers = jest.fn().mockResolvedValue({
+        items: [{ userId: 'host-1', status: 'joined' }],
+      });
+      mockMapper.toInstanceDetailResponse = jest.fn((row) => row as never);
+      mockMapper.toInstancePlayerResponse = jest.fn((p) => p as never);
+
+      const res = await service.getInstanceByIdForController('inst-countdown-due');
+
+      expect(mockInstanceService.completeCountdownByScheduler).toHaveBeenCalledWith({
+        instanceId: 'inst-countdown-due',
+        expectedVersion: 2,
+      });
+      expect((res as unknown as { status: string }).status).toBe('running');
+    });
+
+    it('disconnects non-host player via leaveInstanceForController', async () => {
+      mockInstanceService.getInstanceById = jest.fn().mockResolvedValue({
+        instanceId: 'inst-open',
+        hostUserId: 'host-1',
+        status: 'open',
+      });
+      mockInstanceService.getPlayerByUserAndInstance = jest
+        .fn()
+        .mockResolvedValue({ userId: 'guest-2', status: 'joined' });
+      mockInstanceService.leaveInstancePlayer = jest.fn().mockResolvedValue(undefined);
+
+      const res = await service.leaveInstanceForController('inst-open', { sub: 'guest-2' } as never);
+
+      expect(res.message).toBe('Left instance successfully');
+      expect(mockInstanceService.leaveInstancePlayer).toHaveBeenCalledWith({
+        instanceId: 'inst-open',
+        userId: 'guest-2',
+      });
+      expect(mockEventBus.emitPlayerDisconnected).toHaveBeenCalled();
+    });
   });
 });

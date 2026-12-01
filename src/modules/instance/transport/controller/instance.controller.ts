@@ -422,6 +422,43 @@ export class InstanceController {
     return this.presenter.cancelCountdown(result);
   }
 
+  @Post(':id/leave')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @instanceUnauthorizedResponse()
+  @ApiOperation({
+    summary: 'Leave an instance room',
+    operationId: 'leaveInstance',
+  })
+  @ApiInstanceIdParam()
+  async leaveInstance(
+    @Param('id', new ParseUUIDPipe({ version: '7' })) instanceId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const result = await this.applicationService.leaveInstanceForController(instanceId, user);
+    return this.presenter.leaveInstance(result);
+  }
+
+  @Post(':id/finish-player')
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @instanceUnauthorizedResponse()
+  @ApiOperation({
+    summary: 'Mark authenticated player as finished in instance',
+    operationId: 'finishInstancePlayer',
+  })
+  @ApiInstanceIdParam()
+  async finishPlayer(
+    @Param('id', new ParseUUIDPipe({ version: '7' })) instanceId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() body?: { attemptId?: string | null },
+  ) {
+    const result = await this.applicationService.finishPlayerForController(
+      instanceId,
+      user,
+      body?.attemptId ?? null,
+    );
+    return this.presenter.finishPlayer(result);
+  }
+
   @Get(':id/leaderboard')
   @instanceUnauthorizedResponse()
   @ApiOkResourceList(InstanceLeaderboardResponseDto, 'cursor', {

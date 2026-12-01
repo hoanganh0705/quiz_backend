@@ -1,5 +1,6 @@
 import { Transform, Type } from 'class-transformer';
 import {
+  IsDateString,
   IsIn,
   IsInt,
   IsOptional,
@@ -266,17 +267,18 @@ export class CreateTournamentDto {
   prize?: string | null;
 
   @ApiProperty({
-    description: 'Tournament start timestamp (ISO 8601)',
+    description:
+      'Tournament start timestamp (ISO 8601). Must be at least 1 day (24 hours) in the future.',
     example: '2026-08-01T10:00:00.000Z',
   })
-  @IsString()
+  @IsDateString()
   startAt!: string;
 
   @ApiProperty({
     description: 'Tournament end timestamp (ISO 8601)',
     example: '2026-08-01T12:00:00.000Z',
   })
-  @IsString()
+  @IsDateString()
   endAt!: string;
 
   @ApiPropertyOptional({

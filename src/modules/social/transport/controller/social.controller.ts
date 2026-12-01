@@ -21,8 +21,6 @@ import {
   ApiOkResponse,
   ApiQuery,
   ApiBody,
-  ApiNotFoundResponse,
-  ApiForbiddenResponse,
 } from '@nestjs/swagger';
 import { Public } from '@/common/decorators/public.decorator';
 import { Transactional } from '@/common/interceptors/transactional.interceptor';
@@ -43,24 +41,12 @@ import {
   BlockedUserDto,
   SearchableUserDto,
   FriendLeaderboardDto,
-  UserFollowerItemDto,
-  UserFollowingItemDto,
-  SocialSuggestionItemDto,
   MutualFriendItemDto,
-  MutualFollowerItemDto,
-  SocialFeedItemDto,
-  UserActivityItemDto,
-  UserSocialStatsResponseDto,
-  MySocialAnalyticsResponseDto,
-  TrendingUsersListResponseDto,
   MessageResponseDto,
 } from '@/modules/social/dto/response';
 import {
   GetSearchSuggestionsQueryDto,
-  GetSocialSuggestionsCursorDto,
-  GetFeedCursorQueryDto,
-  GetFollowCursorQueryDto,
-  GetTrendingUsersQueryDto,
+  GetMutualFriendsQueryDto,
   GetUsersSearchQueryDto,
   RespondFriendRequestDto,
   BlockUserDto,
@@ -129,141 +115,7 @@ export class SocialController {
       .then((result) => this.presenter.searchUsers(result));
   }
 
-  // ─── Suggestions & Feed ──────────────────────────────────────────────────
-
-  @throttle('getSuggestions')
-  @Get('suggestions')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get social suggestions',
-    description:
-      'Returns paginated suggested users to connect with, ranked by mutual friends and mutual followers.',
-  })
-  @ApiOkResourceList(SocialSuggestionItemDto, 'cursor', {
-    description: 'Suggested users returned',
-  })
-  async getSuggestions(
-    @CurrentUser() user: JwtPayload,
-    @Query() query: GetSocialSuggestionsCursorDto,
-  ) {
-    const result = await this.socialService.getSuggestions(
-      user,
-      query.cursor ?? null,
-      query.limit ?? 20,
-    );
-    return this.presenter.getSuggestions(
-      result as unknown as Parameters<typeof this.presenter.getSuggestions>[0],
-    );
-  }
-
-  @throttle('getFeed')
-  @Get('feed')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get social feed',
-    description:
-      "Returns a paginated unified social activity feed from the authenticated user's network, ordered by newest activity first.",
-  })
-  @ApiOkResourceList(SocialFeedItemDto, 'cursor', {
-    description: 'Paginated social feed returned',
-  })
-  async getFeed(@CurrentUser() user: JwtPayload, @Query() query: GetFeedCursorQueryDto) {
-    const result = await this.socialService.getFeed(user, query.cursor ?? null, query.limit ?? 20);
-    return this.presenter.getFeed(
-      result as unknown as Parameters<typeof this.presenter.getFeed>[0],
-    );
-  }
-
-  @throttle('getMySocialAnalytics')
-  @Get('me/analytics')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get my social analytics',
-    description:
-      'Returns aggregate analytics for the authenticated user, including current social counts and net follower growth over the last 30 days.',
-  })
-  @ApiOkResource(MySocialAnalyticsResponseDto, {
-    description: 'Authenticated user social analytics returned',
-  })
-  async getMySocialAnalytics(@CurrentUser() user: JwtPayload) {
-    const raw = await this.socialService.getMySocialAnalytics(user);
-    return this.presenter.getMySocialAnalytics(this.normaliseAnalytics(raw));
-  }
-
-  @throttle('getTrendingUsers')
-  @Get('users/trending')
-  @Public()
-  @ApiOperation({ summary: 'List trending users' })
-  @ApiOkResource(TrendingUsersListResponseDto, {
-    description: 'Trending users returned',
-  })
-  async getTrendingUsers(@Query() query: GetTrendingUsersQueryDto) {
-    const result = await this.socialService.getTrendingUsers(
-      query.limit ?? 20,
-      query.cursor ?? null,
-    );
-    return this.presenter.getTrendingUsers({
-      items: result.items,
-      nextCursor: result.nextCursor,
-    });
-  }
-
-  @throttle('getUserActivity')
-  @Get('users/:userId/activity')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get user public activity timeline',
-    description:
-      'Returns a paginated public activity timeline for the specified user, ordered by newest activity first. ' +
-      "Honours the target user's `showActivity` privacy flag : a requester other than the owner " +
-      'receives 403 when the flag is `false`. Returns 404 when the target user does not exist.',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  @ApiOkResourceList(UserActivityItemDto, 'cursor', {
-    description: 'Paginated public user activity returned',
-  })
-  @ApiNotFoundResponse({ description: 'Target user not found' })
-  @ApiForbiddenResponse({ description: 'Target user has disabled activity visibility' })
-  async getUserActivity(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-    @Query() query: GetFeedCursorQueryDto,
-  ) {
-    const result = await this.socialService.getUserActivity(
-      user,
-      targetUserId,
-      query.cursor ?? null,
-      query.limit ?? 20,
-    );
-    return this.presenter.getUserActivity(
-      result as unknown as Parameters<typeof this.presenter.getUserActivity>[0],
-    );
-  }
-
-  @throttle('getUserSocialStats')
-  @Get('users/:userId/stats')
-  @Public()
-  @ApiOperation({ summary: "Get a user's public social statistics" })
-  @ApiOkResource(UserSocialStatsResponseDto, {
-    description: 'Public user social stats returned',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  async getUserSocialStats(
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-  ) {
-    const raw = await this.socialService.getUserSocialStats(targetUserId);
-    return this.presenter.getUserSocialStats(this.normaliseUserStats(raw));
-  }
+  // ─── Friend Leaderboard ────────────────────────────────────────────────────
 
   @throttle('getFriendLeaderboard')
   @Get('friends/leaderboard')
@@ -277,38 +129,6 @@ export class SocialController {
   ) {
     const raw = await this.socialService.getFriendLeaderboard(user, period, limit);
     return this.presenter.getFriendLeaderboard(this.normaliseFriendLeaderboard(raw));
-  }
-
-  private normaliseAnalytics(
-    raw: unknown,
-  ): import('@/modules/social/dto/response').MySocialAnalyticsResponseDto {
-    const source = raw as {
-      friends: number;
-      followers: number;
-      following: number;
-      growth30Days: number;
-    };
-    return {
-      friends: source.friends,
-      followers: source.followers,
-      following: source.following,
-      growth30Days: source.growth30Days,
-      staleAt: null,
-      isStale: false,
-    };
-  }
-
-  private normaliseUserStats(
-    raw: unknown,
-  ): import('@/modules/social/dto/response').UserSocialStatsResponseDto {
-    const source = raw as { friends: number; followers: number; following: number };
-    return {
-      friends: source.friends,
-      followers: source.followers,
-      following: source.following,
-      staleAt: null,
-      isStale: false,
-    };
   }
 
   private normaliseFriendLeaderboard(
@@ -351,14 +171,6 @@ export class SocialController {
   }
 
   // ─── Friend Requests ──────────────────────────────────────────────────────
-  //
-  // All friend-request endpoints use the plural resource noun
-  // `friend-requests`. The previous singular form (`POST /friend-request/:userId`)
-  // was renamed for consistency with the rest of the surface. A single
-  // `@All('friend-request')` handler below preserves the singular path
-  // and returns RFC 7807 405 Method Not Allowed so existing SDKs that
-  // cached the old URL fail loudly instead of silently misrouting.
-  // The stub is intentionally kept forever — see docs/standards/api.md.
 
   @throttle('sendFriendRequest')
   @Transactional()
@@ -372,40 +184,6 @@ export class SocialController {
   ) {
     return this.presenter.sendFriendRequest(
       await this.socialService.sendFriendRequest(user, addresseeId),
-    );
-  }
-
-  /**
-   * Deprecated singular path. The friend-request resource is always accessed
-   * through `/friend-requests` (or `/friend-requests/{friendshipId}/...`).
-   * Any HTTP verb that lands here is intentionally rejected with 405 so
-   * clients that cached the old URL surface the misroute instead of being
-   * silently dropped to a 404.
-   *
-   * @deprecated Use POST /friend-requests/:userId instead
-   */
-  @All('friend-request')
-  @ApiOperation({
-    summary: '[DEPRECATED] Singular friend-request path (always returns 405)',
-    description:
-      '⚠️ DEPRECATED: This endpoint is deprecated and will be removed in a future version.\n\n' +
-      'Use POST /friend-requests/:userId instead.\n\n' +
-      'Retained indefinitely for forward-compatibility with SDKs that cached ' +
-      'the pre-consolidation path. Every method on this path returns ' +
-      '`405 Method Not Allowed`. Migrate callers to `POST /friend-requests/:userId` ' +
-      'or the matching plural route.',
-  })
-  @ApiOkResponse({ description: 'Stub — never returns 200' })
-  deprecatedFriendRequestPath(): never {
-    throw new HttpException(
-      {
-        statusCode: HttpStatus.METHOD_NOT_ALLOWED,
-        error: 'Method Not Allowed',
-        message:
-          "The plural form '/friend-requests' is canonical. " +
-          'This singular path is retained only to emit 405 for cached URLs.',
-      },
-      HttpStatus.METHOD_NOT_ALLOWED,
     );
   }
 
@@ -499,6 +277,38 @@ export class SocialController {
     await this.socialService.removeFriend(user, friendId);
   }
 
+  @throttle('getMutualFriends')
+  @Get('users/:userId/mutual-friends')
+  @ApiAuthAction()
+  @ApiOperation({
+    summary: 'Get mutual friends',
+    description:
+      'Returns a paginated list of friends shared between the authenticated user and the specified user, ordered alphabetically by username.',
+  })
+  @ApiParam({
+    name: 'userId',
+    description: 'Target user identifier',
+    format: 'uuid',
+    example: '660e8400-e29b-71d4-a716-446655440000',
+  })
+  @ApiOkResourceList(MutualFriendItemDto, 'cursor', {
+    description: 'Paginated mutual friends returned',
+  })
+  async getMutualFriends(
+    @CurrentUser() user: JwtPayload,
+    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
+    @Query() query: GetMutualFriendsQueryDto,
+  ) {
+    return this.presenter.getMutualFriends(
+      await this.socialService.getMutualFriends(
+        user,
+        targetUserId,
+        query.cursor ?? null,
+        query.limit ?? 20,
+      ),
+    );
+  }
+
   // ─── Blocking ────────────────────────────────────────────────────────────
 
   @throttle('blockUser')
@@ -550,181 +360,6 @@ export class SocialController {
     return this.presenter.getBlockedUsers(await this.socialService.getBlockedUsers(user));
   }
 
-  @throttle('followUser')
-  @Transactional()
-  @Post('follow/:userId')
-  @ApiOperation({
-    summary: 'Follow a user',
-    description:
-      'Creates a follow relationship with the target user. This operation is idempotent: ' +
-      'if the current user already follows the target user, the request succeeds with 204 No Content ' +
-      'and no duplicate follow record is created.',
-  })
-  @ApiAuthActionNoContent('Now following user')
-  @ApiParam({
-    name: 'userId',
-    description: 'User to follow',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  async followUser(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) followingId: string,
-  ): Promise<void> {
-    await this.socialService.followUser(user, followingId);
-  }
-
-  @throttle('unfollowUser')
-  @Transactional()
-  @Delete('follow/:userId')
-  @ApiOperation({
-    summary: 'Unfollow a user',
-    description:
-      'Removes the follow relationship with the target user. Returns 404 if the current user ' +
-      'is not following the target user.',
-  })
-  @ApiAuthActionNoContent('Unfollowed user')
-  @ApiParam({
-    name: 'userId',
-    description: 'User to unfollow',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  async unfollowUser(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) followingId: string,
-  ): Promise<void> {
-    await this.socialService.unfollowUser(user, followingId);
-  }
-
-  @throttle('getUserFollowers')
-  @Get('users/:userId/followers')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get user followers',
-    description:
-      'Returns a paginated list of followers for the specified user, ordered by newest follow first.',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  @ApiOkResourceList(UserFollowerItemDto, 'cursor', {
-    description: 'Paginated followers returned',
-  })
-  async getUserFollowers(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-    @Query() query: GetFollowCursorQueryDto,
-  ) {
-    return this.presenter.getFollowersOfUser(
-      await this.socialService.getFollowersOfUser(
-        user,
-        targetUserId,
-        query.cursor ?? null,
-        query.limit ?? 20,
-      ),
-    );
-  }
-
-  @throttle('getMutualFriends')
-  @Get('users/:userId/mutual-friends')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get mutual friends',
-    description:
-      'Returns a paginated list of friends shared between the authenticated user and the specified user, ordered alphabetically by username.',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  @ApiOkResourceList(MutualFriendItemDto, 'cursor', {
-    description: 'Paginated mutual friends returned',
-  })
-  async getMutualFriends(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-    @Query() query: GetFollowCursorQueryDto,
-  ) {
-    return this.presenter.getMutualFriends(
-      await this.socialService.getMutualFriends(
-        user,
-        targetUserId,
-        query.cursor ?? null,
-        query.limit ?? 20,
-      ),
-    );
-  }
-
-  @throttle('getMutualFollowers')
-  @Get('users/:userId/mutual-followers')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get mutual followers',
-    description:
-      'Returns a paginated list of users followed by both the authenticated user and the specified user, ordered alphabetically by username.',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  @ApiOkResourceList(MutualFollowerItemDto, 'cursor', {
-    description: 'Paginated mutual followers returned',
-  })
-  async getMutualFollowers(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-    @Query() query: GetFollowCursorQueryDto,
-  ) {
-    return this.presenter.getMutualFollowers(
-      await this.socialService.getMutualFollowers(
-        user,
-        targetUserId,
-        query.cursor ?? null,
-        query.limit ?? 20,
-      ),
-    );
-  }
-
-  @throttle('getUserFollowing')
-  @Get('users/:userId/following')
-  @ApiAuthAction()
-  @ApiOperation({
-    summary: 'Get user following',
-    description:
-      'Returns a paginated list of users followed by the specified user, ordered by newest follow first.',
-  })
-  @ApiParam({
-    name: 'userId',
-    description: 'Target user identifier',
-    format: 'uuid',
-    example: '660e8400-e29b-71d4-a716-446655440000',
-  })
-  @ApiOkResourceList(UserFollowingItemDto, 'cursor', {
-    description: 'Paginated following returned',
-  })
-  async getUserFollowing(
-    @CurrentUser() user: JwtPayload,
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) targetUserId: string,
-    @Query() query: GetFollowCursorQueryDto,
-  ) {
-    return this.presenter.getFollowingOfUser(
-      await this.socialService.getFollowingOfUser(
-        user,
-        targetUserId,
-        query.cursor ?? null,
-        query.limit ?? 20,
-      ),
-    );
-  }
-
   // ─── Relationship ───────────────────────────────────────────────────────
 
   @throttle('getRelationshipStatus')
@@ -745,14 +380,5 @@ export class SocialController {
     return this.presenter.getRelationshipStatus(
       await this.socialService.getRelationshipStatus(user, targetId),
     );
-  }
-
-  @throttle('getSocialCounts')
-  @Get('counts')
-  @ApiAuthAction()
-  @ApiOperation({ summary: 'Get social counts for the authenticated user' })
-  @ApiOkResource(SocialCountsDto, { description: 'Social counts returned' })
-  async getSocialCounts(@CurrentUser() user: JwtPayload) {
-    return this.presenter.getSocialCounts(await this.socialService.getSocialCounts(user));
   }
 }

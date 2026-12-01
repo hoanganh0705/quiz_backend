@@ -5,6 +5,7 @@ import {
   ContactFormResponseDto,
   FaqCategoryDto,
   SupportArticleDto,
+  SupportInfoDto,
 } from '../dto/support.dto';
 
 const FAQ_DATA: FaqCategoryDto[] = [
@@ -27,8 +28,7 @@ const FAQ_DATA: FaqCategoryDto[] = [
       {
         id: 'mobile-availability',
         question: 'Is QuizHub available on mobile devices?',
-        answer:
-          'Yes! QuizHub is fully responsive and optimized for mobile and tablet browsers.',
+        answer: 'Yes! QuizHub is fully responsive and optimized for mobile and tablet browsers.',
       },
       {
         id: 'educational-use',
@@ -173,7 +173,8 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     id: '2',
     category: 'Account',
     title: 'Complete Account Setup Guide',
-    excerpt: 'Learn how to set up your account, customize your profile, and configure your preferences.',
+    excerpt:
+      'Learn how to set up your account, customize your profile, and configure your preferences.',
     readTime: '5 min read',
     icon: 'user',
     slug: 'complete-account-setup-guide',
@@ -327,6 +328,15 @@ const ARTICLES_DATA: SupportArticleDto[] = [
 
 @Injectable()
 export class SupportService {
+  getInfo(): SupportInfoDto {
+    return {
+      email: process.env.SUPPORT_EMAIL ?? 'support@quizhub.com',
+      responseSla: process.env.SUPPORT_RESPONSE_SLA ?? 'Under 4 hours',
+      businessHours: process.env.SUPPORT_BUSINESS_HOURS ?? 'Monday – Friday, 9am – 6pm EST',
+      securityNotice: 'We will never ask for your password or secret keys.',
+    };
+  }
+
   getFaqs(): FaqCategoryDto[] {
     return FAQ_DATA;
   }

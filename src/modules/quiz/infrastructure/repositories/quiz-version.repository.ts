@@ -368,4 +368,22 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
 
     throw new QuizOperationFailedError('Quiz version operation failed');
   }
+
+  async deleteDraftQuizVersion(params: {
+    quizId: string;
+    quizVersionId: string;
+  }): Promise<boolean> {
+    const deleted = await this.db
+      .delete(quizVersions)
+      .where(
+        and(
+          eq(quizVersions.quizId, params.quizId),
+          eq(quizVersions.quizVersionId, params.quizVersionId),
+          eq(quizVersions.status, 'draft'),
+        ),
+      )
+      .returning({ quizVersionId: quizVersions.quizVersionId });
+
+    return deleted.length > 0;
+  }
 }

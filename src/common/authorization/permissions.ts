@@ -48,6 +48,7 @@ export enum Permission {
   COIN_ADMIN = 'COIN_ADMIN',
 
   AUDIT_READ = 'AUDIT_READ',
+  ADMIN_DASHBOARD_READ = 'ADMIN_DASHBOARD_READ',
 
   // User management
   USER_MANAGE = 'USER_MANAGE',
@@ -86,6 +87,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
 
     Permission.REVIEW_VIEW_QUIZ_ANALYTICS,
     Permission.AUDIT_READ,
+    Permission.ADMIN_DASHBOARD_READ,
 
     // Taxonomy
     Permission.TAG_MANAGE,
@@ -116,6 +118,7 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.COMMENT_MODERATE,
     Permission.REVIEW_MODERATE,
     Permission.REVIEW_VIEW_QUIZ_ANALYTICS,
+    Permission.ADMIN_DASHBOARD_READ,
   ],
   user: [
     Permission.QUIZ_CREATE,

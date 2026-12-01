@@ -39,12 +39,16 @@ import {
 import {
   InstanceCreatedEvent,
   PlayerJoinedEvent,
+  PlayerFinishedEvent,
   InstanceStartedEvent,
   InstanceClosedEvent,
+  InstanceFinishedEvent,
+  type InstanceFinishReason,
   CountdownStartedEvent,
   CountdownCancelledEvent,
   CountdownCompletedEvent,
 } from './events';
+import { AttemptCommandService } from '@/modules/attempt/domain/attempt-command.service';
 import {
   INSTANCE_NOTIFICATION_PORT,
   type InstanceNotificationPort,
@@ -66,6 +70,9 @@ export class InstanceService {
     private readonly instanceNotifications?: InstanceNotificationPort,
     @Inject(QUIZ_REPOSITORY_PORT)
     private readonly quizRepository?: QuizRepositoryPort,
+    @Optional()
+    @Inject(forwardRef(() => AttemptCommandService))
+    private readonly attemptCommandService?: AttemptCommandService,
   ) {}
 
   async createInstance(params: {
@@ -578,6 +585,192 @@ export class InstanceService {
       userId: params.userId,
       status: 'disconnected',
     });
+  }
+
+  async restorePlayerIfDisconnected(instanceId: string, userId: string): Promise<void> {
+    const player = await this.instanceRepository.getPlayer(instanceId, userId);
+    if (!player || player.status !== 'disconnected') {
+      return;
+    }
+    await this.instanceRepository.updatePlayerStatus({
+      instanceId,
+      userId,
+      status: player.attemptId ? 'playing' : 'joined',
+    });
+  }
+
+  async completePlayerAttemptIfStarted(instanceId: string, userId: string): Promise<void> {
+    if (!this.attemptCommandService) {
+      return;
+    }
+
+    const player = await this.instanceRepository.getPlayer(instanceId, userId);
+    if (!player?.attemptId) {
+      return;
+    }
+
+    const attemptInfo = await this.instanceRepository.getAttemptContextInfo(player.attemptId);
+    if (!attemptInfo || attemptInfo.status !== 'started') {
+      return;
+    }
+
+    try {
+      await this.attemptCommandService.completeAttempt(player.attemptId, {
+        sub: player.userId,
+        role: 'user',
+      } as JwtPayload);
+    } catch (error) {
+      this.logger.warn({
+        event: 'instance_auto_complete_attempt_failed',
+        instanceId,
+        userId,
+        attemptId: player.attemptId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async completePendingPlayerAttempts(instanceId: string): Promise<void> {
+    if (!this.attemptCommandService) {
+      return;
+    }
+
+    const players = await this.instanceRepository.listPlayers(instanceId);
+    await Promise.allSettled(
+      players
+        .filter((p) => p.attemptId !== null && p.status !== 'finished')
+        .map(async (p) => {
+          const attemptInfo = await this.instanceRepository.getAttemptContextInfo(p.attemptId!);
+          if (!attemptInfo || attemptInfo.status !== 'started') {
+            return;
+          }
+          await this.attemptCommandService!.completeAttempt(p.attemptId!, {
+            sub: p.userId,
+            role: 'user',
+          } as JwtPayload);
+        }),
+    );
+  }
+
+  async finishInstance(
+    instanceId: string,
+    reason: InstanceFinishReason,
+  ): Promise<{ finished: boolean; closedAt?: string }> {
+    const nowIso = new Date().toISOString();
+    const instance = await this.instanceRepository.getInstanceById(instanceId);
+
+    if (!instance || instance.status === 'closed' || instance.status === 'finished') {
+      return { finished: false };
+    }
+
+    await this.completePendingPlayerAttempts(instanceId);
+
+    try {
+      await this.instanceRepository.updateInstanceStatus({
+        instanceId,
+        status: 'finished',
+        closedAt: nowIso,
+        countdownStartedAt: null,
+        nowIso,
+        expectedVersion: instance.version,
+      });
+    } catch (error) {
+      if (error instanceof InstanceOptimisticLockError) {
+        return { finished: false };
+      }
+      throw error;
+    }
+
+    this.logger.info({
+      event: 'instance_finished',
+      instanceId,
+      reason,
+      closedAt: nowIso,
+    });
+
+    this.eventBus.emitInstanceFinished?.(
+      new InstanceFinishedEvent(instanceId, reason, nowIso, instance.hostUserId),
+    );
+
+    return { finished: true, closedAt: nowIso };
+  }
+
+  async finishIfAllActivePlayersDone(instanceId: string): Promise<boolean> {
+    const players = await this.instanceRepository.listPlayers(instanceId);
+    const activePlayers = players.filter((p) => p.status !== 'disconnected');
+    const areAllFinished =
+      activePlayers.length > 0 && activePlayers.every((p) => p.status === 'finished');
+
+    if (areAllFinished) {
+      await this.finishInstance(instanceId, 'all_players_finished');
+    }
+
+    return areAllFinished;
+  }
+
+  async markPlayerFinished(
+    instanceId: string,
+    userId: string,
+    attemptId?: string | null,
+  ): Promise<{ marked: boolean; allFinished: boolean }> {
+    const [instance, player] = await Promise.all([
+      this.instanceRepository.getInstanceById(instanceId),
+      this.instanceRepository.getPlayer(instanceId, userId),
+    ]);
+    if (!instance || !player) {
+      return { marked: false, allFinished: false };
+    }
+
+    let verifiedAttemptId: string | null = player.attemptId ?? null;
+    if (attemptId && attemptId !== player.attemptId) {
+      const attemptInfo = await this.instanceRepository.getAttemptContextInfo(attemptId);
+      const isOwnedMatchingAttempt =
+        attemptInfo !== null &&
+        attemptInfo.userId === userId &&
+        attemptInfo.quizVersionId === instance.quizVersionId &&
+        attemptInfo.contextRefId === instanceId;
+      if (isOwnedMatchingAttempt) {
+        verifiedAttemptId = attemptId;
+      } else {
+        this.logger.warn({
+          event: 'instance_player_finish_rejected_mismatched_attempt',
+          instanceId,
+          userId,
+          providedAttemptId: attemptId,
+        });
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    if (player.status !== 'finished') {
+      if (verifiedAttemptId) {
+        await this.instanceRepository.linkAttemptToPlayer({
+          instanceId,
+          userId,
+          attemptId: verifiedAttemptId,
+          status: 'finished',
+        });
+      } else {
+        await this.instanceRepository.updatePlayerStatus({
+          instanceId,
+          userId,
+          status: 'finished',
+        });
+      }
+
+      this.eventBus.emitPlayerFinished(new PlayerFinishedEvent(instanceId, userId, nowIso));
+
+      this.logger.info({
+        event: 'instance_player_marked_finished',
+        instanceId,
+        userId,
+        attemptId: verifiedAttemptId,
+      });
+    }
+
+    const allFinished = await this.finishIfAllActivePlayersDone(instanceId);
+
+    return { marked: true, allFinished };
   }
 
   async disconnectPlayersByInstance(instanceId: string): Promise<void> {

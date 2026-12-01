@@ -6,6 +6,8 @@ export interface CategoryRow {
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
+  followerCount?: number;
+  quizCount?: number;
 }
 
 export interface CategoryRowWithDeleted extends CategoryRow {

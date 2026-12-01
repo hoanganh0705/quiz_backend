@@ -32,7 +32,6 @@ import { QuizExistenceAdapter } from './infrastructure/adapters/quiz-existence.a
 import { UserExistenceAdapter } from './infrastructure/adapters/user-existence.adapter';
 import { CommentController } from './transport/controller/comment.controller';
 import { QuizCommentController } from './transport/controller/quiz-comment.controller';
-import { UserCommentController } from './transport/controller/user-comment.controller';
 import { ReportController } from './transport/controller/report.controller';
 import { CommentPresenter } from './transport/presenters/comment.presenter';
 import { CommentGateway } from './transport/gateway/comment.gateway';
@@ -89,7 +88,7 @@ import { UserModule } from '@/modules/user/user.module';
     CommentGateway,
     CommentWebSocketListener,
   ],
-  controllers: [ReportController, CommentController, QuizCommentController, UserCommentController],
+  controllers: [ReportController, CommentController, QuizCommentController],
   exports: [
     CommentApplicationService,
     COMMENT_DOMAIN_EVENT_BUS,

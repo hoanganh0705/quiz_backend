@@ -1,5 +1,6 @@
 import type { PinoLogger } from 'nestjs-pino';
-import type { Socket } from 'socket.io';
+import type { Server, Socket } from 'socket.io';
+import type { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { CoinGateway } from './coin.gateway';
 
 interface FakeSocket {
@@ -44,34 +45,58 @@ const makeLogger = (): PinoLogger =>
     fatal: jest.fn(),
   }) as unknown as PinoLogger;
 
+const makeWsJwtGuard = (resolvedUser?: { sub?: string } | null): WsJwtGuard =>
+  ({
+    attachAuthMiddleware: jest.fn(),
+    resolveConnectionUser: jest.fn(async (client: FakeSocket) => {
+      if (client.user?.sub) return client.user;
+      if (resolvedUser?.sub) {
+        client.user = resolvedUser;
+        return resolvedUser;
+      }
+      return null;
+    }),
+  }) as unknown as WsJwtGuard;
+
 describe('CoinGateway.handleConnection', () => {
-  it('disconnects immediately when there is no authenticated user', () => {
+  it('disconnects immediately when there is no authenticated user', async () => {
     const logger = makeLogger();
-    const gateway = new CoinGateway(logger);
+    const gateway = new CoinGateway(makeWsJwtGuard(null), logger);
     const socket = makeSocket({ data: {} });
 
-    gateway.handleConnection(socket as unknown as Socket);
+    await gateway.handleConnection(socket as unknown as Socket);
 
     expect(socket.disconnect).toHaveBeenCalledWith(true);
   });
 
-  it('keeps the connection open when the user is authenticated', () => {
+  it('keeps the connection open when the user is authenticated', async () => {
     const logger = makeLogger();
-    const gateway = new CoinGateway(logger);
+    const gateway = new CoinGateway(makeWsJwtGuard(null), logger);
     const socket = makeSocket({
       user: { sub: 'user-42' },
       handshake: { auth: { token: 'x' }, headers: {}, address: '127.0.0.1' },
     });
 
-    gateway.handleConnection(socket as unknown as Socket);
+    await gateway.handleConnection(socket as unknown as Socket);
 
     expect(socket.disconnect).not.toHaveBeenCalled();
     expect(socket.join).toHaveBeenCalledWith('user:user-42');
   });
 
+  it('registers handshake middleware on afterInit', () => {
+    const logger = makeLogger();
+    const guard = makeWsJwtGuard(null);
+    const gateway = new CoinGateway(guard, logger);
+    const server = { use: jest.fn() } as unknown as Server;
+    gateway.server = server;
+
+    gateway.afterInit();
+    expect(guard.attachAuthMiddleware).toHaveBeenCalledWith(server);
+  });
+
   it('handlePing returns local count without cross-node fetchSockets', async () => {
     const logger = makeLogger();
-    const gateway = new CoinGateway(logger);
+    const gateway = new CoinGateway(makeWsJwtGuard(null), logger);
 
     const socketA = makeSocket({
       id: 'sock-a',
@@ -82,8 +107,8 @@ describe('CoinGateway.handleConnection', () => {
       user: { sub: 'user-42' },
     });
 
-    gateway.handleConnection(socketA as unknown as Socket);
-    gateway.handleConnection(socketB as unknown as Socket);
+    await gateway.handleConnection(socketA as unknown as Socket);
+    await gateway.handleConnection(socketB as unknown as Socket);
 
     const result = await gateway.handlePing({ sub: 'user-42' } as never);
 

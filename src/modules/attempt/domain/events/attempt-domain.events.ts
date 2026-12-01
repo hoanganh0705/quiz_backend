@@ -17,6 +17,14 @@ export class AttemptStartedEvent {
     public readonly contextRefId: string | null,
     public readonly nowIso: string,
   ) {}
+
+  get eventType(): 'attempt.started' {
+    return 'attempt.started';
+  }
+
+  get timestamp(): Date {
+    return new Date(this.nowIso);
+  }
 }
 
 export class AttemptAnswerSubmittedEvent {

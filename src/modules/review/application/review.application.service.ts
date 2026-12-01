@@ -78,8 +78,12 @@ export class ReviewApplicationService {
     cursor?: import('../domain/ports').ReviewListCursor | null,
     rating?: number,
     sort?: import('../domain/ports').ReviewSort,
+    viewerId?: string | null,
   ): Promise<ReviewListResponseDto> {
-    const rows = await this.reviewService.listReviews(quizId, limit, cursor, rating, sort);
+    const rows =
+      viewerId !== undefined
+        ? await this.reviewService.listReviews(quizId, limit, cursor, rating, sort, viewerId)
+        : await this.reviewService.listReviews(quizId, limit, cursor, rating, sort);
 
     const hasNextPage = rows.length > limit;
     const items = hasNextPage ? rows.slice(0, limit) : rows;

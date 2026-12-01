@@ -36,16 +36,6 @@ export interface NotifyFriendRemovedParams {
   removedBy: string;
 }
 
-export interface NotifyUserFollowedParams {
-  userId: string;
-  followerUsername: string;
-}
-
-export interface NotifyUserUnfollowedParams {
-  userId: string;
-  followerUsername: string;
-}
-
 export interface NotifyUserBlockedParams {
   userId: string;
   blockerId: string;
@@ -62,8 +52,6 @@ export interface SocialNotificationPort {
   notifyFriendRequestRejected(params: NotifyFriendRequestRejectedParams): Promise<void>;
   notifyFriendRequestCancelled(params: NotifyFriendRequestCancelledParams): Promise<void>;
   notifyFriendRemoved(params: NotifyFriendRemovedParams): Promise<void>;
-  notifyUserFollowed(params: NotifyUserFollowedParams): Promise<void>;
-  notifyUserUnfollowed(params: NotifyUserUnfollowedParams): Promise<void>;
   notifyUserBlocked(params: NotifyUserBlockedParams): Promise<void>;
   notifyUserUnblocked(params: NotifyUserUnblockedParams): Promise<void>;
 }
@@ -185,46 +173,6 @@ export class SocialNotificationService implements SocialNotificationPort {
       event: 'friend_removed_notification_sent',
       userId: params.userId,
       friendId: params.friendId,
-    });
-  }
-
-  async notifyUserFollowed(params: NotifyUserFollowedParams): Promise<void> {
-    const title = 'New Follower';
-    const body = `${params.followerUsername} started following you`;
-
-    await this.channelService.send({
-      userId: params.userId,
-      type: 'followed',
-      title,
-      body,
-      metadata: {
-        followerUsername: params.followerUsername,
-      },
-    });
-
-    this.logger.info({
-      event: 'user_followed_notification_sent',
-      userId: params.userId,
-    });
-  }
-
-  async notifyUserUnfollowed(params: NotifyUserUnfollowedParams): Promise<void> {
-    const title = 'Follower Removed';
-    const body = `${params.followerUsername} unfollowed you`;
-
-    await this.channelService.send({
-      userId: params.userId,
-      type: 'followed',
-      title,
-      body,
-      metadata: {
-        unfollowerUsername: params.followerUsername,
-      },
-    });
-
-    this.logger.info({
-      event: 'user_unfollowed_notification_sent',
-      userId: params.userId,
     });
   }
 

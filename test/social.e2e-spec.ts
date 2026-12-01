@@ -112,12 +112,6 @@ describe('SocialModule (e2e)', () => {
     });
   });
 
-  describe('GET /social/users/trending', () => {
-    it('returns 200 to anonymous callers', async () => {
-      await callAs('public').get('/social/users/trending?limit=10').expect(200);
-    });
-  });
-
   describe('GET /social/users/:userId/stats', () => {
     it('returns 200 to anonymous callers for a valid UUID', async () => {
       const uuid = '00000000-0000-7000-8000-000000000001';

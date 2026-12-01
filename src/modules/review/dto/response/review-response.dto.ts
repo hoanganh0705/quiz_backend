@@ -53,6 +53,12 @@ export class ReviewResponseDto {
     example: 42,
   })
   helpfulCount!: number;
+
+  @ApiPropertyOptional({
+    description: 'Whether the authenticated viewer marked this review as helpful',
+    example: false,
+  })
+  viewerMarkedHelpful?: boolean;
 }
 
 export class ReviewPaginationResponseDto {

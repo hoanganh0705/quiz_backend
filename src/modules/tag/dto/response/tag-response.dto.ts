@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 export class TagResponseDto {
   @ApiProperty({
@@ -25,4 +25,10 @@ export class TagResponseDto {
     example: '2025-06-01T12:00:00.000Z',
   })
   updatedAt!: string;
+
+  @ApiPropertyOptional({
+    description: 'Number of users following this tag',
+    example: 42,
+  })
+  followerCount?: number;
 }

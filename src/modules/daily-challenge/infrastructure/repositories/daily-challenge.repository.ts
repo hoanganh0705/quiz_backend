@@ -287,6 +287,25 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
     }));
   }
 
+  async getCompletedChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]> {
+    const rows = await this.db
+      .selectDistinct({
+        challengeDate: dailyChallenge.challengeDate,
+      })
+      .from(dailyChallengeAttempt)
+      .innerJoin(dailyChallenge, eq(dailyChallengeAttempt.challengeId, dailyChallenge.challengeId))
+      .where(
+        and(
+          eq(dailyChallengeAttempt.userId, userId),
+          sql`${dailyChallengeAttempt.completedAt} IS NOT NULL`,
+          sql`${dailyChallenge.challengeDate} <= ${maxDate}`,
+        ),
+      )
+      .orderBy(desc(dailyChallenge.challengeDate));
+
+    return rows.map((row) => row.challengeDate);
+  }
+
   async runInTransaction<T>(
     work: (
       tx: DailyChallengeTx,

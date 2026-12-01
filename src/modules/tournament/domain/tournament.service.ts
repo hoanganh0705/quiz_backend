@@ -79,6 +79,7 @@ import {
   TournamentAuthorizationPolicy,
   type TournamentOwnershipTarget,
 } from './policies/tournament-authorization.policy';
+import { validateTournamentSchedule } from './tournament-schedule.validation';
 
 const tournamentToPolicyTarget = (row: TournamentRow): TournamentOwnershipTarget => ({
   tournamentId: row.tournamentId,
@@ -112,9 +113,13 @@ export class TournamentService {
   }
 
   async createTournament(user: JwtPayload, payload: CreateTournamentDto): Promise<TournamentRow> {
-    if (new Date(payload.endAt) <= new Date(payload.startAt)) {
-      throw new TournamentValidationError('endAt must be after startAt');
-    }
+    const nowMs = Date.now();
+    validateTournamentSchedule({
+      startAt: payload.startAt,
+      endAt: payload.endAt,
+      nowMs,
+      requireLeadTime: true,
+    });
 
     if (payload.categoryId !== undefined && payload.categoryId !== null) {
       const category = await this.categoryRepository.findById(payload.categoryId);
@@ -123,7 +128,7 @@ export class TournamentService {
       }
     }
 
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(nowMs).toISOString();
 
     const result = await this.tournamentRepository.createTournament({
       title: payload.title.trim(),
@@ -193,9 +198,12 @@ export class TournamentService {
     if (payload.startAt !== undefined || payload.endAt !== undefined) {
       const newStartAt = payload.startAt ?? tournament.startAt;
       const newEndAt = payload.endAt ?? tournament.endAt;
-      if (new Date(newEndAt) <= new Date(newStartAt)) {
-        throw new TournamentValidationError('endAt must be after startAt');
-      }
+      validateTournamentSchedule({
+        startAt: newStartAt,
+        endAt: newEndAt,
+        nowMs: Date.now(),
+        requireLeadTime: payload.startAt !== undefined,
+      });
     }
 
     if (
@@ -360,6 +368,7 @@ export class TournamentService {
       limit,
       cursor,
       filters: query.filters,
+      nowIso: new Date().toISOString(),
     });
 
     const hasNextPage = rows.length > limit;

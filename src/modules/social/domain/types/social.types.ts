@@ -15,15 +15,6 @@ export interface BlockedUser {
   createdAt: string;
 }
 
-export interface UserFollow {
-  followId: string;
-  followerId: string;
-  followingId: string;
-  followerUsername: string;
-  followingUsername: string;
-  createdAt: string;
-}
-
 export interface FriendRequest {
   friendshipId: string;
   requesterId: string;
@@ -43,73 +34,6 @@ export interface Friend {
   friendSince: string;
 }
 
-export interface Follower {
-  followId: string;
-  userId: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  followedAt: string;
-}
-
-export interface Following {
-  followId: string;
-  userId: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  followedAt: string;
-}
-
-export interface PaginatedFollowersResult {
-  items: Array<{
-    userId: string;
-    username: string;
-    avatarUrl: string | null;
-    followedAt: string;
-  }>;
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
-export interface PaginatedFollowingResult {
-  items: Array<{
-    userId: string;
-    username: string;
-    avatarUrl: string | null;
-    followedAt: string;
-  }>;
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
-export interface SocialSuggestion {
-  userId: string;
-  username: string;
-  avatarUrl: string | null;
-  mutualFriends: number;
-  mutualFollowers: number;
-  reason: string;
-}
-
-export interface PaginatedSocialSuggestionsResult {
-  items: SocialSuggestion[];
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
 export interface PaginatedMutualFriendsResult {
   items: Array<{
     userId: string;
@@ -125,103 +49,11 @@ export interface PaginatedMutualFriendsResult {
   };
 }
 
-export interface PaginatedMutualFollowersResult {
-  items: Array<{
-    userId: string;
-    username: string;
-    displayName: string | null;
-    avatarUrl: string | null;
-  }>;
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
-export type SocialFeedActivityType =
-  | 'badge_earned'
-  | 'badge_revoked'
-  | 'rank_milestone'
-  | 'peak_rank_achieved'
-  | 'tournament_joined'
-  | 'tournament_won'
-  | 'comment_created'
-  | 'quiz_completed'
-  | 'quiz_milestone'
-  | 'instance_created'
-  | 'instance_joined'
-  | 'instance_completed';
-
-export interface SocialFeedActivity {
-  id: string;
-  type: SocialFeedActivityType;
-  occurredAt: string;
-  user: {
-    userId: string;
-    username: string;
-  };
-  actor: {
-    userId: string;
-    username: string;
-    displayName: string | null;
-    avatarUrl: string | null;
-  } | null;
-  payload: Record<string, unknown>;
-}
-
-export interface PaginatedSocialFeedResult {
-  items: SocialFeedActivity[];
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
-export interface PaginatedUserActivityResult {
-  items: Array<{
-    id: string;
-    type: SocialFeedActivityType;
-    occurredAt: string;
-    payload: Record<string, unknown>;
-    actor: {
-      userId: string;
-      username: string;
-      displayName: string | null;
-      avatarUrl: string | null;
-    } | null;
-  }>;
-  pagination: {
-    kind: 'cursor';
-    limit: number;
-    hasNextPage: boolean;
-    nextCursor: string | null;
-  };
-}
-
 export interface SocialCounts {
   friendCount: number;
   followerCount: number;
   followingCount: number;
 }
-
-export interface UserSocialStats {
-  friends: number;
-  followers: number;
-  following: number;
-}
-
-export interface MySocialAnalytics {
-  friends: number;
-  followers: number;
-  following: number;
-  growth30Days: number;
-}
-
-export type TrendingReason = 'most_followed' | 'fastest_growing' | 'most_active' | 'rising_star';
 
 export interface RankTrendInfo {
   period: 'weekly' | 'monthly' | 'all_time';
@@ -233,27 +65,9 @@ export interface RankTrendInfo {
   previousXp: number | null;
 }
 
-export interface TrendingUser {
-  userId: string;
-  username: string;
-  avatarUrl: string | null;
-  followers: number;
-  trendScore: number;
-  trendReason: TrendingReason;
-  weeklyRankTrend: RankTrendInfo | null;
-  monthlyRankTrend: RankTrendInfo | null;
-}
-
-export interface TrendingUsersResult {
-  items: TrendingUser[];
-  nextCursor: string | null;
-}
-
 export interface RelationshipStatus {
   isFriend: boolean;
   hasPendingRequest: boolean;
-  isFollower: boolean;
-  isFollowing: boolean;
   isBlocked: boolean;
   isBlockedBy: boolean;
 }
@@ -310,23 +124,6 @@ export interface FriendLeaderboard {
   totalParticipants: number;
 }
 
-export interface FeedCursorPayload {
-  occurredAt: string;
-  activityId: string;
-}
-
-export interface FollowCursorPayload {
-  followedAt: string;
-  followId: string;
-}
-
 export interface MutualCursorPayload {
-  username: string;
-}
-
-export interface SuggestionCursorPayload {
-  score: number;
-  mutualFriends: number;
-  mutualFollowers: number;
   username: string;
 }

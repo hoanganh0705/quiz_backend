@@ -29,6 +29,9 @@ export class ReviewResponseMapper {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       helpfulCount: row.helpfulCount ?? 0,
+      ...(row.viewerMarkedHelpful !== undefined
+        ? { viewerMarkedHelpful: row.viewerMarkedHelpful }
+        : {}),
     };
   }
 

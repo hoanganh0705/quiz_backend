@@ -67,6 +67,31 @@ export interface QuizQuestionRepositoryPort {
    * Used to enforce publish-time business invariants and runtime safety guards.
    */
   countQuestionsByVersionId(quizVersionId: string): Promise<number>;
+
+  /**
+   * Updates an existing question's text/image and replaces its answer options atomically.
+   */
+  updateQuestionWithOptions(params: {
+    questionId: string;
+    questionText: string;
+    imageUrl: string | null;
+    updatedAt: string;
+    answerOptions: {
+      position: number;
+      value: string;
+      isCorrect: boolean;
+      createdAt: string;
+    }[];
+  }): Promise<boolean>;
+
+  /**
+   * Deletes a question from a draft version and reindexes remaining positions sequentially (1..N).
+   */
+  deleteQuestionAndReindex(params: {
+    quizVersionId: string;
+    questionId: string;
+    nowIso: string;
+  }): Promise<boolean>;
 }
 
 export const QUIZ_QUESTION_REPOSITORY_PORT = Symbol('QUIZ_QUESTION_REPOSITORY_PORT');

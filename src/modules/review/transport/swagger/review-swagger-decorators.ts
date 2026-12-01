@@ -31,7 +31,7 @@ import {
   ReportedReviewsResponseDto,
   ReviewDashboardResponseDto,
   ReviewDetailResponseDto,
-  ReviewListResponseDto,
+  ReviewResponseDto,
   ReviewStatsResponseDto,
   UpdateReportStatusResponseDto,
   UpdateReviewResponseDto,
@@ -175,7 +175,7 @@ export const ApiCreateReviewResponses = (): MethodDecorator =>
 
 export const ApiListReviewsResponses = (): MethodDecorator =>
   applyDecorators(
-    resourceList(ReviewListResponseDto, 'cursor', 'Reviews returned', REVIEW_LIST_EXAMPLE),
+    resourceList(ReviewResponseDto, 'cursor', 'Reviews returned', REVIEW_LIST_EXAMPLE),
     ApiBadRequestResponse(problem.badRequest(reviewBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(quizNotFoundExample, 'Quiz not found')),
     ApiInternalServerErrorResponse(problem.internalError(reviewInternalErrorExample)),

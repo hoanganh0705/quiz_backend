@@ -58,11 +58,14 @@ import { RelatedQuizzesQueryDto } from '../../dto/request/related-quizzes-query.
 import { ListQuizzesQueryDto } from '../../dto/request/list-quizzes-query.dto';
 import { UpdateQuizDto } from '@/modules/quiz/dto/request/update-quiz.dto';
 import { DeleteQuizResponseDto } from '@/modules/quiz/dto/response/delete-quiz-response.dto';
+import { DeleteQuizVersionResponseDto } from '@/modules/quiz/dto/response/delete-quiz-version-response.dto';
+import { DeleteQuizQuestionResponseDto } from '@/modules/quiz/dto/response/delete-quiz-question-response.dto';
 import { CreateQuizVersionDto } from '../../dto/request/create-quiz-version.dto';
 import { UpdateQuizVersionDto } from '../../dto/request/update-quiz-version.dto';
 import { ListQuizVersionsQueryDto } from '../../dto/request/list-quiz-versions-query.dto';
 import { CreateQuizQuestionDto } from '@/modules/quiz/dto/request/create-quiz-question.dto';
 import { CreateQuizQuestionsDto } from '@/modules/quiz/dto/request/create-quiz-questions.dto';
+import { UpdateQuizQuestionDto } from '@/modules/quiz/dto/request/update-quiz-question.dto';
 import { QuizQuestionAuthorDto } from '@/modules/quiz/dto/response/quiz-question-author.dto';
 import { QuizAnswerOptionAuthorDto } from '@/modules/quiz/dto/response/quiz-answer-option-author.dto';
 import { QuizAnswerOptionPlayerDto } from '@/modules/quiz/dto/response/quiz-answer-option-player.dto';
@@ -341,25 +344,6 @@ export class QuizController {
     return this.presenter.getMyQuizAnalytics(result);
   }
 
-  @Get('featured')
-  @Public()
-  @ApiOperation({
-    summary: 'List featured quizzes',
-    description:
-      'Returns editorially curated featured quizzes. ' +
-      'Results are limited (max 100) with no cursor pagination — ' +
-      'featured quizzes are a static editorial set, not a browsable feed.',
-  })
-  @ApiOkResourceArray(QuizListItemDto, {
-    description: 'Featured quizzes returned (no pagination — fixed editorial set)',
-  })
-  @ApiBadRequestResponse({ example: featuredBadRequestExample })
-  @ApiInternalServerErrorResponse({ example: featuredInternalErrorExample })
-  async getFeaturedQuizzes(@Query() query: FeaturedQuizzesQueryDto) {
-    const result = await this.quizApplicationService.getFeaturedQuizzes(query);
-    return this.presenter.getFeaturedQuizzes(result);
-  }
-
   @Get(':id')
   @Public()
   @ApiExtraModels(QuizQuestionPlayerDto, QuizAnswerOptionPlayerDto)
@@ -387,84 +371,6 @@ export class QuizController {
       ? await this.quizApplicationService.getQuizById(idOrSlug)
       : await this.quizApplicationService.getQuizBySlug(idOrSlug);
     return this.presenter.getQuiz(quiz);
-  }
-
-  @Get(':id/stats')
-  @Public()
-  @ApiOperation({ summary: 'Get quiz statistics' })
-  @ApiOkResource(QuizStatsResponseDto, { description: 'Quiz stats returned' })
-  @ApiBadRequestResponse({
-    description: 'Path param must be a UUID or a kebab-case slug',
-    example: quizStatsBadRequestExample,
-  })
-  @ApiNotFoundResponse({
-    description: 'Quiz not found',
-    example: quizStatsNotFoundExample,
-  })
-  @ApiInternalServerErrorResponse({ example: quizStatsInternalErrorExample })
-  async getQuizStats(@Param('id', new ParseUUIDOrSlugPipe()) quizIdOrSlug: string) {
-    const result = await this.quizApplicationService.getQuizStats(
-      isUuid(quizIdOrSlug) ? quizIdOrSlug : undefined,
-      quizIdOrSlug,
-    );
-    return this.presenter.getQuizStats(result);
-  }
-
-  @Get(':id/stats/history')
-  @Public()
-  @ApiOperation({
-    summary: 'Get quiz stats history (sparkline)',
-    description:
-      'Returns a densified attempt timeline for the quiz. Supports `?range=7d|30d` ' +
-      'and `?bucket=day|hour`. Gaps in the timeline are filled with zeros so the client ' +
-      'can render a continuous chart without further math.',
-  })
-  @ApiOkResource(QuizStatsHistoryResponseDto, {
-    description: 'Bucketed stats timeline returned',
-  })
-  @ApiBadRequestResponse({
-    description: 'Path param must be a UUID or a kebab-case slug',
-    example: quizStatsBadRequestExample,
-  })
-  @ApiNotFoundResponse({
-    description: 'Quiz not found',
-    example: quizStatsNotFoundExample,
-  })
-  @ApiInternalServerErrorResponse({ example: quizStatsInternalErrorExample })
-  async getQuizStatsHistory(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizIdOrSlug: string,
-    @Query() query: QuizStatsHistoryQueryDto,
-  ) {
-    const result = await this.quizApplicationService.getQuizStatsHistory(
-      isUuid(quizIdOrSlug) ? quizIdOrSlug : undefined,
-      quizIdOrSlug,
-      query,
-    );
-    return this.presenter.getQuizStatsHistory(result);
-  }
-
-  @Get(':id/preview')
-  @Public()
-  @ApiOperation({
-    summary: 'Get a public preview of a quiz',
-    description:
-      'Returns the first `previewSize` questions of the published version with the ' +
-      '`isCorrect` flag stripped from each answer option. Use this for social / share ' +
-      'previews — players should not see correct answers before they start an attempt.',
-  })
-  @ApiOkResource(QuizPreviewResponseDto, { description: 'Quiz preview returned' })
-  @ApiBadRequestResponse({
-    description: 'Path param must be a UUID or a kebab-case slug',
-    example: quizByIdBadRequestExample,
-  })
-  @ApiNotFoundResponse({
-    description: 'Quiz not found',
-    example: quizByIdNotFoundExample,
-  })
-  @ApiInternalServerErrorResponse({ example: quizByIdInternalErrorExample })
-  async getQuizPreview(@Param('id', new ParseUUIDOrSlugPipe()) quizIdOrSlug: string) {
-    const result = await this.quizApplicationService.getQuizPreview(quizIdOrSlug);
-    return this.presenter.getQuizPreview(result);
   }
 
   @Get(':id/aggregate')
@@ -757,6 +663,28 @@ export class QuizController {
     return this.presenter.publishQuizVersion(result);
   }
 
+  @Delete(':id/versions/:versionId')
+  @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
+  @ApiOperation({ summary: 'Delete a draft quiz version' })
+  @ApiOkResource(DeleteQuizVersionResponseDto, { description: 'Draft version deleted' })
+  @ApiNotFoundResponse({ description: 'Quiz or version not found' })
+  @ApiConflictResponse({ description: 'Only draft versions can be deleted' })
+  @ApiForbiddenResponse({ description: 'You do not have permission to delete this version' })
+  @ApiUnauthorizedResponse({ example: updateQuizVersionUnauthorizedExample })
+  @ApiInternalServerErrorResponse({ example: updateQuizVersionInternalErrorExample })
+  async deleteQuizVersion(
+    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const result = await this.quizVersionApplicationService.deleteQuizVersion(
+      quizId,
+      quizVersionId,
+      user,
+    );
+    return this.presenter.deleteQuizVersion(result);
+  }
+
   @Post(':id/versions/:versionId/questions')
   @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
@@ -838,5 +766,78 @@ export class QuizController {
       payload,
     );
     return this.presenter.createQuizQuestions(result);
+  }
+
+  @Patch(':id/versions/:versionId/questions/:questionId')
+  @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Update a question in a draft quiz version' })
+  @ApiOkResource(QuizQuestionAuthorDto, { description: 'Question updated' })
+  @ApiBadRequestResponse({
+    description: 'Path params must be UUIDs or request body failed validation',
+    example: createQuizQuestionBadRequestExample,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'Per-field validation failed',
+  })
+  @ApiNotFoundResponse({
+    description: 'Quiz, version, or question not found',
+    example: createQuizQuestionNotFoundExample,
+  })
+  @ApiConflictResponse({
+    description: 'Version is immutable or option conflict',
+    example: createQuizQuestionConflictExample,
+  })
+  @ApiForbiddenResponse({
+    description: 'You do not have permission to modify questions in this version',
+    example: createQuizQuestionForbiddenExample,
+  })
+  @ApiUnauthorizedResponse({ example: createQuizQuestionUnauthorizedExample })
+  @ApiInternalServerErrorResponse({ example: createQuizQuestionInternalErrorExample })
+  async updateQuizQuestion(
+    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('questionId', new ParseUUIDOrSlugPipe()) questionId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() payload: UpdateQuizQuestionDto,
+  ) {
+    const result = await this.quizQuestionApplicationService.updateQuizQuestion(
+      quizId,
+      quizVersionId,
+      questionId,
+      user,
+      payload,
+    );
+    return this.presenter.updateQuizQuestion(result);
+  }
+
+  @Delete(':id/versions/:versionId/questions/:questionId')
+  @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @ApiOperation({ summary: 'Delete a question from a draft quiz version' })
+  @ApiOkResource(DeleteQuizQuestionResponseDto, { description: 'Question deleted' })
+  @ApiNotFoundResponse({
+    description: 'Quiz, version, or question not found',
+    example: createQuizQuestionNotFoundExample,
+  })
+  @ApiForbiddenResponse({
+    description: 'You do not have permission to delete questions in this version',
+    example: createQuizQuestionForbiddenExample,
+  })
+  @ApiUnauthorizedResponse({ example: createQuizQuestionUnauthorizedExample })
+  @ApiInternalServerErrorResponse({ example: createQuizQuestionInternalErrorExample })
+  async deleteQuizQuestion(
+    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('questionId', new ParseUUIDOrSlugPipe()) questionId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const result = await this.quizQuestionApplicationService.deleteQuizQuestion(
+      quizId,
+      quizVersionId,
+      questionId,
+      user,
+    );
+    return this.presenter.deleteQuizQuestion(result);
   }
 }

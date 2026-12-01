@@ -49,6 +49,16 @@ export interface OAuthAccountRepositoryPort {
     provider: OAuthProvider;
     providerUserId: string;
   }): Promise<OAuthAccountRecord>;
+
+  /**
+   * Lists all linked OAuth accounts for a user.
+   */
+  findByUserId(userId: string): Promise<OAuthAccountRecord[]>;
+
+  /**
+   * Unlinks an OAuth account from a user atomically and schedules an outbox event.
+   */
+  deleteByUserIdAndProvider(params: { userId: string; provider: OAuthProvider }): Promise<boolean>;
 }
 
 export const OAUTH_ACCOUNT_REPOSITORY_PORT = Symbol('OAUTH_ACCOUNT_REPOSITORY_PORT');

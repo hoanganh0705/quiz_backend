@@ -40,7 +40,11 @@ import { AttemptScoringService } from './attempt-scoring.service';
 import { assertAttemptTransition } from './attempt-transitions';
 import { ATTEMPT_DOMAIN_EVENT_BUS } from './events/attempt-domain-event-bus.port';
 import type { AttemptDomainEventBusPort } from './events/attempt-domain-event-bus.port';
-import { AttemptCompletedEvent, QuizMilestoneEvent } from './events/attempt-domain.events';
+import {
+  AttemptCompletedEvent,
+  AttemptStartedEvent,
+  QuizMilestoneEvent,
+} from './events/attempt-domain.events';
 import { QUIZ_REPOSITORY_PORT } from '@/modules/quiz/domain/ports';
 import { createCorrelationId } from '@/common/interceptors/correlation-id';
 import { ReferentialValidatorService } from '@/common/database/referential-validator.service';
@@ -119,14 +123,51 @@ export class AttemptCommandService {
     );
 
     if (existingActiveAttempt) {
-      this.logger.warn({
-        event: 'attempt_start_duplicate_active',
-        userId: user.sub,
-        quizId,
-        quizVersionId: quiz.publishedVersionId,
-        existingAttemptId: existingActiveAttempt.attemptId,
-      });
-      throw new AttemptAlreadyStartedError(ATTEMPT_ALREADY_STARTED_MESSAGE);
+      if (contextRefId && existingActiveAttempt.contextRefId === contextRefId) {
+        this.logger.info({
+          event: 'attempt_start_reused_for_context',
+          attemptId: existingActiveAttempt.attemptId,
+          userId: user.sub,
+          quizId,
+          contextRefId,
+        });
+        this.eventBus?.emitAttemptStarted?.(
+          new AttemptStartedEvent(
+            existingActiveAttempt.attemptId,
+            user.sub,
+            quizId,
+            quiz.publishedVersionId,
+            existingActiveAttempt.contextType,
+            existingActiveAttempt.contextRefId,
+            nowIso,
+          ),
+        );
+        return existingActiveAttempt;
+      }
+
+      if (contextRefId) {
+        this.logger.info({
+          event: 'attempt_start_abandoned_stale_for_context',
+          staleAttemptId: existingActiveAttempt.attemptId,
+          userId: user.sub,
+          quizId,
+          contextRefId,
+        });
+        await this.attemptRepository.abandonAttempt({
+          attemptId: existingActiveAttempt.attemptId,
+          userId: user.sub,
+          nowIso,
+        });
+      } else {
+        this.logger.warn({
+          event: 'attempt_start_duplicate_active',
+          userId: user.sub,
+          quizId,
+          quizVersionId: quiz.publishedVersionId,
+          existingAttemptId: existingActiveAttempt.attemptId,
+        });
+        throw new AttemptAlreadyStartedError(ATTEMPT_ALREADY_STARTED_MESSAGE);
+      }
     }
 
     const referenceEntity = mapAttemptContextReference(contextType, contextRefId);
@@ -149,6 +190,18 @@ export class AttemptCommandService {
       quizId,
       quizVersionId: quiz.publishedVersionId,
     });
+
+    this.eventBus?.emitAttemptStarted?.(
+      new AttemptStartedEvent(
+        attempt.attemptId,
+        user.sub,
+        quizId,
+        quiz.publishedVersionId,
+        contextType,
+        contextRefId,
+        nowIso,
+      ),
+    );
 
     return attempt;
   }

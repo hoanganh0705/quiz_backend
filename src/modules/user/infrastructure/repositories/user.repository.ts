@@ -2,23 +2,16 @@ import { Injectable } from '@nestjs/common';
 import { UserAccountRepository } from './aggregates/user-account.repository';
 import { UserProfileRepository } from './aggregates/user-profile.repository';
 import { UserSettingsRepository } from './aggregates/user-settings.repository';
-import { UserBadgeRepository } from './aggregates/user-badge.repository';
 import { UserRankingRepository } from './aggregates/user-ranking.repository';
 import { UserActivityRepository } from './aggregates/user-activity.repository';
-import { UserTournamentRepository } from './aggregates/user-tournament.repository';
 import { UserAnalyticsRepository } from './aggregates/user-analytics.repository';
 import { assembleUserMeRow } from './aggregates/user-me-row.builder';
 import type { DrizzleDB } from '@/core/database/database.module';
 import type {
   UserRepositoryPort,
   UserMeRow,
-  UserBadgeRow,
   UserRankingRow,
   UserActivityRow,
-  MyTournamentRow,
-  MyTournamentHistoryRow,
-  PublicTournamentProfileRow,
-  MyTournamentAnalyticsRow,
   StreakCacheUpdateResult,
   ModeratorRole,
   UserPublicRow,
@@ -32,10 +25,8 @@ export class UserRepository implements UserRepositoryPort {
     private readonly account: UserAccountRepository,
     private readonly profile: UserProfileRepository,
     private readonly settings: UserSettingsRepository,
-    private readonly badges: UserBadgeRepository,
     private readonly ranking: UserRankingRepository,
     private readonly activity: UserActivityRepository,
-    private readonly tournament: UserTournamentRepository,
     private readonly analytics: UserAnalyticsRepository,
   ) {}
 
@@ -62,14 +53,6 @@ export class UserRepository implements UserRepositoryPort {
     return this.settings.findUserPrivacyFlags(userId);
   }
 
-  async listUserBadges(params: {
-    userId: string;
-    limit: number;
-    cursor?: { earnedAt: string; userBadgeId: string } | null;
-  }): Promise<UserBadgeRow[]> {
-    return this.badges.listUserBadges(params);
-  }
-
   async getUserRanking(userId: string): Promise<UserRankingRow | null> {
     return this.ranking.getUserRanking(userId);
   }
@@ -88,30 +71,6 @@ export class UserRepository implements UserRepositoryPort {
     cursor?: { createdAt: string; eventId: string } | null;
   }): Promise<UserActivityRow[]> {
     return this.activity.listUserActivity(params);
-  }
-
-  async listMyTournaments(params: {
-    userId: string;
-    limit: number;
-    cursor?: { registeredAt: string; participantId: string } | null;
-  }): Promise<{ items: MyTournamentRow[]; hasNextPage: boolean }> {
-    return this.tournament.listMyTournaments(params);
-  }
-
-  async listMyTournamentHistory(params: {
-    userId: string;
-    limit: number;
-    cursor?: { completedAt: string; participantId: string } | null;
-  }): Promise<{ items: MyTournamentHistoryRow[]; hasNextPage: boolean }> {
-    return this.tournament.listMyTournamentHistory(params);
-  }
-
-  async getPublicTournamentProfile(userId: string): Promise<PublicTournamentProfileRow> {
-    return this.tournament.getPublicTournamentProfile(userId);
-  }
-
-  async getMyTournamentAnalytics(userId: string): Promise<MyTournamentAnalyticsRow> {
-    return this.tournament.getMyTournamentAnalytics(userId);
   }
 
   async updateProfile(

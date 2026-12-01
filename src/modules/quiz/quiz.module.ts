@@ -4,7 +4,6 @@ import { DatabaseModule } from '@/core/database/database.module';
 // Application Services
 import { QuizApplicationService } from './application/quiz.application.service';
 import { QuizzesBundleService } from './application/quizzes-bundle.service';
-import { QuizGraphqlResolver } from './graphql/quiz.graphql-resolver';
 import { QuizVersionApplicationService } from './application/quiz-version.application.service';
 import { QuizQuestionApplicationService } from './application/quiz-question.application.service';
 import { QuizCacheService } from './application/quiz-cache.service';
@@ -145,9 +144,6 @@ import { TagModule } from '@/modules/tag/tag.module';
 
     // Domain Event Bus
     QuizDomainEventBus,
-
-    // GraphQL Resolvers
-    QuizGraphqlResolver,
   ],
   controllers: [QuizController, QuizAdminController],
   exports: [

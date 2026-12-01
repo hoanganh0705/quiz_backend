@@ -1,25 +1,5 @@
 import { EXAMPLE_TIMESTAMP } from './_timestamp';
 
-export const USER_BADGES_EXAMPLE = {
-  data: [
-    {
-      badgeId: 'b9d6f3a0-7d6e-7d6c-b4d2-1a4f6b2aef90',
-      name: 'Quiz Master',
-      description: 'Earned by completing 100 quizzes with a score above 90%.',
-      earnedAt: '2026-05-12T14:18:00.000Z',
-    },
-  ],
-  meta: {
-    timestamp: EXAMPLE_TIMESTAMP,
-    pagination: {
-      kind: 'cursor',
-      limit: 10,
-      hasNextPage: false,
-      nextCursor: null,
-    },
-  },
-} as const;
-
 export const USER_ACTIVITY_EXAMPLE = {
   data: [
     {

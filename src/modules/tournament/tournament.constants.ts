@@ -19,6 +19,11 @@ export const TOURNAMENT_WITHDRAW_CLOSED_MESSAGE =
   'Tournament withdrawal is only allowed while the tournament is active';
 
 /**
+ * Minimum lead time between creation/rescheduling and `startAt` (24 hours / 1 day).
+ */
+export const TOURNAMENT_MIN_START_LEAD_TIME_MS = 24 * 60 * 60 * 1000;
+
+/**
  * XP awarded to tournament winners by final rank.
  * Single source of truth for tournament reward XP. Consumed by both the
  * outbox processor (canonical publisher) and any other module that needs

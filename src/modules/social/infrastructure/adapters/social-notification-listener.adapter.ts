@@ -24,8 +24,6 @@ import type {
   FriendRemovedEvent,
   UserBlockedEvent,
   UserUnblockedEvent,
-  UserFollowedEvent,
-  UserUnfollowedEvent,
 } from '../../domain/events/social-domain.events';
 import {
   SOCIAL_NOTIFICATION_PORT,
@@ -66,14 +64,6 @@ export class SocialNotificationListener implements OnModuleInit, OnModuleDestroy
 
         case 'friend_request_accepted':
           await this.handleFriendRequestAccepted(event);
-          break;
-
-        case 'user_followed':
-          await this.handleUserFollowed(event);
-          break;
-
-        case 'user_unfollowed':
-          await this.handleUserUnfollowed(event);
           break;
 
         case 'friend_request_rejected':
@@ -120,20 +110,6 @@ export class SocialNotificationListener implements OnModuleInit, OnModuleDestroy
       requesterId: event.requesterId,
       addresseeUsername: event.addresseeUsername,
       friendshipId: event.friendshipId,
-    });
-  }
-
-  private async handleUserFollowed(event: UserFollowedEvent): Promise<void> {
-    await this.socialNotifications.notifyUserFollowed({
-      userId: event.followingId,
-      followerUsername: event.followerUsername,
-    });
-  }
-
-  private async handleUserUnfollowed(event: UserUnfollowedEvent): Promise<void> {
-    await this.socialNotifications.notifyUserUnfollowed({
-      userId: event.followingId,
-      followerUsername: event.followerUsername,
     });
   }
 

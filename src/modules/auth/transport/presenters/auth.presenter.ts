@@ -7,6 +7,11 @@ import type { CheckEmailResponseDto } from '../../dto/response/check-email-respo
 import type { CheckUsernameResponseDto } from '../../dto/response/check-username-response.dto';
 import type { CurrentUserResponseDto } from '../../dto/response/current-user-response.dto';
 import type { DeleteAccountResponseDto } from '../../dto/response/delete-account-response.dto';
+import type {
+  OAuthAccountListResponseDto,
+  OAuthLinkedAccountDto,
+  UnlinkOAuthAccountResponseDto,
+} from '../../dto/response/oauth-accounts.dto';
 import type { ForgotPasswordResponseDto } from '../../dto/response/password-reset.dto';
 import type { ResetPasswordResponseDto } from '../../dto/response/password-reset.dto';
 import type { LoginResponseDto } from '../../dto/response/login-response.dto';
@@ -44,4 +49,7 @@ export class AuthPresenter {
   readonly checkUsername = AuthPresenter.ok<CheckUsernameResponseDto>;
   readonly verifyPassword = AuthPresenter.ok<VerifyPasswordResponseDto>;
   readonly deleteAccount = AuthPresenter.ok<DeleteAccountResponseDto>;
+  readonly listOAuthAccounts = AuthPresenter.ok<OAuthAccountListResponseDto>;
+  readonly linkGoogleAccount = AuthPresenter.ok<OAuthLinkedAccountDto>;
+  readonly unlinkGoogleAccount = AuthPresenter.ok<UnlinkOAuthAccountResponseDto>;
 }

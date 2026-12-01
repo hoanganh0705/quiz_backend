@@ -12,6 +12,7 @@ import type {
   QuizVersionDetailResponseDto,
 } from '../dto/response/quiz-version-response.dto';
 import type { QuizVersionListResponseDto } from '../dto/response/quiz-version-list-response.dto';
+import type { DeleteQuizVersionResponseDto } from '../dto/response/delete-quiz-version-response.dto';
 import type { CreateQuizVersionCommand } from '../domain/types/create-quiz-version.command';
 import type { UpdateQuizVersionCommand } from '../domain/types/quiz-version-commands';
 import type { ListQuizVersionsQuery } from '../domain/types/list-quiz-versions.query';
@@ -127,5 +128,18 @@ export class QuizVersionApplicationService {
         result.quizVersionId,
       ) ?? 0;
     return QuizVersionResponseMapper.toQuizVersionResponse(result, questionCount);
+  }
+
+  async deleteQuizVersion(
+    quizId: string,
+    quizVersionId: string,
+    user: JwtPayload,
+  ): Promise<DeleteQuizVersionResponseDto> {
+    await this.quizVersionService.deleteQuizVersion(quizId, quizVersionId, user);
+    return {
+      quizVersionId,
+      deleted: true,
+      message: 'Quiz draft version deleted successfully',
+    };
   }
 }

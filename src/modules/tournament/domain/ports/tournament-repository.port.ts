@@ -180,6 +180,7 @@ export interface TournamentRepositoryPort {
     limit: number;
     cursor?: TournamentCursorPayload | null;
     filters?: TournamentListFilters;
+    nowIso?: string;
   }): Promise<TournamentRow[]>;
 
   createTournament(params: {

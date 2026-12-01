@@ -8,6 +8,7 @@ import { badges, userBadges, userRanking, users } from '@/core/database/schema';
 import type { PublicAchievementProfileRow, FeaturedBadgeRow } from '../achievement.repository';
 import { computeRarityString } from '../../../domain/constants/achievement.constants';
 import { notDeleted } from '@/common/database/soft-delete.helper';
+import { activeCurrentStreakSql } from '@/common/database/streak.helper';
 
 const NULL_RANK_SENTINEL = 2147483647;
 
@@ -94,10 +95,12 @@ export class AchievementLeaderboardRepository {
     limit = 1000,
     offset = 0,
   ): Promise<{ userId: string; currentStreak: number }[]> {
+    const activeStreak = activeCurrentStreakSql(users.currentStreak, users.lastStreakDay);
+
     const results = await this.db
       .select({
         userId: users.userId,
-        currentStreak: users.currentStreak,
+        currentStreak: activeStreak,
       })
       .from(users)
       .leftJoin(
@@ -110,8 +113,8 @@ export class AchievementLeaderboardRepository {
       )
       .where(
         and(
-          sql`${users.currentStreak} >= ${minStreakDays}`,
-          sql`${users.currentStreak} > 0`,
+          sql`${activeStreak} >= ${minStreakDays}`,
+          sql`${activeStreak} > 0`,
           sql`${users.deletedAt} IS NULL`,
         ),
       )

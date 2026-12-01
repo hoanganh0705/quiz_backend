@@ -22,6 +22,12 @@ const CATEGORY_COLUMNS = {
   updatedAt: categories.updatedAt,
 };
 
+const CATEGORY_READ_COLUMNS = {
+  ...CATEGORY_COLUMNS,
+  followerCount: sql<number>`(SELECT COUNT(*)::int FROM category_follows cf WHERE cf.category_id = ${categories.categoryId} AND cf.deleted_at IS NULL)`,
+  quizCount: sql<number>`(SELECT COUNT(*)::int FROM quizzes q WHERE q.category_id = ${categories.categoryId} AND q.deleted_at IS NULL AND q.is_hidden = false AND q.published_version_id IS NOT NULL)`,
+};
+
 const CATEGORY_COLUMNS_WITH_DELETED = {
   ...CATEGORY_COLUMNS,
   deletedAt: categories.deletedAt,
@@ -33,7 +39,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
 
   async findById(categoryId: string): Promise<CategoryRow | null> {
     const [row] = await this.db
-      .select(CATEGORY_COLUMNS)
+      .select(CATEGORY_READ_COLUMNS)
       .from(categories)
       .where(and(eq(categories.categoryId, categoryId), notDeleted(categories.deletedAt)))
       .limit(1);
@@ -53,7 +59,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
 
   async findBySlug(slug: string): Promise<CategoryRow | null> {
     const [row] = await this.db
-      .select(CATEGORY_COLUMNS)
+      .select(CATEGORY_READ_COLUMNS)
       .from(categories)
       .where(and(eq(categories.slug, slug), notDeleted(categories.deletedAt)))
       .limit(1);
@@ -83,7 +89,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
     const primaryOrder = sortSpec.direction === 'asc' ? asc(primaryColumn) : desc(primaryColumn);
 
     const rows = await this.db
-      .select(CATEGORY_COLUMNS)
+      .select(CATEGORY_READ_COLUMNS)
       .from(categories)
       .where(
         cursorCondition

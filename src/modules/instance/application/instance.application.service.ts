@@ -16,6 +16,7 @@ import {
   PlayerAnsweredEvent,
   InstanceStartedEvent,
   InstanceClosedEvent,
+  InstanceFinishedEvent,
   CountdownStartedEvent,
   CountdownCancelledEvent,
   CountdownCompletedEvent,
@@ -41,17 +42,78 @@ import {
 } from '../dto/response';
 
 export const HOST_DISCONNECT_GRACE_PERIOD_MS = 20_000;
+export const PLAYER_RECONNECT_GRACE_PERIOD_MS = 60_000;
 
 @Injectable()
 export class InstanceApplicationService implements OnModuleDestroy {
   private server: Server | null = null;
   private readonly pendingHostEliminations = new Map<string, NodeJS.Timeout>();
+  private readonly pendingCountdownCompletions = new Map<string, NodeJS.Timeout>();
+  private readonly pendingPlayerDisconnects = new Map<string, NodeJS.Timeout>();
 
   onModuleDestroy(): void {
     for (const timer of this.pendingHostEliminations.values()) {
       clearTimeout(timer);
     }
     this.pendingHostEliminations.clear();
+    for (const timer of this.pendingCountdownCompletions.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingCountdownCompletions.clear();
+    for (const timer of this.pendingPlayerDisconnects.values()) {
+      clearTimeout(timer);
+    }
+    this.pendingPlayerDisconnects.clear();
+  }
+
+  private clearCountdownCompletionTimer(instanceId: string): void {
+    const existing = this.pendingCountdownCompletions.get(instanceId);
+    if (existing) {
+      clearTimeout(existing);
+      this.pendingCountdownCompletions.delete(instanceId);
+    }
+  }
+
+  private scheduleCountdownCompletion(instanceId: string, countdownEndsAt: string): void {
+    this.clearCountdownCompletionTimer(instanceId);
+    const delayMs = Math.max(0, new Date(countdownEndsAt).getTime() - Date.now());
+    const timer = setTimeout(() => {
+      this.pendingCountdownCompletions.delete(instanceId);
+      void this.completeDueCountdown(instanceId);
+    }, delayMs);
+    this.pendingCountdownCompletions.set(instanceId, timer);
+  }
+
+  private async completeDueCountdown(instanceId: string): Promise<void> {
+    try {
+      const current = await this.instanceService.getInstanceById(instanceId).catch(() => null);
+      if (!current || current.status !== 'countdown') {
+        return;
+      }
+      await this.instanceService.completeCountdownByScheduler({
+        instanceId,
+        expectedVersion: current.version,
+      });
+    } catch (error) {
+      this.logger.warn({
+        event: 'instance_exact_countdown_completion_failed',
+        instanceId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private buildPlayerDisconnectKey(instanceId: string, userId: string): string {
+    return `${instanceId}:${userId}`;
+  }
+
+  private cancelPlayerDisconnectTimer(instanceId: string, userId: string): void {
+    const key = this.buildPlayerDisconnectKey(instanceId, userId);
+    const existing = this.pendingPlayerDisconnects.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      this.pendingPlayerDisconnects.delete(key);
+    }
   }
 
   constructor(
@@ -118,6 +180,8 @@ export class InstanceApplicationService implements OnModuleDestroy {
         this.onInstanceStarted(event);
       } else if (event instanceof InstanceClosedEvent) {
         this.onInstanceClosed(event);
+      } else if (event instanceof InstanceFinishedEvent) {
+        void this.onInstanceFinished(event);
       } else if (event instanceof CountdownStartedEvent) {
         this.onCountdownStarted(event);
       } else if (event instanceof CountdownCancelledEvent) {
@@ -150,6 +214,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
   ): Promise<StartCountdownResponseDto> {
     try {
       const result = await this.instanceService.startCountdown(instanceId, user);
+      this.scheduleCountdownCompletion(result.instanceId, result.countdownEndsAt);
       return {
         instanceId: result.instanceId,
         status: result.status,
@@ -165,6 +230,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
           const endsAt = new Date(
             new Date(instance.countdownStartedAt).getTime() + InstanceService.COUNTDOWN_DURATION_MS,
           ).toISOString();
+          this.scheduleCountdownCompletion(instanceId, endsAt);
           return {
             instanceId,
             status: 'countdown',
@@ -181,6 +247,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
     instanceId: string,
     user: JwtPayload,
   ): Promise<{ message: string }> {
+    this.clearCountdownCompletionTimer(instanceId);
     return this.instanceService.cancelCountdown(instanceId, user, 'host_cancelled');
   }
   logCountdownIdempotencyKey(params: {
@@ -220,6 +287,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
     instanceId: string,
     user: JwtPayload,
   ): Promise<StartInstanceResponseDto> {
+    this.clearCountdownCompletionTimer(instanceId);
     try {
       const result = await this.instanceService.startInstance(instanceId, user);
       return result;
@@ -235,7 +303,57 @@ export class InstanceApplicationService implements OnModuleDestroy {
     instanceId: string,
     user: JwtPayload,
   ): Promise<CloseInstanceResponseDto> {
+    this.clearCountdownCompletionTimer(instanceId);
     return this.instanceService.closeInstance(instanceId, user);
+  }
+
+  async leaveInstanceForController(
+    instanceId: string,
+    user: JwtPayload,
+  ): Promise<{ message: string }> {
+    const instance = await this.instanceService.getInstanceById(instanceId);
+    this.cancelPlayerDisconnectTimer(instanceId, user.sub);
+
+    if (
+      instance.hostUserId === user.sub &&
+      (instance.status === 'open' || instance.status === 'countdown')
+    ) {
+      this.clearCountdownCompletionTimer(instanceId);
+      await this.instanceService.eliminateInstance(instanceId, user.sub);
+      return { message: 'Left instance and closed room' };
+    }
+
+    if (instance.status === 'closed' || instance.status === 'finished') {
+      return { message: 'Instance is already terminal' };
+    }
+
+    const existingPlayer = await this.instanceService
+      .getPlayerByUserAndInstance({ instanceId, userId: user.sub })
+      .catch(() => null);
+    if (existingPlayer?.status === 'finished') {
+      return { message: 'Player has already finished' };
+    }
+
+    if (instance.status === 'running') {
+      await this.instanceService.completePlayerAttemptIfStarted(instanceId, user.sub);
+    }
+
+    await this.instanceService.leaveInstancePlayer({
+      instanceId,
+      userId: user.sub,
+    });
+
+    const nowIso = new Date().toISOString();
+    this.eventBus.emitPlayerDisconnected(
+      new PlayerDisconnectedEvent(instanceId, user.sub, 'http-leave', nowIso),
+    );
+    void this.notifyHostPlayerDisconnected(instanceId, user.sub);
+
+    if (instance.status === 'running') {
+      await this.instanceService.finishIfAllActivePlayersDone(instanceId);
+    }
+
+    return { message: 'Left instance successfully' };
   }
 
   async getInstanceByIdForController(instanceId: string): Promise<InstanceDetailResponseDto> {
@@ -255,8 +373,54 @@ export class InstanceApplicationService implements OnModuleDestroy {
       }
     }
 
-    const isCandidateStatus =
-      row.status === 'open' || row.status === 'countdown' || row.status === 'running';
+    if (row.status === 'countdown' && row.countdownStartedAt) {
+      const countdownEndsAtMs =
+        new Date(row.countdownStartedAt).getTime() + InstanceService.COUNTDOWN_DURATION_MS;
+      if (!Number.isNaN(countdownEndsAtMs) && Date.now() >= countdownEndsAtMs) {
+        this.clearCountdownCompletionTimer(instanceId);
+        const completion = await this.instanceService.completeCountdownByScheduler({
+          instanceId,
+          expectedVersion: row.version,
+        });
+        if (completion.completed) {
+          const updated = await this.instanceService.getInstanceById(instanceId);
+          if (updated) {
+            row = updated;
+          }
+        }
+      }
+    }
+
+    const playersPage = await this.instanceService.listInstancePlayers(instanceId, { limit: 100 });
+
+    // Authoritative server-side battle completion checks MUST run before
+    // abandonment checks so expired or completed battles become 'finished'
+    // instead of being erroneously abandoned ('closed').
+    if (row.status === 'running') {
+      const startedAtMs = row.startedAt ? new Date(row.startedAt).getTime() : NaN;
+      const isDurationExpired =
+        !Number.isNaN(startedAtMs) &&
+        typeof row.durationMs === 'number' &&
+        row.durationMs > 0 &&
+        Date.now() >= startedAtMs + row.durationMs;
+
+      const activePlayers = playersPage.items.filter((p) => p.status !== 'disconnected');
+      const allActivePlayersFinished =
+        activePlayers.length > 0 && activePlayers.every((p) => p.status === 'finished');
+
+      if (isDurationExpired || allActivePlayersFinished) {
+        const reason = allActivePlayersFinished ? 'all_players_finished' : 'timeout';
+        const finishResult = await this.instanceService.finishInstance(instanceId, reason);
+        if (finishResult.finished) {
+          const updated = await this.instanceService.getInstanceById(instanceId);
+          if (updated) {
+            row = updated;
+          }
+        }
+      }
+    }
+
+    const isCandidateStatus = row.status === 'open' || row.status === 'countdown';
     const isPastTtl = new Date(row.updatedAt).getTime() < Date.now() - 5 * 60 * 1000;
     if (isCandidateStatus && isPastTtl && this.getActiveRoomSocketCount(instanceId) === 0) {
       await this.instanceService.disconnectPlayersByInstance(instanceId);
@@ -272,7 +436,6 @@ export class InstanceApplicationService implements OnModuleDestroy {
       }
     }
 
-    const playersPage = await this.instanceService.listInstancePlayers(instanceId, { limit: 100 });
     return this.mapper.toInstanceDetailResponse(
       row,
       playersPage.items.map((p) => this.mapper.toInstancePlayerResponse(p)),
@@ -380,6 +543,8 @@ export class InstanceApplicationService implements OnModuleDestroy {
       });
     }
 
+    this.cancelPlayerDisconnectTimer(params.instanceId, params.user.sub);
+
     void this.socketConnectionRegistry.record(params.socketId, {
       instanceId: params.instanceId,
       userId: params.user.sub,
@@ -469,6 +634,46 @@ export class InstanceApplicationService implements OnModuleDestroy {
       return;
     }
 
+    if (!instance || instance.status === 'closed' || instance.status === 'finished') {
+      return;
+    }
+
+    if (instance.status === 'running') {
+      const existingPlayer = await this.instanceService
+        .getPlayerByUserAndInstance({
+          instanceId: effectiveInstanceId,
+          userId: effectiveUserId,
+        })
+        .catch(() => null);
+
+      if (existingPlayer?.status === 'finished') {
+        return;
+      }
+
+      if (params.isExplicitLeave === false) {
+        // Give mid-battle disconnects a reconnect grace window so page refreshes
+        // do not drop players, while permanently closed tabs eventually release
+        // waiting teammates and score partial answers.
+        this.cancelPlayerDisconnectTimer(effectiveInstanceId, effectiveUserId);
+        const disconnectKey = this.buildPlayerDisconnectKey(effectiveInstanceId, effectiveUserId);
+        const timer = setTimeout(() => {
+          this.pendingPlayerDisconnects.delete(disconnectKey);
+          void this.handleExpiredPlayerReconnect(
+            effectiveInstanceId,
+            effectiveUserId,
+            params.socketId,
+          );
+        }, PLAYER_RECONNECT_GRACE_PERIOD_MS);
+        this.pendingPlayerDisconnects.set(disconnectKey, timer);
+        return;
+      }
+
+      await this.instanceService.completePlayerAttemptIfStarted(
+        effectiveInstanceId,
+        effectiveUserId,
+      );
+    }
+
     const nowIso = new Date().toISOString();
 
     try {
@@ -490,6 +695,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
     );
 
     void this.notifyHostPlayerDisconnected(effectiveInstanceId, effectiveUserId);
+
+    if (instance.status === 'running') {
+      await this.instanceService.finishIfAllActivePlayersDone(effectiveInstanceId);
+    }
   }
 
   private async notifyHostPlayerDisconnected(
@@ -540,7 +749,72 @@ export class InstanceApplicationService implements OnModuleDestroy {
   }
 
   async handleEndGameSocket(instanceId: string, user: JwtPayload): Promise<boolean> {
-    return this.instanceService.isHost(instanceId, user.sub);
+    const isHost = await this.instanceService.isHost(instanceId, user.sub);
+    if (!isHost) return false;
+    await this.instanceService.finishInstance(instanceId, 'host_ended');
+    return true;
+  }
+
+  async handlePlayerFinishedSocket(
+    instanceId: string,
+    user: JwtPayload,
+    attemptId?: string | null,
+  ): Promise<{ marked: boolean; allFinished: boolean }> {
+    return this.instanceService.markPlayerFinished(instanceId, user.sub, attemptId);
+  }
+
+  async finishPlayerForController(
+    instanceId: string,
+    user: JwtPayload,
+    attemptId?: string | null,
+  ): Promise<{ marked: boolean; allFinished: boolean; status: string }> {
+    const res = await this.instanceService.markPlayerFinished(instanceId, user.sub, attemptId);
+    const instance = await this.instanceService.getInstanceById(instanceId);
+    return {
+      marked: res.marked,
+      allFinished: res.allFinished,
+      status: instance?.status ?? 'running',
+    };
+  }
+
+  async restorePlayerOnReconnect(instanceId: string, userId: string): Promise<void> {
+    this.cancelPlayerDisconnectTimer(instanceId, userId);
+    await this.instanceService.restorePlayerIfDisconnected(instanceId, userId);
+  }
+
+  private async handleExpiredPlayerReconnect(
+    instanceId: string,
+    userId: string,
+    socketId: string,
+  ): Promise<void> {
+    try {
+      const currentInstance = await this.instanceService.getInstanceById(instanceId).catch(() => null);
+      if (!currentInstance || currentInstance.status !== 'running') {
+        return;
+      }
+      const currentPlayer = await this.instanceService
+        .getPlayerByUserAndInstance({ instanceId, userId })
+        .catch(() => null);
+      if (!currentPlayer || currentPlayer.status === 'finished' || currentPlayer.status === 'disconnected') {
+        return;
+      }
+
+      await this.instanceService.completePlayerAttemptIfStarted(instanceId, userId);
+      await this.instanceService.leaveInstancePlayer({ instanceId, userId });
+
+      const nowIso = new Date().toISOString();
+      this.eventBus.emitPlayerDisconnected(
+        new PlayerDisconnectedEvent(instanceId, userId, socketId, nowIso),
+      );
+      await this.instanceService.finishIfAllActivePlayersDone(instanceId);
+    } catch (error) {
+      this.logger.warn({
+        event: 'instance_player_reconnect_timeout_failed',
+        instanceId,
+        userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   async handleAnswerSubmittedSocket(
@@ -750,6 +1024,84 @@ export class InstanceApplicationService implements OnModuleDestroy {
       instanceId: event.instanceId,
       playerCount: 0,
       status: 'closed',
+    });
+  }
+
+  private async onInstanceFinished(event: InstanceFinishedEvent): Promise<void> {
+    const at = event.timestamp.toISOString();
+    const nowSeq = Date.now();
+    let finalEntries: Array<{
+      playerId: string;
+      displayName: string;
+      avatarUrl?: string;
+      score: number;
+      rank: number;
+      answeredCount: number;
+      correctCount: number;
+      timeTakenMs: number | null;
+      lastAwardedAt: null;
+      eventSequence: number;
+    }> = [];
+
+    try {
+      const lb = await this.instanceService.getLeaderboard({
+        instanceId: event.instanceId,
+        limit: 100,
+      });
+      finalEntries = lb.items.map((item) => ({
+        playerId: item.userId,
+        displayName: item.displayName || item.username || 'Player',
+        avatarUrl: item.avatarUrl ?? undefined,
+        score: Math.round(item.scorePercent ?? 0),
+        rank: item.rank,
+        answeredCount: item.answeredCount ?? item.correctCount ?? 0,
+        correctCount: item.correctCount ?? 0,
+        timeTakenMs: item.timeTakenMs ?? null,
+        lastAwardedAt: null,
+        eventSequence: nowSeq,
+      }));
+    } catch {
+      // Fallback to empty standings if leaderboard query fails
+    }
+
+    const finalLeaderboard = {
+      instanceId: event.instanceId,
+      entries: finalEntries,
+      winnerPlayerId: finalEntries[0]?.playerId ?? '',
+      closedAt: at,
+      totalQuestions: 0,
+    };
+
+    const payload = {
+      instanceId: event.instanceId,
+      eventSequence: nowSeq,
+      emittedAt: at,
+      payloadVersion: 1,
+      timestamp: at,
+      at,
+      status: 'finished',
+      closedAt: at,
+      reason: event.reason === 'timeout' ? 'timeout' : 'normal',
+      finalLeaderboard,
+    };
+
+    this.emitToRoom(event.instanceId, 'instance_final_leaderboard', {
+      instanceId: event.instanceId,
+      eventSequence: nowSeq,
+      emittedAt: at,
+      payloadVersion: 1,
+      data: finalLeaderboard,
+    });
+    this.emitToRoom(event.instanceId, 'instance_finished', payload);
+    this.emitToRoom(event.instanceId, 'game_finished', payload);
+    this.emitToRoom(event.instanceId, 'instance:closed', payload);
+    this.emitToRoom(event.instanceId, 'instance_closed', payload);
+
+    this.broadcastToNamespace('instance_closed', payload);
+    this.broadcastToNamespace('instance_player_count_updated', {
+      instanceId: event.instanceId,
+      playerCount: 0,
+      status: 'finished',
     });
   }
 

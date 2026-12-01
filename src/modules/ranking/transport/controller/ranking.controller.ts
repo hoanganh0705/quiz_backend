@@ -171,30 +171,6 @@ export class RankingController {
     return this.presenter.getGlobalLeaderboard(result);
   }
 
-  @Get('cursor')
-  @Public()
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  @ApiOperation({
-    summary: 'Get global leaderboard with keyset pagination',
-    description:
-      'Returns the global leaderboard with optional period filter using keyset pagination. ' +
-      'Pass `cursorXp`, `cursorCreatedAt`, and `cursorUserId` from the previous page response to ' +
-      'fetch the next page. Omit cursor fields to fetch the first page. ' +
-      'Stable across concurrent inserts because the cursor is keyed on (xp, created_at, user_id).',
-  })
-  @ApiOkResource(LeaderboardResponseDto, { description: 'Leaderboard returned' })
-  @rankingBadRequestResponse()
-  async getGlobalLeaderboardCursor(@Query() query: LeaderboardCursorQueryDto) {
-    const result = await this.leaderboardService.getGlobalLeaderboardCursor({
-      period: query.period ?? LeaderboardPeriodEnum.ALL_TIME,
-      limit: query.limit ?? 100,
-      cursorXp: query.cursorXp ?? null,
-      cursorCreatedAt: query.cursorCreatedAt ?? null,
-      cursorUserId: query.cursorUserId ?? null,
-    });
-    return this.presenter.getGlobalLeaderboard(result);
-  }
-
   // ─── GET /leaderboard/distribution ─────────────────────────────────────────
   //
   // Public endpoint. No 401/403/404 possible. 400 from validation only.
@@ -275,31 +251,6 @@ export class RankingController {
   async getMyRank(@CurrentUser() user: JwtPayload) {
     const result = await this.userRankService.getUserRank(user.sub);
     return this.presenter.getMyRank(result);
-  }
-
-  // ─── GET /leaderboard/me/rank ────────────────────────────────────────────
-  //
-  // Protected by JwtGuard. Returns undefined if user has no rank in the period.
-  // No 404/403 — undefined is returned for no-data, not an error.
-  // 400 from query param validation.
-  @Get('me/rank')
-  @UseGuards(JwtGuard)
-  @rankingUnauthorizedResponse()
-  @ApiOperation({
-    summary: "Get current user's rank for specific period",
-    description:
-      "Returns the authenticated user's rank summary for a specific period. " +
-      'If the user has no XP in the requested period, returns `null` (HTTP 200, ' +
-      'no body data — the frontend should handle this nullability).',
-  })
-  @ApiOkResource(UserRankSummaryDto, { description: 'User rank returned' })
-  @rankingBadRequestResponse()
-  async getMyRankForPeriod(@Query() query: LeaderboardQueryDto, @CurrentUser() user: JwtPayload) {
-    const result = await this.userRankService.getUserRankForPeriod(
-      user.sub,
-      query.period ?? RankingPeriodEnum.ALL_TIME,
-    );
-    return this.presenter.getMyRankForPeriod(result);
   }
 
   // ─── GET /leaderboard/me/percentile ───────────────────────────────────────
@@ -399,24 +350,6 @@ export class RankingController {
     return this.presenter.getMyRankMovement(result);
   }
 
-  // ─── GET /leaderboard/me/peak-ranks ────────────────────────────────────
-  //
-  // Protected by JwtGuard. Never throws.
-  @Get('me/peak-ranks')
-  @UseGuards(JwtGuard)
-  @rankingUnauthorizedResponse()
-  @ApiOperation({
-    summary: "Get authenticated user's peak ranks",
-    description:
-      "Returns the authenticated user's best ranking positions ever achieved across all periods " +
-      '(daily, weekly, monthly, all-time). Each period can be null if no rank was achieved.',
-  })
-  @ApiOkResource(PeakRanksResponseDto, { description: 'Peak ranks returned' })
-  async getMyPeakRanks(@CurrentUser() user: JwtPayload) {
-    const result = await this.getMyPeakRanksQueryHandler.execute({ userId: user.sub });
-    return this.presenter.getMyPeakRanks(result);
-  }
-
   // ─── GET /leaderboard/me/history ────────────────────────────────────────
   //
   // Protected by JwtGuard. 400 from date validation (from/to checks).
@@ -501,30 +434,4 @@ export class RankingController {
     return this.presenter.getUserRankingHistory(result);
   }
 
-  // ─── GET /leaderboard/:userId/rank ─────────────────────────────────────
-  //
-  // Public endpoint. Returns undefined for users with no rank in the period.
-  @Get(':userId/rank')
-  @Public()
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
-  @rankingUserIdParam()
-  @ApiOperation({
-    summary: 'Get user rank for specific period',
-    description:
-      "Returns the user's public rank summary for a specific period. " +
-      'Publicly accessible (no authentication required). ' +
-      'If the user has no XP in the period, returns `null` (HTTP 200, no body).',
-  })
-  @ApiOkResource(UserRankSummaryDto, { description: 'User rank returned' })
-  @rankingBadRequestResponse()
-  async getUserRankForPeriod(
-    @Param('userId', new ParseUUIDPipe({ version: '7' })) userId: string,
-    @Query() query: LeaderboardQueryDto,
-  ) {
-    const result = await this.userRankService.getUserRankForPeriod(
-      userId,
-      query.period ?? RankingPeriodEnum.ALL_TIME,
-    );
-    return this.presenter.getUserRankForPeriod(result);
-  }
 }

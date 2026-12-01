@@ -33,6 +33,10 @@ export * from './comment/relations';
 export * from './social/schema';
 export * from './social/relations';
 
+// Chat
+export * from './chat/schema';
+export * from './chat/relations';
+
 // Notification
 export * from './notification/schema';
 export * from './notification/relations';

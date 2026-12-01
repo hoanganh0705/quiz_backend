@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { QUIZ_QUESTION_TYPES, type QuizQuestionType } from '../request/create-quiz-question.dto';
 import { QuizAnswerOptionPlayerDto } from './quiz-answer-option-player.dto';
 
 /**
@@ -51,6 +52,13 @@ export class QuizQuestionPlayerDto {
     example: '2026-07-13 09:11:05.026+00',
   })
   updatedAt!: string;
+
+  @ApiPropertyOptional({
+    description: 'Question interaction type',
+    enum: QUIZ_QUESTION_TYPES,
+    example: 'single_choice',
+  })
+  questionType?: QuizQuestionType;
 
   @ApiProperty({
     description:

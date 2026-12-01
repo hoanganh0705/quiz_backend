@@ -38,6 +38,7 @@ export { BOOKMARK_THROTTLE_VALUES, type BookmarkThrottleConfig } from './bookmar
 export { REVIEW_THROTTLE_VALUES, type ReviewThrottleConfig } from './review-throttle.config';
 export { COMMENT_THROTTLE_VALUES, type CommentThrottleConfig } from './comment-throttle.config';
 export { SOCIAL_THROTTLE_VALUES, type SocialThrottleConfig } from './social-throttle.config';
+export { CHAT_THROTTLE_VALUES, type ChatThrottleConfig } from './chat-throttle.config';
 export {
   TOURNAMENT_THROTTLE_VALUES,
   type TournamentThrottleConfig,
