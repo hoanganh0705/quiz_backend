@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import { BullmqTournamentEventBusService } from './bullmq-tournament-event-bus.service';
 import { TournamentWonEvent } from '../../domain/events';
+import { DEFAULT_BULLMQ_JOB_OPTIONS } from '@/core/queues/bullmq.config';
 
-type AnyQueue = { add: jest.Mock };
+type AnyQueue = { add: jest.Mock; close: jest.Mock };
 
 function makeLogger(): any {
   return {
@@ -13,10 +14,39 @@ function makeLogger(): any {
   };
 }
 
-describe('BullmqTournamentEventBusService (in-process dispatch)', () => {
-  it('dispatches to in-process handlers on publish', async () => {
-    const queue: AnyQueue = { add: jest.fn() };
+describe('BullmqTournamentEventBusService (BullMQ + subscriber dispatch)', () => {
+  it('enqueues serialized events onto BullMQ on publish', async () => {
+    const queue: AnyQueue = { add: jest.fn().mockResolvedValue({ id: 'job-1' }), close: jest.fn() };
     const service = new BullmqTournamentEventBusService(queue as any, makeLogger());
+
+    const now = new Date();
+    const event = new TournamentWonEvent('u-1', 't-1', 'Weekly Cup', 'Trivia', 1, 'badge', now);
+    await service.publish(event);
+
+    expect(queue.add).toHaveBeenCalledTimes(1);
+    expect(queue.add).toHaveBeenCalledWith(
+      'tournament.won',
+      expect.objectContaining({
+        eventType: 'tournament.won',
+        userId: 'u-1',
+        tournamentId: 't-1',
+        tournamentTitle: 'Weekly Cup',
+        categoryTitle: 'Trivia',
+        rank: 1,
+        prize: 'badge',
+        timestamp: now.toISOString(),
+      }),
+      DEFAULT_BULLMQ_JOB_OPTIONS,
+    );
+  });
+
+  it('falls back to in-process dispatch when BullMQ enqueue fails', async () => {
+    const queue: AnyQueue = {
+      add: jest.fn().mockRejectedValue(new Error('redis down')),
+      close: jest.fn(),
+    };
+    const logger = makeLogger();
+    const service = new BullmqTournamentEventBusService(queue as any, logger);
     const handler = jest.fn();
     service.subscribe(handler);
 
@@ -31,17 +61,16 @@ describe('BullmqTournamentEventBusService (in-process dispatch)', () => {
     );
     await service.publish(event);
 
+    expect(logger.warn).toHaveBeenCalled();
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler).toHaveBeenCalledWith(event);
   });
 
-  it('unsubscribes handler when unregister function is called', async () => {
-    const queue: AnyQueue = { add: jest.fn() };
+  it('dispatches to registered subscribers and respects unsubscribe', async () => {
+    const queue: AnyQueue = { add: jest.fn(), close: jest.fn() };
     const service = new BullmqTournamentEventBusService(queue as any, makeLogger());
     const handler = jest.fn();
     const unsubscribe = service.subscribe(handler);
-
-    unsubscribe();
 
     const event = new TournamentWonEvent(
       'u-1',
@@ -52,13 +81,16 @@ describe('BullmqTournamentEventBusService (in-process dispatch)', () => {
       'badge',
       new Date(),
     );
-    await service.publish(event);
+    await service.dispatchToSubscribers(event);
+    expect(handler).toHaveBeenCalledTimes(1);
 
-    expect(handler).not.toHaveBeenCalled();
+    unsubscribe();
+    await service.dispatchToSubscribers(event);
+    expect(handler).toHaveBeenCalledTimes(1);
   });
 
-  it('catches and logs handler failure without throwing', async () => {
-    const queue: AnyQueue = { add: jest.fn() };
+  it('catches and logs subscriber failure without throwing', async () => {
+    const queue: AnyQueue = { add: jest.fn(), close: jest.fn() };
     const logger = makeLogger();
     const service = new BullmqTournamentEventBusService(queue as any, logger);
     const handler = jest.fn().mockRejectedValue(new Error('handler failed'));
@@ -74,7 +106,16 @@ describe('BullmqTournamentEventBusService (in-process dispatch)', () => {
       new Date(),
     );
 
-    await expect(service.publish(event)).resolves.not.toThrow();
+    await expect(service.dispatchToSubscribers(event)).resolves.not.toThrow();
     expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('closes the BullMQ queue on module destroy', async () => {
+    const queue: AnyQueue = { add: jest.fn(), close: jest.fn().mockResolvedValue(undefined) };
+    const service = new BullmqTournamentEventBusService(queue as any, makeLogger());
+
+    await service.onModuleDestroy();
+
+    expect(queue.close).toHaveBeenCalledTimes(1);
   });
 });

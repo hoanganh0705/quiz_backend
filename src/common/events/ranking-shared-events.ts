@@ -10,7 +10,22 @@
  * Ranking module internals.
  */
 
-import { RankingPeriod, RankingMilestone } from '@/modules/ranking/domain/types/ranking.types';
+export enum RankingPeriod {
+  DAILY = 'daily',
+  WEEKLY = 'weekly',
+  MONTHLY = 'monthly',
+  ALL_TIME = 'all_time',
+}
+
+export enum RankingMilestone {
+  TOP_10000 = 'TOP_10000',
+  TOP_1000 = 'TOP_1000',
+  TOP_100 = 'TOP_100',
+  TOP_50 = 'TOP_50',
+  TOP_10 = 'TOP_10',
+  TOP_3 = 'TOP_3',
+  TOP_1 = 'TOP_1',
+}
 
 /**
  * Event emitted when a user's rank changes.

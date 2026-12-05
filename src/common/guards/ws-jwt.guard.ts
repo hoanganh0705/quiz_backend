@@ -1,18 +1,25 @@
-import {
-  CanActivate,
-  ExecutionContext,
-  Inject,
-  Injectable,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { CanActivate, ExecutionContext, Inject, Injectable, Optional } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { Server, Socket } from 'socket.io';
+import { WsException } from '@nestjs/websockets';
+
 import { jwtConfig } from '@/core/config';
-import type { JwtConfig } from '@/core/config';
+
 import { isUserRole } from '@/common/types/user-role.type';
+
+import { SessionRevocationRegistry } from './session-revocation.registry';
+
+import type { Server, Socket } from 'socket.io';
+import type { JwtConfig } from '@/core/config';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 export type AuthenticatedSocket = Socket & { user?: JwtPayload };
+
+/**
+ * Name of the frontend access-token cookie sent on WebSocket handshakes
+ * (`quiz_frontend/src/lib/auth/auth-cookies.ts`). Distinct from the backend's
+ * HttpOnly `refreshToken` cookie.
+ */
+export const WS_AUTH_COOKIE_NAME = 'auth_token';
 
 @Injectable()
 export class WsJwtGuard implements CanActivate {
@@ -20,17 +27,23 @@ export class WsJwtGuard implements CanActivate {
     private readonly jwtService: JwtService,
     @Inject(jwtConfig.KEY)
     private readonly jwt: JwtConfig,
+    @Optional()
+    private readonly sessionRevocationRegistry?: SessionRevocationRegistry,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const client: AuthenticatedSocket = context.switchToWs().getClient();
     if (client.user?.sub && isUserRole(client.user.role)) {
+      if (this.isSessionRevoked(client.user)) {
+        client.user = undefined;
+        throw new WsException('Session has been revoked');
+      }
       return true;
     }
 
     const payload = await this.authenticate(client);
     if (!payload) {
-      throw new UnauthorizedException('WebSocket authentication token is missing or invalid');
+      throw new WsException('WebSocket authentication token is missing or invalid');
     }
 
     client.user = payload;
@@ -59,6 +72,10 @@ export class WsJwtGuard implements CanActivate {
   async resolveConnectionUser(client: Socket): Promise<JwtPayload | null> {
     const authClient = client as AuthenticatedSocket;
     if (authClient.user?.sub) {
+      if (this.isSessionRevoked(authClient.user)) {
+        authClient.user = undefined;
+        return null;
+      }
       return authClient.user;
     }
 
@@ -86,10 +103,21 @@ export class WsJwtGuard implements CanActivate {
         return null;
       }
 
+      if (this.isSessionRevoked(payload)) {
+        return null;
+      }
+
       return payload;
     } catch {
       return null;
     }
+  }
+
+  private isSessionRevoked(payload: JwtPayload): boolean {
+    return Boolean(
+      payload.sessionId &&
+      this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub),
+    );
   }
 
   private extractToken(client: Socket): string | null {
@@ -104,8 +132,14 @@ export class WsJwtGuard implements CanActivate {
 
     const cookieHeader = client.handshake.headers.cookie;
     if (cookieHeader) {
-      const match = cookieHeader.match(/(?:^|;\s*)auth_token=([^;]*)/);
-      if (match) return decodeURIComponent(match[1]);
+      const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${WS_AUTH_COOKIE_NAME}=([^;]*)`));
+      if (match) {
+        try {
+          return decodeURIComponent(match[1]);
+        } catch {
+          return null;
+        }
+      }
     }
 
     return null;

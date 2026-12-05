@@ -28,4 +28,8 @@ export const rankHistoryRelations = relations(rankHistory, ({ one }) => ({
     fields: [rankHistory.userId],
     references: [users.userId],
   }),
+  userRanking: one(userRanking, {
+    fields: [rankHistory.userId],
+    references: [userRanking.userId],
+  }),
 }));

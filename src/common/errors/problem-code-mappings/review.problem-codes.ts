@@ -32,4 +32,14 @@ export const ReviewProblemCodeMapping = {
     title: 'BadRequest',
     typeUri: 'https://api.quiz.local/problems/review-attempt-required',
   },
+  REVIEW_REPORT_NOT_FOUND: {
+    status: HttpStatus.NOT_FOUND,
+    title: 'NotFound',
+    typeUri: 'https://api.quiz.local/problems/review-report-not-found',
+  },
+  REVIEW_REPORT_INVALID_TRANSITION: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/review-report-invalid-transition',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

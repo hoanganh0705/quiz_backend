@@ -1,8 +1,9 @@
 import { IsIn, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+import { UPLOAD_PURPOSES, type UploadPurpose } from '@/core/storage';
 
-export const UPLOAD_PURPOSES = ['avatar', 'quiz'] as const;
-export type UploadPurposeLiteral = (typeof UPLOAD_PURPOSES)[number];
+export { UPLOAD_PURPOSES };
+export type UploadPurposeLiteral = UploadPurpose;
 
 export class UploadFileRequestDto {
   @ApiProperty({

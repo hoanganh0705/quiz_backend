@@ -1,10 +1,12 @@
-import type {
-  AchievementAwardedEvent,
-  BadgeEarnedEvent,
-  BadgeRestoredEvent,
-  BadgeRevokedEvent,
-  StreakMilestoneEvent,
-} from '@/modules/achievement/domain/events/achievement.events';
+export interface SharedAchievementAwardedEvent {
+  readonly eventType: 'achievement.awarded';
+  readonly userId: string;
+  readonly achievementType: string;
+  readonly badgeType: string;
+  readonly period?: string;
+  readonly rank?: number;
+  readonly timestamp: Date;
+}
 
 export interface SharedBadgeEarnedEvent {
   readonly eventType: 'badge.earned';
@@ -32,9 +34,12 @@ export interface SharedBadgeRestoredEvent {
   readonly restoredBy: string;
 }
 
-export type SharedAchievementAwardedEvent = AchievementAwardedEvent;
-
-export type SharedStreakMilestoneEvent = StreakMilestoneEvent;
+export interface SharedStreakMilestoneEvent {
+  readonly eventType: 'streak.milestone';
+  readonly userId: string;
+  readonly streakDays: number;
+  readonly timestamp: Date;
+}
 
 export type SharedAchievementDomainEvent =
   | SharedAchievementAwardedEvent
@@ -43,9 +48,9 @@ export type SharedAchievementDomainEvent =
   | SharedBadgeRestoredEvent
   | SharedStreakMilestoneEvent;
 
-export type InternalBadgeEarnedEvent = BadgeEarnedEvent;
-export type InternalBadgeRevokedEvent = BadgeRevokedEvent;
-export type InternalBadgeRestoredEvent = BadgeRestoredEvent;
+export type InternalBadgeEarnedEvent = SharedBadgeEarnedEvent;
+export type InternalBadgeRevokedEvent = SharedBadgeRevokedEvent;
+export type InternalBadgeRestoredEvent = SharedBadgeRestoredEvent;
 
 export interface SharedAchievementEventBusPort {
   subscribe(handler: (event: SharedAchievementDomainEvent) => void): () => void;

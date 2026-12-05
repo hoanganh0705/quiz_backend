@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import { ScheduleModule } from '@nestjs/schedule';
@@ -12,6 +12,8 @@ import { JwtGuard } from './common/guards/jwt.guard';
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { ResponseFormatInterceptor } from './common/interceptors/response-format.interceptor';
 import { CorrelationInterceptor } from './common/interceptors/correlation.interceptor';
+import { CorrelationMiddleware } from './common/interceptors/correlation.middleware';
+import { TransactionalInterceptor } from './common/interceptors/transactional.interceptor';
 import { ObservabilityModule } from './core/observability/observability.module';
 import { HttpTracingInterceptor } from './core/observability/http-tracing.interceptor';
 import { CategoryModule } from './modules/category/category.module';
@@ -53,6 +55,7 @@ import {
   r2Config,
   coinAdminConfig,
   paymentConfig,
+  retryQueueConfig,
 } from './core/config';
 import { RedisModule } from './core/redis/redis.module';
 import { THROTTLER_CACHE_PORT, type ThrottlerCachePort } from './common/ports/throttler-cache.port';
@@ -63,7 +66,6 @@ import { ChatModule } from './modules/chat/chat.module';
 import { SearchModule } from './modules/search/search.module';
 import { HealthModule } from './modules/health/health.module';
 import { CoreLoggerModule } from './core/logger/logger.module';
-import { graphqlConfig } from './core/config';
 
 @Module({
   imports: [
@@ -80,7 +82,6 @@ import { graphqlConfig } from './core/config';
         emailVerificationConfig,
         securityConfig,
         serverConfig,
-        graphqlConfig,
         sessionsConfig,
         passwordResetConfig,
         authSecurityConfig,
@@ -90,6 +91,7 @@ import { graphqlConfig } from './core/config';
         r2Config,
         coinAdminConfig,
         paymentConfig,
+        retryQueueConfig,
       ],
     }),
     ThrottlerModule.forRootAsync({
@@ -109,7 +111,7 @@ import { graphqlConfig } from './core/config';
             url?: string;
           }>();
           const path = request.path ?? request.url ?? '';
-          return path.startsWith('/internal');
+          return path.startsWith('/internal') || path.startsWith('/api/v1/internal');
         },
       }),
     }),
@@ -162,10 +164,6 @@ import { graphqlConfig } from './core/config';
     },
     {
       provide: APP_INTERCEPTOR,
-      useClass: ResponseFormatInterceptor,
-    },
-    {
-      provide: APP_INTERCEPTOR,
       useClass: CorrelationInterceptor,
     },
     {
@@ -173,9 +171,21 @@ import { graphqlConfig } from './core/config';
       useClass: HttpTracingInterceptor,
     },
     {
+      provide: APP_INTERCEPTOR,
+      useClass: TransactionalInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: ResponseFormatInterceptor,
+    },
+    {
       provide: APP_FILTER,
       useClass: GlobalExceptionFilter,
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(CorrelationMiddleware).forRoutes('*');
+  }
+}

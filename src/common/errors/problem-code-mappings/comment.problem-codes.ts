@@ -57,4 +57,9 @@ export const CommentProblemCodeMapping = {
     title: 'BadRequest',
     typeUri: 'https://api.quiz.local/problems/comment-parent-comment-cross-thread',
   },
+  COMMENT_CONFLICT: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/comment-conflict',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

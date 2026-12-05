@@ -42,8 +42,12 @@ describe('Upload request DTOs', () => {
   });
 
   describe('SignUploadRequestDto', () => {
-    it('accepts a valid purpose without expiresInSeconds', async () => {
-      const dto = plainToInstance(SignUploadRequestDto, { purpose: 'avatar' });
+    it('accepts a valid purpose, contentType, and contentLength without expiresInSeconds', async () => {
+      const dto = plainToInstance(SignUploadRequestDto, {
+        purpose: 'avatar',
+        contentType: 'image/webp',
+        contentLength: 1024,
+      });
       const errors = await validate(dto);
       expect(errors).toHaveLength(0);
     });
@@ -51,6 +55,8 @@ describe('Upload request DTOs', () => {
     it('accepts a valid purpose with expiresInSeconds within range', async () => {
       const dto = plainToInstance(SignUploadRequestDto, {
         purpose: 'avatar',
+        contentType: 'image/png',
+        contentLength: 2048,
         expiresInSeconds: 300,
       });
       const errors = await validate(dto);
@@ -60,6 +66,8 @@ describe('Upload request DTOs', () => {
     it('rejects expiresInSeconds below the floor', async () => {
       const dto = plainToInstance(SignUploadRequestDto, {
         purpose: 'avatar',
+        contentType: 'image/png',
+        contentLength: 1024,
         expiresInSeconds: 10,
       });
       const errors = await validate(dto);
@@ -69,6 +77,8 @@ describe('Upload request DTOs', () => {
     it('rejects expiresInSeconds above the ceiling', async () => {
       const dto = plainToInstance(SignUploadRequestDto, {
         purpose: 'avatar',
+        contentType: 'image/png',
+        contentLength: 1024,
         expiresInSeconds: 7200,
       });
       const errors = await validate(dto);
@@ -78,6 +88,8 @@ describe('Upload request DTOs', () => {
     it('rejects a non-integer expiresInSeconds', async () => {
       const dto = plainToInstance(SignUploadRequestDto, {
         purpose: 'avatar',
+        contentType: 'image/png',
+        contentLength: 1024,
         expiresInSeconds: 100.5,
       });
       const errors = await validate(dto);
@@ -85,26 +97,36 @@ describe('Upload request DTOs', () => {
     });
 
     it('rejects an unknown purpose', async () => {
-      const dto = plainToInstance(SignUploadRequestDto, { purpose: 'unknown' });
+      const dto = plainToInstance(SignUploadRequestDto, {
+        purpose: 'unknown',
+        contentType: 'image/png',
+        contentLength: 1024,
+      });
       const errors = await validate(dto);
       expect(errors.length).toBeGreaterThan(0);
     });
   });
 
   describe('BindUploadRequestDto', () => {
-    it('accepts a valid purpose', async () => {
-      const dto = plainToInstance(BindUploadRequestDto, { purpose: 'avatar' });
+    it('accepts a valid publicId and purpose', async () => {
+      const dto = plainToInstance(BindUploadRequestDto, {
+        publicId: 'quiz-app/avatars/u1/abc',
+        purpose: 'avatar',
+      });
       const errors = await validate(dto);
       expect(errors).toHaveLength(0);
     });
 
     it('rejects an unknown purpose', async () => {
-      const dto = plainToInstance(BindUploadRequestDto, { purpose: 'unknown' });
+      const dto = plainToInstance(BindUploadRequestDto, {
+        publicId: 'quiz-app/avatars/u1/abc',
+        purpose: 'unknown',
+      });
       const errors = await validate(dto);
       expect(errors.length).toBeGreaterThan(0);
     });
 
-    it('rejects a missing purpose', async () => {
+    it('rejects a missing purpose or publicId', async () => {
       const dto = plainToInstance(BindUploadRequestDto, {});
       const errors = await validate(dto);
       expect(errors.length).toBeGreaterThan(0);

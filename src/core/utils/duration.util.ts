@@ -8,6 +8,9 @@ export function parseDurationToSeconds(rawValue: string, configKey: string): num
   }
 
   const amount = Number(matchedValue[1]);
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new Error(`${configKey} must be a positive duration`);
+  }
   const unit = matchedValue[2] ?? 's';
 
   switch (unit) {

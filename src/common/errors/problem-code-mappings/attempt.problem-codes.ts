@@ -52,4 +52,9 @@ export const AttemptProblemCodeMapping = {
     title: 'NotFound',
     typeUri: 'https://api.quiz.local/problems/attempt-answer-not-found',
   },
+  ATTEMPT_INVALID_CONTEXT_REF: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/attempt-invalid-context-ref',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

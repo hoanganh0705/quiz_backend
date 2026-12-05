@@ -21,9 +21,7 @@ import { users } from '../auth/schema';
 import { quizTags, quizzes, tournaments } from '..';
 
 export const categoriesRelations = relations(categories, ({ many }) => ({
-  quizzes: many(quizzes, {
-    relationName: 'quizzes_category_id_categories_category_id',
-  }),
+  quizzes: many(quizzes),
   tournaments: many(tournaments),
   categoryFollows: many(categoryFollows),
 }));

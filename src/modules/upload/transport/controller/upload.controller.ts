@@ -2,11 +2,9 @@ import {
   Body,
   Controller,
   FileTypeValidator,
-  Header,
   HttpCode,
   HttpStatus,
   MaxFileSizeValidator,
-  Param,
   ParseFilePipe,
   Post,
   UploadedFile,
@@ -27,7 +25,6 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
-  ApiParam,
   ApiPayloadTooLargeResponse,
   ApiServiceUnavailableResponse,
   ApiTags,
@@ -45,9 +42,14 @@ import { BindUploadRequestDto } from '../../dto/request/bind-upload.request.dto'
 import { UploadFileResponseDto } from '../../dto/response/upload-file.response.dto';
 import { SignUploadResponseDto } from '../../dto/response/sign-upload.response.dto';
 import { BindUploadResponseDto } from '../../dto/response/bind-upload.response.dto';
+import { ALL_ALLOWED_UPLOAD_MIMES, MAX_UPLOAD_BYTES } from '@/core/storage';
 import { UploadApplicationService } from '../../application/upload.application.service';
 
-const MAX_BYTES = 8 * 1024 * 1024;
+const ALLOWED_IMAGE_MIME_REGEX = new RegExp(
+  `^(${Array.from(ALL_ALLOWED_UPLOAD_MIMES)
+    .map((m) => m.replace('/', '\\/'))
+    .join('|')})$`,
+);
 
 const fileInterceptorOptions = {
   storage: diskStorage({
@@ -58,7 +60,7 @@ const fileInterceptorOptions = {
       cb(null, `${unique}${ext}`);
     },
   }),
-  limits: { fileSize: MAX_BYTES, files: 1 },
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 },
 } as const;
 
 const invalidPurposeExample = {
@@ -112,7 +114,6 @@ export class UploadController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  @Header('Max-Upload-Size', '1')
   @UseInterceptors(FileInterceptor('file', fileInterceptorOptions), CleanupTempFileInterceptor)
   @ApiOperation({
     summary: 'Upload an image (avatar or quiz cover)',
@@ -172,10 +173,10 @@ export class UploadController {
           // Nest's buffer-only magic-number check here; UploadApplicationService
           // performs full magic-byte sniffing on the temp file bytes.
           new FileTypeValidator({
-            fileType: /^image\/(jpeg|png|webp|gif)$/,
+            fileType: ALLOWED_IMAGE_MIME_REGEX,
             skipMagicNumbersValidation: true,
           }),
-          new MaxFileSizeValidator({ maxSize: MAX_BYTES }),
+          new MaxFileSizeValidator({ maxSize: MAX_UPLOAD_BYTES }),
         ],
       }),
     )
@@ -208,7 +209,7 @@ export class UploadController {
       'to storage. The bytes never traverse this application server, which removes ' +
       'the upload as a scaling bottleneck and shrinks the request payload hitting the API. ' +
       'After the client uploads the file, it MUST call the bind endpoint to attach the ' +
-      'returned `publicId` to its account — see `POST /uploads/:publicId/bind`.',
+      'returned `publicId` to its account — see `POST /uploads/bind`.',
   })
   @ApiCreatedResponse({
     description: 'Signed upload envelope issued.',
@@ -239,52 +240,44 @@ export class UploadController {
     const signed = await this.uploadApplicationService.signUpload({
       ownerId: user.sub,
       purpose: body.purpose,
+      contentType: body.contentType,
+      contentLength: body.contentLength,
       ...(body.expiresInSeconds !== undefined ? { expiresInSeconds: body.expiresInSeconds } : {}),
     });
     return {
       uploadUrl: signed.uploadUrl,
       publicId: signed.publicId,
       expiresAt: signed.expiresAt,
-      apiKey: signed.apiKey,
-      signature: signed.signature,
-      timestamp: signed.timestamp,
       folder: signed.folder,
+      contentType: signed.contentType,
+      contentLength: signed.contentLength,
     };
   }
 
-  @Post(':publicId/bind')
+  @Post('bind')
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Bind a previously uploaded asset to the authenticated user',
     description:
       'Called by the client after it has uploaded a file directly to storage via ' +
-      'a signed envelope (returned by `POST /uploads/sign`). Persists the ownership ' +
-      'row so subsequent entity writes that reference this `publicId` pass the §11 ' +
-      'ownership gate. The `publicId` in the URL must already exist in the storage ' +
-      'backend — a missing row returns 404 rather than binding a phantom id.',
-  })
-  @ApiParam({
-    name: 'publicId',
-    description:
-      'The storage public_id returned by `POST /uploads/sign` and echoed back from ' +
-      'the client-side upload.',
-    example:
-      'quiz-app/avatars/0d8e3a45-7d7a-71f0-9e2a-9b0d9e2c7f3b/0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1a',
+      'a presigned PUT URL (returned by `POST /uploads/sign`). Verifies object existence ' +
+      'in storage and persists the ownership row so subsequent entity writes that reference ' +
+      'this `publicId` pass the ownership gate.',
   })
   @ApiOkResponse({
     description: 'Asset bound to the caller.',
     type: BindUploadResponseDto,
   })
   @ApiBadRequestResponse({
-    description: 'Invalid `purpose` value.',
+    description: 'Invalid `purpose` or `publicId` value.',
     examples: {
       invalidPurpose: { summary: 'invalid purpose', value: invalidPurposeExample },
     },
   })
   @ApiUnauthorizedResponse({ example: unauthorizedExample })
   @ApiNotFoundResponse({
-    description: 'No asset row matches the supplied `publicId`.',
+    description: 'No uploaded object exists in storage for the supplied `publicId`.',
     example: {
       code: 'UPLOAD_ASSET_NOT_FOUND',
       message:
@@ -296,21 +289,20 @@ export class UploadController {
     example: tooManyRequestsExample,
   })
   @ApiInternalServerErrorResponse({
-    description: 'The asset is already bound to a different owner.',
+    description: 'The asset could not be bound (e.g. already bound to a different owner).',
     example: ownershipBindFailedExample,
   })
   async bindUpload(
-    @Param('publicId') publicId: string,
     @Body() body: BindUploadRequestDto,
     @CurrentUser() user: JwtPayload,
   ): Promise<BindUploadResponseDto> {
     await this.uploadApplicationService.bindAsset({
       ownerId: user.sub,
-      publicId,
+      publicId: body.publicId,
       purpose: body.purpose,
     });
     return {
-      publicId,
+      publicId: body.publicId,
       bound: true,
       purpose: body.purpose,
       ownerId: user.sub,

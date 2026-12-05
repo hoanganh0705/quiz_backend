@@ -19,7 +19,7 @@ interface RedisFake {
   };
 }
 
-function makeServiceWithClient(): { service: RedisService; redis: RedisFake } {
+function makeServiceWithClient(keyPrefix = ''): { service: RedisService; redis: RedisFake } {
   const redis: RedisFake = {
     client: {
       scan: jest.fn(),
@@ -29,7 +29,7 @@ function makeServiceWithClient(): { service: RedisService; redis: RedisFake } {
   };
 
   const service = new RedisService(
-    { url: 'redis://localhost:6379' } as never,
+    { url: 'redis://localhost:6379', keyPrefix } as never,
     { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as never,
     new FakeBreaker(),
   );
@@ -94,6 +94,24 @@ describe('RedisService.unlinkByPattern', () => {
     redis.client.unlink.mockResolvedValueOnce(0);
 
     await expect(service.unlinkByPattern('quiz:list:v1:*')).resolves.toBe(0);
+  });
+
+  it('prepends keyPrefix to SCAN MATCH and strips keyPrefix before UNLINK', async () => {
+    const { service, redis } = makeServiceWithClient('dev:');
+    redis.client.scan.mockResolvedValueOnce(['0', ['dev:quiz:list:v1:a', 'dev:quiz:list:v1:b']]);
+    redis.client.unlink.mockResolvedValueOnce(2);
+
+    const count = await service.unlinkByPattern('quiz:list:v1:*');
+
+    expect(count).toBe(2);
+    expect(redis.client.scan).toHaveBeenCalledWith(
+      '0',
+      'MATCH',
+      'dev:quiz:list:v1:*',
+      'COUNT',
+      100,
+    );
+    expect(redis.client.unlink).toHaveBeenCalledWith('quiz:list:v1:a', 'quiz:list:v1:b');
   });
 });
 

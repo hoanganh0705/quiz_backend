@@ -12,38 +12,51 @@
  * canonical ISO 8601 format used throughout the API responses.
  */
 
+import { isObjectRecord } from '@/common/utils/object.util';
+
 const MAX_NESTING_DEPTH = 10;
 
 /**
+ * Matches camelCase or snake_case temporal field names without matching
+ * unrelated English words ending in "at" (e.g. `format`, `chat`, `seat`, `stat`).
+ */
+const TEMPORAL_KEY_PATTERN =
+  /(?:^(?:time|timestamp|date|updated)$|(?:At|_at|Time|_time|Timestamp|_timestamp|Date|_date|Updated|_updated)$)/;
+
+/**
+ * Only normalize strings that already look like full date-time timestamps
+ * (ISO-8601 or PostgreSQL `YYYY-MM-DD HH:mm:ss...`), leaving date-only strings
+ * (`2026-06-30`) and numeric strings (`"1"`, `"2026"`) untouched.
+ */
+const TIMESTAMP_VALUE_PATTERN = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}/;
+
+/**
  * Identify fields that contain timestamp values by their naming convention.
- * Matches keys ending in: time, timestamp, date, at, updated
  *
  * Examples: createdAt, updatedAt, deletedAt, startTime, endTimestamp, expiresDate,
- *           lastUpdated, lastActivityUpdated, globallyUpdated
- * Non-matches: username, email, isPublic, lastUpdated (already matched by "updated")
+ *           lastUpdated, created_at
+ * Non-matches: username, email, isPublic, format, chat, seat, stat
  */
 export function isTemporalKey(key: string): boolean {
-  const normalized = key.toLowerCase();
-  return (
-    normalized.endsWith('time') ||
-    normalized.endsWith('timestamp') ||
-    normalized.endsWith('date') ||
-    normalized.endsWith('at') ||
-    normalized.endsWith('updated')
-  );
+  return TEMPORAL_KEY_PATTERN.test(key);
 }
 
 /**
- * Convert a date string to canonical ISO 8601 format.
- * Returns the input unchanged if parsing fails.
+ * Convert a date-time string to canonical ISO 8601 format.
+ * Returns the input unchanged if it is not a full timestamp or parsing fails.
  *
  * Examples:
- *   "2026-07-14T10:30:00.000Z" → "2026-07-14T10:30:00.000Z" (unchanged)
- *   "2026-07-14T10:30:00Z"     → "2026-07-14T10:30:00.000Z" (padded)
+ *   "2026-07-14T10:30:00.000Z"   → "2026-07-14T10:30:00.000Z" (unchanged)
+ *   "2026-07-14T10:30:00Z"       → "2026-07-14T10:30:00.000Z" (padded)
  *   "2026-07-14 10:30:19.156+00" → "2026-07-14T10:30:19.156Z" (Postgres → ISO)
- *   "not-a-date"                → "not-a-date" (unchanged)
+ *   "2026-07-14"                 → "2026-07-14" (date-only unchanged)
+ *   "not-a-date"                 → "not-a-date" (unchanged)
  */
 export function normalizeIsoString(value: string): string {
+  if (!TIMESTAMP_VALUE_PATTERN.test(value)) {
+    return value;
+  }
+
   const parsed = Date.parse(value);
   if (Number.isNaN(parsed)) {
     return value;
@@ -100,15 +113,10 @@ export function normalizeTemporalFields(value: unknown, depth = 0): unknown {
   return value;
 }
 
-/**
- * Check if a value is a plain object (not an array, class instance, or primitive).
- * A plain object has `Object.prototype` or `null` as its prototype.
- */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isObjectRecord(value)) {
     return false;
   }
-
   const proto = Object.getPrototypeOf(value) as object | null;
   return proto === Object.prototype || proto === null;
 }

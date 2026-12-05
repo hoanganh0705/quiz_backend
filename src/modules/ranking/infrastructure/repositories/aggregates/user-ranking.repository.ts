@@ -524,14 +524,22 @@ export class UserRankingRepository {
     now: Date;
   }): Promise<void> {
     if (params.updates.length === 0) return;
+    const rankColumn = this.getRankColumnName(params.updates[0].period);
     await batchUpdateWithValues(
       this.db as never,
       'user_ranking',
       'user_id',
       params.updates.map((u) => ({
         key: u.userId,
-        columns: { [this.getRankColumnName(u.period)]: u.rank, updatedAt: params.now },
+        columns: { [this.getRankColumnName(u.period)]: u.rank, updated_at: params.now },
       })),
+      {
+        keyType: 'uuid',
+        columnTypes: {
+          [rankColumn]: 'integer',
+          updated_at: 'timestamptz',
+        },
+      },
     );
   }
 

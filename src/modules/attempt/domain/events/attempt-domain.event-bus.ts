@@ -1,4 +1,9 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  DEFAULT_RETRY_QUEUE_DLQ_KEYS,
+  retryQueueConfig,
+  type RetryQueueConfig,
+} from '@/core/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import { RetryQueue, type RetryableHandler } from '@/common/events/retry-queue';
@@ -25,10 +30,13 @@ export class AttemptDomainEventBus
     @Inject(CACHE_PROVIDER) cache: CacheProvider,
     @InjectPinoLogger(AttemptDomainEventBus.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(retryQueueConfig.KEY)
+    retryQueueCfg?: RetryQueueConfig,
   ) {
     this.retryQueue = new RetryQueue<unknown>(cache, logger, {
       retryQueuePrefix: 'attempt:event_retry_queue',
-      deadLetterKey: 'attempt:event_dead_letter',
+      deadLetterKey: retryQueueCfg?.dlqKeys.attempt ?? DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt,
       retryDelaysMs: [5_000, 10_000, 20_000, 40_000, 80_000] as const,
       pollIntervalMs: 10_000,
       pollLockKey: 'attempt:event_retry_poll_lock',

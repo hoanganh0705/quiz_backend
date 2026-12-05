@@ -1,20 +1,14 @@
 import { sql } from 'drizzle-orm';
-import { db, type SeedTx, type SeedContext, recorder } from '../infrastructure';
-import { assertUniqueBy } from '../infrastructure/utils';
-import type { SeedDomain, SeedSummary } from '../infrastructure/types';
+import {
+  assertUniqueBy,
+  recorder,
+  type PaymentProductSeed,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { paymentProducts } from '@/core/database/schema';
-
-type PaymentProductSeed = {
-  sku: string;
-  productType: 'coin_pack' | 'subscription_pass';
-  name: string;
-  description: string;
-  currency: string;
-  amountMinor: number;
-  grantConfig: Record<string, unknown>;
-  isActive: boolean;
-  sortOrder: number;
-};
 
 const PAYMENT_PRODUCT_SEEDS: readonly PaymentProductSeed[] = [
   {
@@ -67,7 +61,7 @@ export { PAYMENT_PRODUCT_SEEDS };
 
 export const createPaymentProductsDomain = (): SeedDomain => ({
   domain: 'payment_products',
-  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary> => {
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     assertUniqueBy(PAYMENT_PRODUCT_SEEDS, (seed) => seed.sku, 'payment product sku');
 
     const touchedRows = await tx
@@ -140,16 +134,13 @@ export const createPaymentProductsDomain = (): SeedDomain => ({
       });
     }
 
-    return {
-      domain: 'payment_products',
-      inserted: insertedCount,
-      updated: updatedCount,
-      skipped: 0,
-    };
+    return [
+      {
+        domain: 'payment_products',
+        inserted: insertedCount,
+        updated: updatedCount,
+        skipped: 0,
+      },
+    ];
   },
 });
-
-export const runPaymentProductsSeed = async (): Promise<SeedSummary> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  return db.transaction(async (tx) => createPaymentProductsDomain().run(tx, ctx));
-};

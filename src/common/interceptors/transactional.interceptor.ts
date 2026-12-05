@@ -5,10 +5,16 @@ import { TransactionalContext } from './transactional-context';
 export const TRANSACTIONAL_KEY = Symbol('TRANSACTIONAL_KEY');
 
 /**
- * Marks a handler as transactional — the `TransactionalInterceptor` will wrap the
- * entire request in a database transaction, stored in `TransactionalContext` so
- * any nested repository call can opt-in to reuse the same transaction client
- * instead of opening a new one (preventing duplicate transactions / savepoints).
+ * Marks a handler as participating in a `TransactionalContext` async scope.
+ *
+ * `TransactionalInterceptor` opens an `AsyncLocalStorage` scope for the
+ * handler so services/repositories can share an active Drizzle transaction
+ * client via `TransactionalContext.setDbClient()` / `getDbClient()`.
+ *
+ * NOTE: This decorator does NOT automatically open or commit a database
+ * transaction — services/repositories remain responsible for calling
+ * `db.transaction()` and registering the transaction client in
+ * `TransactionalContext`.
  *
  * Usage on controller methods:
  * ```

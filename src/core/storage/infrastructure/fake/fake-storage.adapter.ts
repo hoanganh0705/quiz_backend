@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { v7 as uuidv7 } from 'uuid';
 
 import {
+  type HeadObjectResult,
   type SignedUpload,
   type StoragePort,
   type UploadInput,
@@ -36,13 +37,12 @@ export class FakeStorageAdapter implements StoragePort {
     };
     this.assets.set(publicId, stored);
 
+    const format = input.mime.split('/')[1] ?? 'webp';
     const result: UploadResult = {
       publicId,
       url: this.deriveUrl(publicId, input.purpose),
       bytes: stored.bytes,
-      format: 'webp',
-      width: 1_024,
-      height: 1_024,
+      format,
     };
     return Promise.resolve(result);
   }
@@ -52,13 +52,24 @@ export class FakeStorageAdapter implements StoragePort {
     return Promise.resolve();
   }
 
-  deriveUrl(publicId: string, purpose: UploadPurpose): string {
-    const policy = UPLOAD_POLICY[purpose];
-    const params = policy.transformation[0] ?? {};
-    const query = Object.entries(params)
-      .map(([k, v]) => `${k}_${String(v).replace(/_/g, ':')}`)
-      .join(',');
-    return `https://storage.fake.local/${query ? `${query}/` : ''}${publicId}`;
+  headObject(publicId: string): Promise<HeadObjectResult> {
+    const asset = this.assets.get(publicId);
+    if (!asset) {
+      return Promise.resolve({ exists: false });
+    }
+    return Promise.resolve({
+      exists: true,
+      contentType: asset.mime,
+      contentLength: asset.bytes,
+    });
+  }
+
+  deriveUrl(publicId: string, _purpose: UploadPurpose): string {
+    if (publicId.startsWith('http://') || publicId.startsWith('https://')) {
+      return publicId;
+    }
+    const normalized = publicId.replace(/^\/+/, '');
+    return `https://storage.fake.local/${normalized}`;
   }
 
   clear(): void {
@@ -72,22 +83,22 @@ export class FakeStorageAdapter implements StoragePort {
   createSignedUpload(input: {
     readonly ownerId: string;
     readonly purpose: UploadPurpose;
+    readonly contentType: string;
+    readonly contentLength: number;
     readonly expiresInSeconds: number;
   }): Promise<SignedUpload> {
     const policy = UPLOAD_POLICY[input.purpose];
     const publicId = `${policy.folder}/${input.ownerId}/${uuidv7()}`;
     const expiresInSeconds = Math.min(Math.max(input.expiresInSeconds, 60), 3600);
-    const timestamp = Math.floor(Date.now() / 1000) + expiresInSeconds;
-    const expiresAt = new Date(timestamp * 1000).toISOString();
+    const expiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
 
     return Promise.resolve({
       uploadUrl: `https://storage.fake.local/upload/${publicId}`,
       publicId,
       expiresAt,
-      apiKey: 'fake-key',
-      signature: 'fake-signature',
-      timestamp,
       folder: policy.folder,
+      contentType: input.contentType,
+      contentLength: input.contentLength,
     });
   }
 }

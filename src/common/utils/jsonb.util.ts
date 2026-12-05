@@ -1,7 +1,9 @@
+import { BaseDomainException } from '@/common/errors/base-domain.exception';
+
 /**
  * Thrown when a JSONB payload exceeds the configured maximum byte size.
  */
-export class JsonbPayloadTooLargeError extends Error {
+export class JsonbPayloadTooLargeError extends BaseDomainException {
   readonly code = 'JSONB_PAYLOAD_TOO_LARGE';
   constructor(
     readonly actualBytes: number,

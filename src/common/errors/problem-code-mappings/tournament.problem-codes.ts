@@ -77,4 +77,19 @@ export const TournamentProblemCodeMapping = {
     title: 'BadRequest',
     typeUri: 'https://api.quiz.local/problems/tournament-withdraw-closed',
   },
+  TOURNAMENT_TERMINAL_STATE: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/tournament-terminal-state',
+  },
+  TOURNAMENT_CAPACITY_REDUCTION: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/tournament-capacity-reduction',
+  },
+  TOURNAMENT_EMPTY_UPDATE: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/tournament-empty-update',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

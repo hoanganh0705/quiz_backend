@@ -30,12 +30,17 @@
  */
 
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import type Redis from 'ioredis';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { PubSubProvider } from '@/common/ports/pubsub.provider';
-import { PUBSUB_PROVIDER } from '@/common/ports/pubsub.provider';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
 import { sessionsConfig, type SessionsConfig } from '@/core/config';
+
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+import {
+  PUBSUB_PROVIDER,
+  type PubSubProvider,
+  type PubSubSubscriber,
+} from '@/common/ports/pubsub.provider';
 
 /**
  * How long a single in-process deny-list entry lives. Must be long
@@ -95,7 +100,7 @@ export type SessionInvalidationHandler = (event: SessionInvalidationEvent) => vo
 export class SessionInvalidationBus implements OnModuleInit, OnModuleDestroy {
   private readonly channel: string;
   private readonly replayKey: string;
-  private subscriber: Redis | null = null;
+  private subscriber: PubSubSubscriber | null = null;
   private readonly handlers = new Set<SessionInvalidationHandler>();
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;

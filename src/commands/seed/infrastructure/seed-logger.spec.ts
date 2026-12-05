@@ -83,6 +83,27 @@ describe('SeedLogger', () => {
       expect(line).toContain('[REDACTED]');
     });
 
+    it('redacts top-level and nested CLI secrets such as password and token', () => {
+      const lines: string[] = [];
+      const l = buildSeedLogger({
+        write(chunk: string): boolean {
+          lines.push(chunk);
+          return true;
+        },
+      });
+      l.info('seeded user', {
+        password: 'top-level-secret',
+        token: 'raw-token-value',
+        user: { password: 'nested-secret' },
+      });
+      expect(lines).toHaveLength(1);
+      const line = lines[0];
+      expect(line).not.toContain('top-level-secret');
+      expect(line).not.toContain('raw-token-value');
+      expect(line).not.toContain('nested-secret');
+      expect(line).toContain('[REDACTED]');
+    });
+
     it('buildSeedPinoLogger exposes the redact paths', () => {
       const sink = buildSeedPinoLogger({
         write(): boolean {

@@ -1,5 +1,9 @@
 import { ApiExtraModels, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
+
+import { CursorPagination, OffsetPagination } from '@/common/responses/pagination';
 import { RFC7807_TYPE_URIS } from '@/common/types/problem-detail.type';
+
+export { CursorPagination as PaginationMetaDto, OffsetPagination as OffsetPaginationMetaDto };
 
 export class ProblemDetailDto {
   @ApiProperty({
@@ -44,11 +48,12 @@ export const ErrorResponseExamples = {
     type: RFC7807_TYPE_URIS[400],
     title: 'BadRequest',
     status: 400,
-    detail: 'Request validation failed',
+    detail: 'email must be an email; password must be longer than 5 characters',
     instance: '/api/v1/endpoint',
     extensions: {
-      errors: ['email must be an email', 'password must be longer than 5 characters'],
       requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_VALIDATION_FAILED',
     },
   },
   unauthorized: {
@@ -57,7 +62,11 @@ export const ErrorResponseExamples = {
     status: 401,
     detail: 'Invalid or expired access token',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123' },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_UNAUTHENTICATED',
+    },
   },
   forbidden: {
     type: RFC7807_TYPE_URIS[403],
@@ -65,7 +74,11 @@ export const ErrorResponseExamples = {
     status: 403,
     detail: 'You do not have permission to perform this action',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123' },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_FORBIDDEN',
+    },
   },
   notFound: {
     type: RFC7807_TYPE_URIS[404],
@@ -73,7 +86,11 @@ export const ErrorResponseExamples = {
     status: 404,
     detail: 'The requested resource was not found',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123' },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_NOT_FOUND',
+    },
   },
   conflict: {
     type: RFC7807_TYPE_URIS[409],
@@ -81,7 +98,11 @@ export const ErrorResponseExamples = {
     status: 409,
     detail: 'The request conflicts with the current state of the resource',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123' },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_CONFLICT',
+    },
   },
   tooManyRequests: {
     type: RFC7807_TYPE_URIS[429],
@@ -89,89 +110,26 @@ export const ErrorResponseExamples = {
     status: 429,
     detail: 'Rate limit exceeded. Please try again later',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123', retryAfter: 60 },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_RATE_LIMITED',
+      retryAfter: 60,
+    },
   },
   internalServerError: {
     type: RFC7807_TYPE_URIS[500],
     title: 'InternalServerError',
     status: 500,
-    detail: 'An unexpected error occurred',
+    detail: 'Internal server error',
     instance: '/api/v1/endpoint',
-    extensions: { requestId: 'req_abc123' },
+    extensions: {
+      requestId: 'req_abc123',
+      timestamp: '2026-06-25T10:30:00.000Z',
+      code: 'GLOBAL_INTERNAL_ERROR',
+    },
   },
 } as const;
-
-export class PaginationMetaDto {
-  @ApiProperty({
-    description: 'Discriminator field. Always "cursor" for cursor pagination.',
-    example: 'cursor',
-  })
-  kind!: 'cursor';
-
-  @ApiProperty({ description: 'Number of items returned in this page', example: 20 })
-  limit!: number;
-
-  @ApiProperty({
-    description:
-      'Opaque cursor string for fetching the next page. `null` when there is no next page.',
-    type: 'string',
-    example: 'eyJjcmVhdGVkQXQiOiIyMDI1LTAxLTAxVDAwOjAwOjAwKzAwOjAwIn0',
-    nullable: true,
-  })
-  nextCursor!: string | null;
-
-  @ApiProperty({ description: 'Whether more items exist after this page', example: true })
-  hasNextPage!: boolean;
-}
-
-export class OffsetPaginationMetaDto {
-  @ApiProperty({
-    description: 'Discriminator field. Always "offset" for offset pagination.',
-    example: 'offset',
-  })
-  kind!: 'offset';
-
-  @ApiProperty({ description: '1-indexed page number that was just returned', example: 1 })
-  page!: number;
-
-  @ApiProperty({ description: 'Maximum number of items per page', example: 20 })
-  limit!: number;
-
-  @ApiProperty({ description: 'Total number of items matching the query', example: 1342 })
-  total!: number;
-
-  @ApiProperty({ description: 'Whether more pages exist after the current one', example: true })
-  hasMore!: boolean;
-}
-
-export class PaginatedResponseDto {
-  @ApiProperty({ description: 'Items for the current page', type: () => [Object] })
-  items!: object[];
-
-  @ApiProperty({ description: 'Pagination metadata', type: () => PaginationMetaDto })
-  pagination!: PaginationMetaDto;
-}
-
-export class CursorQueryDto {
-  @ApiPropertyOptional({
-    description: 'Opaque cursor string from a previous response for cursor-based pagination',
-    example:
-      'eyJjcmVhdGVkQXQiOiIyMDI1LTAxLTAxVDAwOjAwOjAwKzAwOjAwIiwiY3JlYXRpbmdVc2VySWQiOiI4MTIzMTIzLTEyMzQtMTIzNC0xMjM0LTEyMzQxMjM0MTIzNDQifQ',
-    nullable: true,
-  })
-  cursor?: string | null;
-}
-
-export class LimitQueryDto {
-  @ApiPropertyOptional({
-    description: 'Maximum number of items to return per page',
-    minimum: 1,
-    maximum: 100,
-    default: 20,
-    example: 20,
-  })
-  limit?: number | null;
-}
 
 export class MessageResponseDto {
   @ApiProperty({
@@ -181,10 +139,6 @@ export class MessageResponseDto {
   message!: string;
 }
 
-export class SuccessResponseDto {
-  @ApiProperty({ description: 'Confirmation message', example: 'Operation completed successfully' })
-  message!: string;
-}
 export class ResponseMetaDto {
   @ApiProperty({
     description: 'ISO 8601 timestamp of when the response was generated',
@@ -195,15 +149,12 @@ export class ResponseMetaDto {
 }
 
 export class PaginatedResponseMetaDto extends ResponseMetaDto {
-  @ApiExtraModels(PaginationMetaDto, OffsetPaginationMetaDto)
+  @ApiExtraModels(CursorPagination, OffsetPagination)
   @ApiPropertyOptional({
     description: 'Pagination metadata — discriminated by the `kind` field',
-    oneOf: [
-      { $ref: getSchemaPath(PaginationMetaDto) },
-      { $ref: getSchemaPath(OffsetPaginationMetaDto) },
-    ],
+    oneOf: [{ $ref: getSchemaPath(CursorPagination) }, { $ref: getSchemaPath(OffsetPagination) }],
   })
-  pagination?: PaginationMetaDto | OffsetPaginationMetaDto;
+  pagination?: CursorPagination | OffsetPagination;
 }
 
 export class WrappedDto<T extends object> {
@@ -225,11 +176,3 @@ export class WrappedPaginatedDto<T extends object> {
   @ApiProperty({ type: () => PaginatedResponseMetaDto })
   meta!: PaginatedResponseMetaDto;
 }
-
-export class WrappedSuccessDto extends WrappedDto<{ message: string }> {}
-
-export class WrappedBooleanDto extends WrappedDto<{ available: boolean }> {}
-
-export class WrappedValidDto extends WrappedDto<{ valid: boolean }> {}
-
-export class WrappedAccessTokenDto extends WrappedDto<{ accessToken: string }> {}

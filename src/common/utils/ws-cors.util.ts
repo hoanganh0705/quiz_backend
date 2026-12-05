@@ -15,12 +15,10 @@
  * - In development/test an empty list falls back to `*` so a developer
  *   who forgets to set the variable still gets a working local socket.
  */
+import { parseCorsOrigins } from '@/core/config/server.config';
+
 export const resolveWsCorsOrigins = (): string | string[] => {
-  const raw = process.env.CORS_ORIGINS ?? '';
-  const origins = raw
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter((origin) => origin.length > 0);
+  const origins = parseCorsOrigins(process.env.CORS_ORIGINS);
 
   if (origins.length === 0) {
     if ((process.env.NODE_ENV ?? '').toLowerCase() === 'production') {

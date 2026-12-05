@@ -89,5 +89,3 @@ export class RedisCircuitBreaker {
     }
   }
 }
-
-export const REDIS_CIRCUIT_BREAKER = Symbol('REDIS_CIRCUIT_BREAKER');

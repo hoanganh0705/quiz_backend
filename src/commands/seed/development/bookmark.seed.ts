@@ -1,12 +1,14 @@
-import { eq, and } from 'drizzle-orm';
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { SeedSummary } from '../infrastructure/types';
-import { SeedLookup } from '../shared/seed-lookup';
+import { sql } from 'drizzle-orm';
 import {
-  bookmarkCollections,
-  bookmarkedQuizzes,
-} from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
+import { SeedLookup } from '../shared/seed-lookup';
+import { bookmarkCollections, bookmarkedQuizzes } from '@/core/database/schema';
 
 const COLLECTION_SEEDS = [
   {
@@ -27,134 +29,99 @@ const COLLECTION_SEEDS = [
     userUsername: 'learner_user',
     quizSlugs: ['javascript-fundamentals'],
   },
-];
+] as const;
 
 export { COLLECTION_SEEDS };
 
-export const runBookmarkSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createBookmarkDomain = (): SeedDomain => ({
+  domain: 'bookmarks',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const lookup = new SeedLookup(tx);
-    let collectionsUpserted = 0;
-    let quizzesBookmarked = 0;
+    let collectionsInserted = 0;
+    let collectionsUpdated = 0;
+    let bookmarksInserted = 0;
+    let bookmarksSkipped = 0;
 
     for (const collection of COLLECTION_SEEDS) {
       const userId = await lookup.userIdByUsername(collection.userUsername);
 
-      // Find or create the collection (user-scoped by name)
-      const [existing] = await tx
-        .select({ collectionId: bookmarkCollections.collectionId })
-        .from(bookmarkCollections)
-        .where(
-          and(
-            eq(bookmarkCollections.userId, userId),
-            eq(bookmarkCollections.name, collection.name),
-          ),
-        )
-        .limit(1);
-
-      let collectionId: string;
-
-      if (existing) {
-        collectionId = existing.collectionId;
-        await tx
-          .update(bookmarkCollections)
-          .set({ description: collection.description, updatedAt: ctx.nowIso })
-          .where(eq(bookmarkCollections.collectionId, collectionId));
-        collectionsUpserted++;
-      } else {
-        const [created] = await tx
-          .insert(bookmarkCollections)
-          .values({
-            userId,
-            name: collection.name,
+      const [collectionRow] = await tx
+        .insert(bookmarkCollections)
+        .values({
+          userId,
+          name: collection.name,
+          description: collection.description,
+          createdAt: ctx.nowIso,
+          updatedAt: ctx.nowIso,
+        })
+        .onConflictDoUpdate({
+          target: [bookmarkCollections.name, bookmarkCollections.userId],
+          set: {
             description: collection.description,
-            createdAt: ctx.nowIso,
             updatedAt: ctx.nowIso,
-          })
-          .returning({ collectionId: bookmarkCollections.collectionId });
-        collectionId = created.collectionId;
-        collectionsUpserted++;
+          },
+        })
+        .returning({
+          collectionId: bookmarkCollections.collectionId,
+          inserted: sql<boolean>`xmax = 0`,
+        });
+
+      const collectionId = collectionRow.collectionId;
+      if (collectionRow.inserted) {
+        collectionsInserted += 1;
+      } else {
+        collectionsUpdated += 1;
       }
 
       for (const quizSlug of collection.quizSlugs) {
         const quizId = await lookup.quizIdBySlug(quizSlug);
         if (!quizId) {
           logger.warn(`Bookmark seed: quiz "${quizSlug}" not found, skipping`);
+          bookmarksSkipped += 1;
           continue;
         }
 
-        const [existingBookmark] = await tx
-          .select({
+        const [insertedBookmark] = await tx
+          .insert(bookmarkedQuizzes)
+          .values({
+            collectionId,
+            quizId,
+            notes: null,
+            bookmarkedAt: ctx.nowIso,
+            updatedAt: ctx.nowIso,
+          })
+          .onConflictDoNothing({
+            target: [bookmarkedQuizzes.collectionId, bookmarkedQuizzes.quizId],
+          })
+          .returning({
             bookmarkId: bookmarkedQuizzes.bookmarkId,
             collectionId: bookmarkedQuizzes.collectionId,
-          })
-          .from(bookmarkedQuizzes)
-          .where(
-            and(
-              eq(bookmarkedQuizzes.collectionId, collectionId),
-              eq(bookmarkedQuizzes.quizId, quizId),
-            ),
-          )
-          .limit(1);
+          });
 
-        if (!existingBookmark) {
-          const [insertedBookmark] = await tx
-            .insert(bookmarkedQuizzes)
-            .values({
-              collectionId,
-              quizId,
-              notes: null,
-              bookmarkedAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            })
-            .returning({
-              bookmarkId: bookmarkedQuizzes.bookmarkId,
-              collectionId: bookmarkedQuizzes.collectionId,
-            });
-          quizzesBookmarked++;
-          recorder.record({
-            kind: 'Bookmarked Quizzes',
-            id: `${collection.name}:${quizSlug}`,
-            fields: {
-              collection: collection.name,
-              owner: collection.userUsername,
-              quizSlug,
-            },
-            details: {
-              bookmarkId: insertedBookmark?.bookmarkId ?? null,
-              collectionId: insertedBookmark?.collectionId ?? collectionId,
-              quizId,
-              quizSlug,
-              notes: null,
-              bookmarkedAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
+        if (insertedBookmark) {
+          bookmarksInserted += 1;
+          logger.info(
+            `Bookmarked "${quizSlug}" in "${collection.name}" for ${collection.userUsername}`,
+          );
         } else {
-          recorder.record({
-            kind: 'Bookmarked Quizzes',
-            id: `${collection.name}:${quizSlug}`,
-            fields: {
-              collection: collection.name,
-              owner: collection.userUsername,
-              quizSlug,
-            },
-            details: {
-              bookmarkId: existingBookmark.bookmarkId,
-              collectionId: existingBookmark.collectionId,
-              quizId,
-              quizSlug,
-              notes: null,
-              bookmarkedAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
+          bookmarksSkipped += 1;
         }
 
-        logger.info(`Bookmarked "${quizSlug}" in "${collection.name}" for ${collection.userUsername}`);
+        recorder.record({
+          kind: 'Bookmarked Quizzes',
+          id: `${collection.name}:${quizSlug}`,
+          fields: {
+            collection: collection.name,
+            owner: collection.userUsername,
+            quizSlug,
+          },
+          details: {
+            bookmarkId: insertedBookmark?.bookmarkId ?? null,
+            collectionId,
+            quizId,
+            quizSlug,
+          },
+        });
       }
 
       recorder.record({
@@ -166,24 +133,28 @@ export const runBookmarkSeed = async (): Promise<SeedSummary[]> => {
           quizzes: String(collection.quizSlugs.length),
         },
         details: {
-          collectionId: existing ? existing.collectionId : collectionId,
+          collectionId,
           userId,
           username: collection.userUsername,
           name: collection.name,
           description: collection.description,
-          createdAt: ctx.nowIso,
-          updatedAt: ctx.nowIso,
         },
       });
     }
 
-    summaries.push({
-      domain: 'bookmarks',
-      inserted: collectionsUpserted,
-      updated: 0,
-      skipped: 0,
-    });
-  });
-
-  return summaries;
-};
+    return [
+      {
+        domain: 'bookmark_collections',
+        inserted: collectionsInserted,
+        updated: collectionsUpdated,
+        skipped: 0,
+      },
+      {
+        domain: 'bookmarked_quizzes',
+        inserted: bookmarksInserted,
+        updated: 0,
+        skipped: bookmarksSkipped,
+      },
+    ];
+  },
+});

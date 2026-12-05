@@ -4,28 +4,15 @@
  * Defines all types used throughout the Ranking Domain implementation.
  */
 
+import { RankingMilestone, RankingPeriod } from '@/common/events/ranking-shared-events';
+
 import { LeaderboardPeriodEnum, RankingPeriodEnum } from '../../dto/request/leaderboard-query.dto';
+
+export { RankingMilestone, RankingPeriod };
 
 // ============================================
 // ENUMS
 // ============================================
-
-export enum RankingPeriod {
-  DAILY = 'daily',
-  WEEKLY = 'weekly',
-  MONTHLY = 'monthly',
-  ALL_TIME = 'all_time',
-}
-
-export enum RankingMilestone {
-  TOP_10000 = 'TOP_10000',
-  TOP_1000 = 'TOP_1000',
-  TOP_100 = 'TOP_100',
-  TOP_50 = 'TOP_50',
-  TOP_10 = 'TOP_10',
-  TOP_3 = 'TOP_3',
-  TOP_1 = 'TOP_1',
-}
 
 export enum RankTrend {
   UP = 'up',

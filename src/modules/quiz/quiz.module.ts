@@ -3,7 +3,6 @@ import { DatabaseModule } from '@/core/database/database.module';
 
 // Application Services
 import { QuizApplicationService } from './application/quiz.application.service';
-import { QuizzesBundleService } from './application/quizzes-bundle.service';
 import { QuizVersionApplicationService } from './application/quiz-version.application.service';
 import { QuizQuestionApplicationService } from './application/quiz-question.application.service';
 import { QuizCacheService } from './application/quiz-cache.service';
@@ -69,8 +68,6 @@ import { QuizCommentCountUpdater } from './domain/events/quiz-comment-count-upda
 import { BookmarkModule } from '@/modules/bookmark/bookmark.module';
 import { CommentModule } from '@/modules/comment/comment.module';
 import { UserModule } from '@/modules/user/user.module';
-import { CategoryModule } from '@/modules/category/category.module';
-import { TagModule } from '@/modules/tag/tag.module';
 
 @Module({
   imports: [
@@ -80,15 +77,10 @@ import { TagModule } from '@/modules/tag/tag.module';
     forwardRef(() => BookmarkModule),
     forwardRef(() => CommentModule),
     forwardRef(() => UserModule),
-    // TagModule consumes the quiz analytics port, so the pair is mutually
-    // dependent and has to resolve through forward references.
-    forwardRef(() => CategoryModule),
-    forwardRef(() => TagModule),
   ],
   providers: [
     // Application Services
     QuizApplicationService,
-    QuizzesBundleService,
     QuizVersionApplicationService,
     QuizQuestionApplicationService,
     QuizCacheService,
@@ -153,7 +145,6 @@ import { TagModule } from '@/modules/tag/tag.module';
     QUIZ_ANALYTICS_PORT,
     QUIZ_LISTING_PORT,
     QuizApplicationService,
-    QuizzesBundleService,
     QuizAnalyticsService,
     AnalyticsEventHandler,
     QUIZ_RECOMMENDATION_REPOSITORY_PORT,

@@ -53,15 +53,10 @@ export type AuthzResource =
   | 'social.friend-request'
   | 'social.friendship'
   | 'social.block'
-  | 'social.follow'
-  | 'social.feed'
   | 'social.suggestions'
   | 'social.search'
-  | 'social.counts'
-  | 'social.activity'
   | 'social.leaderboard'
   | 'social.trending'
-  | 'social.stats'
   | 'social.relationship'
   | 'ranking.leaderboard'
   | 'ranking.user-rank'
@@ -524,14 +519,6 @@ export const AUTHZ_MATRIX: ReadonlyArray<AuthzExpectation> = [
   },
   {
     method: 'GET',
-    path: '/social/feed',
-    resource: 'social.feed',
-    action: 'read',
-    allow: ['user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
     path: '/social/users/search',
     resource: 'social.search',
     action: 'read',
@@ -548,30 +535,6 @@ export const AUTHZ_MATRIX: ReadonlyArray<AuthzExpectation> = [
   },
   {
     method: 'GET',
-    path: '/social/users/:userId/stats',
-    resource: 'social.stats',
-    action: 'read',
-    allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
-    path: '/social/users/:userId/activity',
-    resource: 'social.activity',
-    action: 'read',
-    allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
-    path: '/social/me/analytics',
-    resource: 'social.activity',
-    action: 'read',
-    allow: ['user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
     path: '/social/friends/leaderboard',
     resource: 'social.leaderboard',
     action: 'read',
@@ -580,58 +543,10 @@ export const AUTHZ_MATRIX: ReadonlyArray<AuthzExpectation> = [
   },
   {
     method: 'GET',
-    path: '/social/counts',
-    resource: 'social.counts',
-    action: 'read',
-    allow: ['user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
-    path: '/social/users/:userId/followers',
-    resource: 'social.follow',
-    action: 'read',
-    allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
-    path: '/social/users/:userId/following',
-    resource: 'social.follow',
-    action: 'read',
-    allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
     path: '/social/users/:userId/mutual-friends',
     resource: 'social.friendship',
     action: 'read',
     allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'GET',
-    path: '/social/users/:userId/mutual-followers',
-    resource: 'social.follow',
-    action: 'read',
-    allow: ['public', 'user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'POST',
-    path: '/social/follow/:userId',
-    resource: 'social.follow',
-    action: 'create',
-    allow: ['user', 'admin'],
-    successStatus: 200,
-  },
-  {
-    method: 'DELETE',
-    path: '/social/follow/:userId',
-    resource: 'social.follow',
-    action: 'delete',
-    allow: ['user', 'admin'],
     successStatus: 200,
   },
   {

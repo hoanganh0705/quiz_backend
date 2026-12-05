@@ -5,7 +5,7 @@ import { injectCookieParams } from '@/common/swagger/cookie-params.plugin';
 const SWAGGER_PATH = 'docs';
 const AUTH_SECURITY_NAME = 'BearerAuth';
 
-export const setupSwagger = (app: INestApplication, config: SwaggerConfig): void => {
+export const setupSwagger = (app: INestApplication, config: SwaggerDocumentOptions): void => {
   const builder = new DocumentBuilder()
     .setTitle(config.title)
     .setDescription(config.description)
@@ -43,27 +43,36 @@ export const setupSwagger = (app: INestApplication, config: SwaggerConfig): void
   });
 };
 
-export const isSwaggerEnabled = (nodeEnv: string, swaggerEnabled?: string): boolean => {
-  if (swaggerEnabled?.trim().toLowerCase() === 'true') {
-    return true;
+export const isSwaggerEnabled = (nodeEnv: string, swaggerEnabled?: boolean | string): boolean => {
+  if (typeof swaggerEnabled === 'boolean') {
+    return swaggerEnabled;
+  }
+  if (typeof swaggerEnabled === 'string' && swaggerEnabled.trim().length > 0) {
+    const normalized = swaggerEnabled.trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes') {
+      return true;
+    }
+    if (normalized === 'false' || normalized === '0' || normalized === 'no') {
+      return false;
+    }
   }
   return nodeEnv !== 'production';
 };
 
-export const buildSwaggerConfig = (overrides: Partial<SwaggerConfig> = {}): SwaggerConfig => ({
+export const buildSwaggerConfig = (
+  overrides: Partial<SwaggerDocumentOptions> = {},
+): SwaggerDocumentOptions => ({
   title: overrides.title ?? 'Quiz API',
   description: overrides.description ?? 'REST API for the quiz application',
   version: overrides.version ?? '1.0',
   servers: overrides.servers ?? [],
-  globalPrefix: overrides.globalPrefix ?? 'api/v1',
 });
 
-export type SwaggerConfig = {
+export type SwaggerDocumentOptions = {
   title: string;
   description: string;
   version: string;
   servers: string[];
-  globalPrefix: string;
 };
 
 export { AUTH_SECURITY_NAME };

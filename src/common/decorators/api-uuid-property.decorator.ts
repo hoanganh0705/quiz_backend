@@ -1,6 +1,7 @@
 import { applyDecorators } from '@nestjs/common';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsUUID, IsOptional } from 'class-validator';
+
+import { IsISO8601, IsOptional, IsUUID } from 'class-validator';
 
 /**
  * Shared UUID property decorators for API DTOs.
@@ -76,12 +77,15 @@ interface ApiTimestampOptions {
 const ISO8601_EXAMPLE = '2026-06-30T10:00:00.000Z';
 
 export function ApiTimestampProperty(options: ApiTimestampOptions = {}) {
-  return ApiProperty({
-    description: options.description ?? 'ISO 8601 timestamp',
-    format: 'date-time',
-    example: options.example ?? ISO8601_EXAMPLE,
-    nullable: options.nullable,
-  });
+  return applyDecorators(
+    ApiProperty({
+      description: options.description ?? 'ISO 8601 timestamp',
+      format: 'date-time',
+      example: options.example ?? ISO8601_EXAMPLE,
+      nullable: options.nullable,
+    }),
+    IsISO8601(),
+  );
 }
 
 export function ApiOptionalTimestampProperty(options: ApiTimestampOptions = {}) {
@@ -93,5 +97,6 @@ export function ApiOptionalTimestampProperty(options: ApiTimestampOptions = {}) 
       nullable: options.nullable,
     }),
     IsOptional(),
+    IsISO8601(),
   );
 }

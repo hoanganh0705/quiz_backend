@@ -99,10 +99,6 @@ export const notificationPreferences = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_notification_preferences_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
     foreignKey({
       columns: [table.userId],
       foreignColumns: [users.userId],

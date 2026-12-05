@@ -13,6 +13,7 @@
  */
 
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { DEFAULT_RETRY_QUEUE_DLQ_KEYS } from '@/core/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import {
@@ -52,7 +53,7 @@ export class CommentDomainEventBus
 {
   private static readonly RETRY_QUEUE_PREFIX = 'comment:event_retry_queue';
   private static readonly RETRY_INDEX_KEY = 'comment:event_retry_queue:index';
-  private static readonly DEAD_LETTER_KEY = 'comment:event_dead_letter';
+  private static readonly DEAD_LETTER_KEY = DEFAULT_RETRY_QUEUE_DLQ_KEYS.comment;
   private static readonly RETRY_DELAYS_MS = [5_000, 10_000, 20_000, 40_000, 80_000] as const;
   private static readonly MAX_RETRIES = CommentDomainEventBus.RETRY_DELAYS_MS.length;
   private static readonly POLL_INTERVAL_MS = 10_000;

@@ -25,16 +25,22 @@
  * of lookups for a non-existent referent (which can happen when
  * upstream callers retry with a bad id).
  */
-import { Inject, Injectable } from '@nestjs/common';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { and, eq, sql } from 'drizzle-orm';
+
+import { DRIZZLE } from '@/core/database/drizzle.constants';
 import * as schema from '@/core/database/schema';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
 import {
   ReferencedEntityNotFoundError,
   type ReferencedEntity,
 } from '@/common/database/references.types';
+import { notDeleted } from '@/common/database/soft-delete.helper';
+import { TransactionalContext } from '@/common/interceptors/transactional-context';
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 
 const CACHE_TTL_MS = 60_000;
 const MISS_TTL_MS = 5_000;
@@ -44,44 +50,38 @@ export class ReferentialValidatorService {
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(CACHE_PROVIDER) private readonly cache: CacheProvider,
+    @Optional() private readonly transactionalContext?: TransactionalContext,
   ) {}
 
-  /**
-   * Asserts that the referenced entity exists. Throws
-   * `ReferencedEntityNotFoundError` if it does not.
-   *
-   * Use this before any insert that carries a polymorphic FK
-   * column. The check is synchronous from the caller's
-   * perspective (await once); subsequent calls within
-   * `CACHE_TTL_MS` for the same referent skip the DB round-trip.
-   */
-  async assertExists(entity: ReferencedEntity): Promise<void> {
-    const exists = await this.exists(entity);
+  async assertExists(entity: ReferencedEntity, tx?: DrizzleDB): Promise<void> {
+    const exists = await this.exists(entity, tx);
     if (!exists) {
       throw new ReferencedEntityNotFoundError(entity);
     }
   }
 
-  /**
-   * Same as `assertExists` but returns a boolean instead of
-   * throwing. Useful in code paths that want to silently skip
-   * orphaned references (e.g. reconciliation).
-   */
-  async exists(entity: ReferencedEntity): Promise<boolean> {
+  async exists(entity: ReferencedEntity, tx?: DrizzleDB): Promise<boolean> {
+    const activeTx = tx ?? (this.transactionalContext?.getDbClient() as DrizzleDB | null) ?? null;
     const key = cacheKeyFor(entity);
+
+    // Positive cache hits are safe even inside a transaction; misses must still
+    // query `activeTx` so uncommitted rows created in the current transaction are visible.
     try {
       const cached = await this.cache.get(key);
       if (cached === '1') return true;
-      if (cached === '0') return false;
+      if (cached === '0' && activeTx === null) return false;
     } catch {
       // Redis hiccup → fall through to DB lookup.
     }
 
-    const found = await this.checkDatabase(entity);
-    try {
-      await this.cache.set(key, found ? '1' : '0', found ? CACHE_TTL_MS : MISS_TTL_MS);
-    } catch {
-      // Cache failure is non-fatal; verdict already known.
+    const found = await this.checkDatabase(entity, activeTx ?? this.db);
+    // Avoid caching uncommitted transaction results (or negative results inside a tx).
+    if (activeTx === null) {
+      try {
+        await this.cache.set(key, found ? '1' : '0', found ? CACHE_TTL_MS : MISS_TTL_MS);
+      } catch {
+        // Cache failure is non-fatal; verdict already known.
+      }
     }
     return found;
   }
@@ -100,10 +100,10 @@ export class ReferentialValidatorService {
     }
   }
 
-  private async checkDatabase(entity: ReferencedEntity): Promise<boolean> {
+  private async checkDatabase(entity: ReferencedEntity, executor: DrizzleDB): Promise<boolean> {
     switch (entity.kind) {
       case 'attempt': {
-        const result = await this.db
+        const result = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.quizAttempts)
           .where(eq(schema.quizAttempts.attemptId, entity.id))
@@ -111,7 +111,7 @@ export class ReferentialValidatorService {
         return result.length > 0;
       }
       case 'daily_challenge': {
-        const result = await this.db
+        const result = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.dailyChallengeAttempt)
           .where(eq(schema.dailyChallengeAttempt.attemptId, entity.id))
@@ -124,7 +124,7 @@ export class ReferentialValidatorService {
         return isPositiveIntString(entity.id);
       case 'badge':
       case 'flair': {
-        const result = await this.db
+        const result = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.userBadges)
           .where(eq(schema.userBadges.userBadgeId, entity.id))
@@ -132,7 +132,7 @@ export class ReferentialValidatorService {
         return result.length > 0;
       }
       case 'tournament': {
-        const result = await this.db
+        const result = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.tournaments)
           .where(eq(schema.tournaments.tournamentId, entity.id))
@@ -141,9 +141,9 @@ export class ReferentialValidatorService {
       }
       case 'tip':
       case 'admin':
-        return this.checkUser(entity.id);
+        return this.checkUser(entity.id, executor);
       case 'suppress': {
-        const result = await this.db
+        const result = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.quizzes)
           .where(eq(schema.quizzes.quizId, entity.id))
@@ -153,11 +153,11 @@ export class ReferentialValidatorService {
     }
   }
 
-  private async checkUser(userId: string): Promise<boolean> {
-    const result = await this.db
+  private async checkUser(userId: string, executor: DrizzleDB): Promise<boolean> {
+    const result = await executor
       .select({ exists: sql<number>`1` })
       .from(schema.users)
-      .where(and(eq(schema.users.userId, userId), sql`${schema.users.deletedAt} IS NULL`))
+      .where(and(eq(schema.users.userId, userId), notDeleted(schema.users.deletedAt)))
       .limit(1);
     return result.length > 0;
   }

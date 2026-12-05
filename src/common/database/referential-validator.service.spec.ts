@@ -61,6 +61,7 @@ function makeCache(values: Record<string, string | null> = {}): {
     zrem: jest.fn(),
     acquireAdvisoryLock: jest.fn(),
     releaseAdvisoryLock: jest.fn(),
+    renewAdvisoryLock: jest.fn(),
     listLength: jest.fn(),
     pipelineDeadLetterPush: jest.fn(),
     multiExec: jest.fn(),

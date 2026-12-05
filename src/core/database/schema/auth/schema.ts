@@ -235,9 +235,7 @@ export const passwordHistory = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey()
       .notNull(),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.userId, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull(),
     passwordHash: text('password_hash').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()

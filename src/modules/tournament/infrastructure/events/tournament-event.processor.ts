@@ -2,12 +2,14 @@ import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { Job, Worker, type ConnectionOptions } from 'bullmq';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import {
+  BullmqTournamentEventBusService,
   deserializeEvent,
   type TournamentEventJobData,
 } from './bullmq-tournament-event-bus.service';
-import { TOURNAMENT_QUEUE_TOKENS } from '../../domain/ports';
+import { TOURNAMENT_QUEUE_NAME, TOURNAMENT_QUEUE_TOKENS } from '../../domain/ports';
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
-import { sessionsConfig } from '@/core/config';
+import { redisConfig, sessionsConfig, type RedisConfig, type SessionsConfig } from '@/core/config';
+import { createBullMqPrefix } from '@/core/queues/bullmq.config';
 
 /**
  * BullMQ Worker that re-dispatches tournament domain events from the shared
@@ -44,9 +46,14 @@ export class TournamentEventProcessor implements OnModuleInit, OnModuleDestroy {
     @Optional()
     @Inject(TOURNAMENT_QUEUE_TOKENS.CONNECTION)
     private readonly connection: ConnectionOptions | undefined,
-    @Inject(sessionsConfig.KEY) private readonly sessions,
+    @Inject(sessionsConfig.KEY) private readonly sessions: SessionsConfig,
     @InjectPinoLogger(TournamentEventProcessor.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly eventBus?: BullmqTournamentEventBusService,
+    @Optional()
+    @Inject(redisConfig.KEY)
+    private readonly redis?: RedisConfig,
   ) {
     this.concurrency = this.sessions.tournamentQueueConcurrency;
   }
@@ -61,11 +68,12 @@ export class TournamentEventProcessor implements OnModuleInit, OnModuleDestroy {
     }
 
     this.worker = new Worker<TournamentEventJobData, void, string>(
-      'tournament-events',
-      (job: Job<TournamentEventJobData>) => {
+      TOURNAMENT_QUEUE_NAME,
+      async (job: Job<TournamentEventJobData>) => {
         const correlationId = job.data.correlationId ?? createCorrelationId();
-        void correlationIdStorage.run({ correlationId }, () => {
+        await correlationIdStorage.run({ correlationId }, async () => {
           const event = deserializeEvent(job.data);
+          await this.eventBus?.dispatchToSubscribers(event);
 
           this.logger.debug({
             event: 'tournament_queue_event_processed',
@@ -74,11 +82,20 @@ export class TournamentEventProcessor implements OnModuleInit, OnModuleDestroy {
             correlationId,
           });
         });
-
-        return Promise.resolve();
       },
-      { connection: this.connection, concurrency: this.concurrency },
+      {
+        connection: this.connection,
+        prefix: this.redis ? createBullMqPrefix(this.redis) : undefined,
+        concurrency: this.concurrency,
+      },
     );
+
+    this.worker.on('error', (error: Error) => {
+      this.logger.error({
+        event: 'tournament_queue_worker_error',
+        message: error.message,
+      });
+    });
 
     this.worker.on('completed', (job: Job<TournamentEventJobData>) => {
       this.logger.info({ event: 'tournament_queue_job_completed', jobId: job.id });

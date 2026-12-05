@@ -8,7 +8,6 @@ import {
   WS_THROTTLE_PUBLIC_METADATA_KEY,
   type WsThrottleOptions,
 } from '@/common/decorators/ws-throttle.decorator';
-import { IS_PUBLIC_KEY } from '@/common/decorators/public.decorator';
 import type { AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import type { ThrottlerCachePort } from '@/common/ports/throttler-cache.port';
 import type { RedisCircuitPort, RedisCircuitState } from '@/common/ports/redis-circuit.port';
@@ -48,13 +47,13 @@ export class WsThrottlerGuard implements CanActivate {
   ) {}
 
   static create(deps: WsThrottlerGuardDeps): WsThrottlerGuard {
-    const guard = Object.create(WsThrottlerGuard.prototype) as WsThrottlerGuard;
-    (guard as unknown as { reflector: Reflector }).reflector = deps.reflector;
-    (guard as unknown as { cache: ThrottlerCachePort }).cache = deps.cache;
-    (guard as unknown as { circuit: RedisCircuitPort }).circuit = deps.circuit;
-    (guard as unknown as { metrics: MetricsRegistry }).metrics = deps.metrics;
-    (guard as unknown as { logger: PinoLogger }).logger = deps.logger;
-    return guard;
+    return new WsThrottlerGuard(
+      deps.reflector,
+      deps.cache,
+      deps.circuit,
+      deps.metrics,
+      deps.logger,
+    );
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -73,7 +72,11 @@ export class WsThrottlerGuard implements CanActivate {
     const handler = context.getHandler();
     const client: Socket = context.switchToWs().getClient();
     const handlerName = handler.name || 'anonymous';
-    const userId = (client as AuthenticatedSocket).user?.sub ?? 'anonymous';
+    const userId =
+      (client as AuthenticatedSocket).user?.sub ??
+      client.handshake?.address ??
+      client.id ??
+      'anonymous';
     const namespace = client.nsp?.name ?? 'default';
 
     const key = `ws:${namespace}:${handlerName}:${userId}`;
@@ -126,15 +129,6 @@ export class WsThrottlerGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
 
-    if (options) return options;
-
-    if (this.reflector.get<boolean>(IS_PUBLIC_KEY, context.getHandler())) {
-      return null;
-    }
-    if (this.reflector.get<boolean>(IS_PUBLIC_KEY, context.getClass())) {
-      return null;
-    }
-
-    return null;
+    return options ?? null;
   }
 }

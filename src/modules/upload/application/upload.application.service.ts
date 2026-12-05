@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   PayloadTooLargeException,
   ServiceUnavailableException,
@@ -15,6 +17,7 @@ import {
   UPLOAD_POLICY,
   StorageApplicationService,
   StorageOwnershipBindFailedError,
+  StorageProviderError,
   type SignedUpload,
   type StoragePort,
   type UploadPurpose,
@@ -24,11 +27,6 @@ import {
 import { detectImageMimeFromBuffer } from '@/common/utils/mime-sniffer.util';
 
 import type { UploadPurposeLiteral } from '../dto/request/upload-file.request.dto';
-
-const UPLOAD_PURPOSE_MAP: Record<UploadPurposeLiteral, UploadPurpose> = {
-  avatar: 'avatar',
-  quiz: 'quiz',
-};
 
 @Injectable()
 export class UploadApplicationService {
@@ -51,35 +49,13 @@ export class UploadApplicationService {
       });
     }
 
-    const purpose = UPLOAD_PURPOSE_MAP[input.purpose];
+    const purpose: UploadPurpose = input.purpose;
     const policy = UPLOAD_POLICY[purpose];
 
     if (!policy.allowedMime.has(input.file.mimetype)) {
       throw new UnsupportedMediaTypeException({
         code: 'UPLOAD_UNSUPPORTED_MEDIA_TYPE',
         message: `Declared MIME "${input.file.mimetype}" is not allowed for purpose "${purpose}".`,
-        allowed: Array.from(policy.allowedMime),
-      });
-    }
-
-    const rawBuffer = input.file.buffer
-      ? input.file.buffer
-      : await this.readTempFile(input.file.path);
-    const fileBytes = Buffer.isBuffer(rawBuffer)
-      ? rawBuffer
-      : Buffer.from(
-          Array.isArray((rawBuffer as { data?: number[] })?.data)
-            ? (rawBuffer as { data: number[] }).data
-            : (rawBuffer as unknown as Uint8Array),
-        );
-    const sniffedMime = detectImageMimeFromBuffer(fileBytes);
-    if (sniffedMime === null || sniffedMime !== input.file.mimetype) {
-      throw new UnsupportedMediaTypeException({
-        code: 'UPLOAD_UNSUPPORTED_FILE_TYPE',
-        message:
-          sniffedMime === null
-            ? `Uploaded bytes do not match any supported image format for purpose "${purpose}".`
-            : `Uploaded bytes declare MIME "${sniffedMime}" but the request declared "${input.file.mimetype}".`,
         allowed: Array.from(policy.allowedMime),
       });
     }
@@ -93,19 +69,48 @@ export class UploadApplicationService {
       });
     }
 
+    const rawBuffer = input.file.buffer
+      ? input.file.buffer
+      : await this.readTempFile(input.file.path);
+    const fileBytes = Buffer.isBuffer(rawBuffer)
+      ? rawBuffer
+      : Buffer.from(
+          Array.isArray((rawBuffer as { data?: number[] })?.data)
+            ? (rawBuffer as { data: number[] }).data
+            : (rawBuffer as unknown as Uint8Array),
+        );
+
+    if (fileBytes.length > policy.maxBytes) {
+      throw new PayloadTooLargeException({
+        code: 'UPLOAD_FILE_TOO_LARGE',
+        message: `File exceeds ${policy.maxBytes} bytes for purpose "${purpose}".`,
+        maxBytes: policy.maxBytes,
+        actualBytes: fileBytes.length,
+      });
+    }
+
+    const sniffedMime = detectImageMimeFromBuffer(fileBytes);
+    if (sniffedMime === null || sniffedMime !== input.file.mimetype) {
+      throw new UnsupportedMediaTypeException({
+        code: 'UPLOAD_UNSUPPORTED_FILE_TYPE',
+        message:
+          sniffedMime === null
+            ? `Uploaded bytes do not match any supported image format for purpose "${purpose}".`
+            : `Uploaded bytes declare MIME "${sniffedMime}" but the request declared "${input.file.mimetype}".`,
+        allowed: Array.from(policy.allowedMime),
+      });
+    }
+
     let uploadResult: UploadResult;
     try {
       uploadResult = await this.storage.upload({
         buffer: fileBytes,
         mime: input.file.mimetype,
-        bytes: input.file.size,
+        bytes: fileBytes.length,
         purpose,
         ownerId: input.ownerId,
       });
     } catch (err) {
-      // The adapter is the place that retries 5xx. A throw here means
-      // the retry policy was exhausted, or the SDK surfaced a
-      // non-retryable client error (e.g. magic-byte mismatch).
       this.logger.warn(
         {
           err,
@@ -128,10 +133,6 @@ export class UploadApplicationService {
         purpose,
       });
     } catch (err) {
-      // Bind failed (most commonly: UNIQUE collision on public_id — a
-      // race or a forged id). Best-effort delete so the storage
-      // asset is not orphaned. If the delete itself fails, we log and
-      // re-raise the bind failure; an admin sweep can reconcile later.
       this.logger.error(
         {
           err,
@@ -152,11 +153,9 @@ export class UploadApplicationService {
           'Best-effort cleanup of storage asset also failed; an orphan remains',
         );
       }
-      if (err instanceof StorageOwnershipBindFailedError) {
-        throw err;
-      }
-      throw new StorageOwnershipBindFailedError('Failed to bind uploaded asset to owner', {
-        cause: err,
+      throw new InternalServerErrorException({
+        code: 'UPLOAD_OWNERSHIP_BIND_FAILED',
+        message: 'Failed to bind uploaded asset to owner.',
       });
     }
 
@@ -176,14 +175,54 @@ export class UploadApplicationService {
   async signUpload(input: {
     ownerId: string;
     purpose: UploadPurposeLiteral;
+    contentType: string;
+    contentLength: number;
     expiresInSeconds?: number;
   }): Promise<SignedUpload> {
-    const purpose = UPLOAD_PURPOSE_MAP[input.purpose];
-    return this.storage.createSignedUpload({
-      ownerId: input.ownerId,
-      purpose,
-      expiresInSeconds: input.expiresInSeconds ?? 600,
-    });
+    const purpose: UploadPurpose = input.purpose;
+    const policy = UPLOAD_POLICY[purpose];
+
+    if (!policy.allowedMime.has(input.contentType)) {
+      throw new UnsupportedMediaTypeException({
+        code: 'UPLOAD_UNSUPPORTED_MEDIA_TYPE',
+        message: `Declared MIME "${input.contentType}" is not allowed for purpose "${purpose}".`,
+        allowed: Array.from(policy.allowedMime),
+      });
+    }
+
+    if (!Number.isInteger(input.contentLength) || input.contentLength <= 0) {
+      throw new BadRequestException({
+        code: 'UPLOAD_INVALID_CONTENT_LENGTH',
+        message: 'contentLength must be a positive integer.',
+      });
+    }
+
+    if (input.contentLength > policy.maxBytes) {
+      throw new PayloadTooLargeException({
+        code: 'UPLOAD_FILE_TOO_LARGE',
+        message: `File exceeds ${policy.maxBytes} bytes for purpose "${purpose}".`,
+        maxBytes: policy.maxBytes,
+        actualBytes: input.contentLength,
+      });
+    }
+
+    try {
+      return await this.storage.createSignedUpload({
+        ownerId: input.ownerId,
+        purpose,
+        contentType: input.contentType,
+        contentLength: input.contentLength,
+        expiresInSeconds: input.expiresInSeconds ?? 600,
+      });
+    } catch (err) {
+      if (err instanceof StorageProviderError) {
+        throw new InternalServerErrorException({
+          code: err.code,
+          message: err.message,
+        });
+      }
+      throw err;
+    }
   }
 
   async bindAsset(input: {
@@ -191,19 +230,66 @@ export class UploadApplicationService {
     publicId: string;
     purpose: UploadPurposeLiteral;
   }): Promise<void> {
-    const exists = await this.ownership.assetExists(input.publicId);
-    if (!exists) {
+    const purpose: UploadPurpose = input.purpose;
+    const policy = UPLOAD_POLICY[purpose];
+    const expectedPrefix = `${policy.folder}/${input.ownerId}/`;
+
+    if (!input.publicId.startsWith(expectedPrefix) || input.publicId.includes('..')) {
+      throw new ForbiddenException({
+        code: 'UPLOAD_ASSET_FORBIDDEN',
+        message: `publicId "${input.publicId}" does not belong to the authenticated user for purpose "${purpose}".`,
+      });
+    }
+
+    // Idempotent: if this user already bound this exact asset for this purpose, succeed.
+    const alreadyOwned = await this.ownership.userOwnsAssetForPurpose({
+      publicId: input.publicId,
+      ownerId: input.ownerId,
+      purpose,
+    });
+    if (alreadyOwned) {
+      return;
+    }
+
+    const head = await this.storage.headObject(input.publicId);
+    if (!head.exists) {
       throw new NotFoundException({
         code: 'UPLOAD_ASSET_NOT_FOUND',
         message: `No uploaded asset matches publicId "${input.publicId}". Complete the upload first or supply a publicId returned by the storage provider.`,
       });
     }
 
-    const purpose = UPLOAD_PURPOSE_MAP[input.purpose];
-    await this.ownership.bindAssetToOwner({
-      publicId: input.publicId,
-      ownerId: input.ownerId,
-      purpose,
-    });
+    if (head.contentLength !== undefined && head.contentLength > policy.maxBytes) {
+      throw new PayloadTooLargeException({
+        code: 'UPLOAD_FILE_TOO_LARGE',
+        message: `Uploaded object exceeds ${policy.maxBytes} bytes for purpose "${purpose}".`,
+        maxBytes: policy.maxBytes,
+        actualBytes: head.contentLength,
+      });
+    }
+
+    if (head.contentType !== undefined && !policy.allowedMime.has(head.contentType)) {
+      throw new UnsupportedMediaTypeException({
+        code: 'UPLOAD_UNSUPPORTED_MEDIA_TYPE',
+        message: `Uploaded object MIME "${head.contentType}" is not allowed for purpose "${purpose}".`,
+        allowed: Array.from(policy.allowedMime),
+      });
+    }
+
+    try {
+      await this.ownership.bindAssetToOwner({
+        publicId: input.publicId,
+        ownerId: input.ownerId,
+        purpose,
+      });
+    } catch (err) {
+      if (err instanceof StorageOwnershipBindFailedError) {
+        throw new InternalServerErrorException({
+          code: 'UPLOAD_OWNERSHIP_BIND_FAILED',
+          message: 'Failed to bind uploaded asset to owner.',
+        });
+      }
+      throw err;
+    }
   }
 }

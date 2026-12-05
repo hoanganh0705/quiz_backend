@@ -2,18 +2,6 @@ import { Inject, Injectable } from '@nestjs/common';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
 
-export interface RetryQueueDlqTierConfig {
-  /** Stable label used for the `tier` Prometheus dimension. */
-  readonly tier: string;
-  /** The full Redis key holding the bounded JSON list of dead-lettered events. */
-  readonly deadLetterKey: string;
-}
-
-export interface RetryQueueTierAccess {
-  readonly liveKeyForRedis: string;
-  readonly dlqKey: string;
-}
-
 /**
  * Read-only view of the in-process `RetryQueue` dead-letter list.
  *

@@ -2,6 +2,8 @@
 
 import {
   BadRequestException,
+  ForbiddenException,
+  InternalServerErrorException,
   NotFoundException,
   PayloadTooLargeException,
   ServiceUnavailableException,
@@ -10,6 +12,7 @@ import {
 
 import {
   StorageOwnershipBindFailedError,
+  type HeadObjectResult,
   type SignedUpload,
   type StoragePort,
   type UploadInput,
@@ -24,6 +27,7 @@ import type { StorageApplicationService } from '@/core/storage';
 class FakeStoragePort implements StoragePort {
   readonly uploaded: UploadInput[] = [];
   readonly deleted: string[] = [];
+  readonly storedObjects = new Map<string, { contentType?: string; contentLength?: number }>();
   /** If set, `upload` throws this. */
   uploadError: unknown = null;
   /** If set, `delete` throws this. */
@@ -54,6 +58,18 @@ class FakeStoragePort implements StoragePort {
     return Promise.resolve();
   }
 
+  headObject(publicId: string): Promise<HeadObjectResult> {
+    const obj = this.storedObjects.get(publicId);
+    if (!obj) {
+      return Promise.resolve({ exists: false });
+    }
+    return Promise.resolve({
+      exists: true,
+      contentType: obj.contentType,
+      contentLength: obj.contentLength,
+    });
+  }
+
   deriveUrl(publicId: string, _purpose: 'avatar' | 'quiz'): string {
     return `https://fake.test/derived/${publicId}`;
   }
@@ -65,19 +81,20 @@ class FakeStoragePort implements StoragePort {
   createSignedUpload(input: {
     ownerId: string;
     purpose: UploadPurpose;
+    contentType: string;
+    contentLength: number;
     expiresInSeconds: number;
   }): Promise<SignedUpload> {
     const policy = UPLOAD_POLICY[input.purpose];
     const publicId = `${policy.folder}/${input.ownerId}/signed-fake-uuid`;
-    const timestamp = Math.floor(Date.now() / 1000) + input.expiresInSeconds;
+    const expiresAt = new Date(Date.now() + input.expiresInSeconds * 1000).toISOString();
     return Promise.resolve({
       uploadUrl: `https://fake.test/${publicId}`,
       publicId,
-      expiresAt: new Date(timestamp * 1000).toISOString(),
-      apiKey: 'fake-key',
-      signature: 'fake-signature',
-      timestamp,
+      expiresAt,
       folder: policy.folder,
+      contentType: input.contentType,
+      contentLength: input.contentLength,
     });
   }
 
@@ -117,8 +134,15 @@ class FakeOwnershipService {
   // The remaining two operations are not exercised here; the upload
   // service only calls `bindAssetToOwner` and `assetExists`. We
   // provide stubs so the shape matches.
-  async userOwnsAssetForPurpose(): Promise<boolean> {
-    return true;
+  async userOwnsAssetForPurpose(input: {
+    publicId: string;
+    ownerId: string;
+    purpose: 'avatar' | 'quiz';
+  }): Promise<boolean> {
+    return this.binds.some(
+      (b) =>
+        b.publicId === input.publicId && b.ownerId === input.ownerId && b.purpose === input.purpose,
+    );
   }
   async unbindAsset(): Promise<void> {
     /* no-op */
@@ -295,7 +319,7 @@ describe('UploadApplicationService', () => {
   });
 
   describe('ownership bind failure', () => {
-    it('best-effort deletes the storage asset and throws StorageOwnershipBindFailedError', async () => {
+    it('best-effort deletes the storage asset and throws InternalServerErrorException (UPLOAD_OWNERSHIP_BIND_FAILED)', async () => {
       const { service, storage, ownership } = makeService();
       ownership.bindError = new StorageOwnershipBindFailedError('collision');
       const file = makeFile();
@@ -305,7 +329,7 @@ describe('UploadApplicationService', () => {
           purpose: 'avatar',
           file,
         }),
-      ).rejects.toBeInstanceOf(StorageOwnershipBindFailedError);
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
       // The cleanup must run against the publicId the adapter returned.
       expect(storage.deleted).toHaveLength(1);
     });
@@ -320,10 +344,10 @@ describe('UploadApplicationService', () => {
           purpose: 'avatar',
           file: makeFile(),
         }),
-      ).rejects.toBeInstanceOf(StorageOwnershipBindFailedError);
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
     });
 
-    it('wraps a non-typed repository error in StorageOwnershipBindFailedError', async () => {
+    it('wraps a non-typed repository error in InternalServerErrorException (UPLOAD_OWNERSHIP_BIND_FAILED)', async () => {
       const { service, ownership } = makeService();
       ownership.bindError = new Error('raw drizzle UNIQUE violation');
       await expect(
@@ -332,19 +356,24 @@ describe('UploadApplicationService', () => {
           purpose: 'avatar',
           file: makeFile(),
         }),
-      ).rejects.toBeInstanceOf(StorageOwnershipBindFailedError);
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
     });
   });
 
   describe('signUpload', () => {
     it('returns a signed envelope with the expected fields', async () => {
       const { service } = makeService();
-      const signed = await service.signUpload({ ownerId: 'u1', purpose: 'avatar' });
+      const signed = await service.signUpload({
+        ownerId: 'u1',
+        purpose: 'avatar',
+        contentType: 'image/webp',
+        contentLength: 1024,
+      });
       expect(signed.publicId).toMatch(/^quiz-app\/avatars\/u1\//);
       expect(signed.folder).toBe('quiz-app/avatars');
       expect(signed.uploadUrl).toMatch(/^https?:\/\//);
-      expect(signed.signature).toBeTruthy();
-      expect(signed.timestamp).toBeGreaterThan(Math.floor(Date.now() / 1000));
+      expect(signed.contentType).toBe('image/webp');
+      expect(signed.contentLength).toBe(1024);
       expect(signed.expiresAt).toMatch(/T/);
     });
 
@@ -360,18 +389,46 @@ describe('UploadApplicationService', () => {
       const signed = await service.signUpload({
         ownerId: 'u1',
         purpose: 'quiz',
+        contentType: 'image/png',
+        contentLength: 2048,
         expiresInSeconds: 300,
       });
       expect(signed.folder).toBe('quiz-app/quizzes');
-      const expectedExpiry = Math.floor(Date.now() / 1000) + 300;
-      expect(Math.abs(signed.timestamp - expectedExpiry)).toBeLessThanOrEqual(5);
+      const expectedExpiryMs = Date.now() + 300 * 1000;
+      expect(Math.abs(new Date(signed.expiresAt).getTime() - expectedExpiryMs)).toBeLessThanOrEqual(
+        5_000,
+      );
+    });
+
+    it('rejects disallowed MIME type and oversized contentLength', async () => {
+      const { service } = makeService();
+      await expect(
+        service.signUpload({
+          ownerId: 'u1',
+          purpose: 'avatar',
+          contentType: 'image/svg+xml',
+          contentLength: 1024,
+        }),
+      ).rejects.toBeInstanceOf(UnsupportedMediaTypeException);
+
+      await expect(
+        service.signUpload({
+          ownerId: 'u1',
+          purpose: 'avatar',
+          contentType: 'image/png',
+          contentLength: 9 * 1024 * 1024,
+        }),
+      ).rejects.toBeInstanceOf(PayloadTooLargeException);
     });
   });
 
   describe('bindAsset', () => {
-    it('binds the (publicId, ownerId, purpose) row when the asset exists', async () => {
-      const { service, ownership } = makeService();
-      ownership.existingPublicIds.add('quiz-app/avatars/u1/some-uuid');
+    it('binds the (publicId, ownerId, purpose) row when the object exists in storage', async () => {
+      const { service, storage, ownership } = makeService();
+      storage.storedObjects.set('quiz-app/avatars/u1/some-uuid', {
+        contentType: 'image/png',
+        contentLength: 1024,
+      });
       await service.bindAsset({
         ownerId: 'u1',
         publicId: 'quiz-app/avatars/u1/some-uuid',
@@ -386,7 +443,18 @@ describe('UploadApplicationService', () => {
       ]);
     });
 
-    it('throws NotFoundException (UPLOAD_ASSET_NOT_FOUND) when no row matches', async () => {
+    it('rejects binding another user publicId with ForbiddenException', async () => {
+      const { service } = makeService();
+      await expect(
+        service.bindAsset({
+          ownerId: 'u1',
+          publicId: 'quiz-app/avatars/u2/stolen-uuid',
+          purpose: 'avatar',
+        }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('throws NotFoundException (UPLOAD_ASSET_NOT_FOUND) when object does not exist in storage', async () => {
       const { service, ownership } = makeService();
       const err = await service
         .bindAsset({
@@ -402,9 +470,12 @@ describe('UploadApplicationService', () => {
       expect(ownership.binds).toEqual([]);
     });
 
-    it('propagates ownership-bind failures (e.g. UNIQUE collision)', async () => {
-      const { service, ownership } = makeService();
-      ownership.existingPublicIds.add('quiz-app/avatars/u1/some-uuid');
+    it('maps ownership-bind failures (e.g. UNIQUE collision) to InternalServerErrorException', async () => {
+      const { service, storage, ownership } = makeService();
+      storage.storedObjects.set('quiz-app/avatars/u1/some-uuid', {
+        contentType: 'image/png',
+        contentLength: 1024,
+      });
       ownership.bindError = new StorageOwnershipBindFailedError('collision');
       await expect(
         service.bindAsset({
@@ -412,12 +483,15 @@ describe('UploadApplicationService', () => {
           publicId: 'quiz-app/avatars/u1/some-uuid',
           purpose: 'avatar',
         }),
-      ).rejects.toBeInstanceOf(StorageOwnershipBindFailedError);
+      ).rejects.toBeInstanceOf(InternalServerErrorException);
     });
 
     it('maps the wire purpose literal through to the storage enum', async () => {
-      const { service, ownership } = makeService();
-      ownership.existingPublicIds.add('quiz-app/quizzes/u1/some-uuid');
+      const { service, storage, ownership } = makeService();
+      storage.storedObjects.set('quiz-app/quizzes/u1/some-uuid', {
+        contentType: 'image/webp',
+        contentLength: 2048,
+      });
       await service.bindAsset({
         ownerId: 'u1',
         publicId: 'quiz-app/quizzes/u1/some-uuid',

@@ -34,6 +34,7 @@ import { TournamentOutboxProcessorService } from './infrastructure/outbox/tourna
 import { TournamentOutboxSchedulerService } from './infrastructure/outbox/tournament-outbox-scheduler.service';
 import { redisConfig } from '@/core/config';
 import type { RedisConfig } from '@/core/config';
+import { createBullMqConnectionOptions, createBullMqPrefix } from '@/core/queues/bullmq.config';
 
 @Module({
   imports: [DatabaseModule, NotificationModule, AttemptModule, CategoryModule],
@@ -63,22 +64,16 @@ import type { RedisConfig } from '@/core/config';
     {
       provide: TOURNAMENT_QUEUE_TOKENS.CONNECTION,
       inject: [redisConfig.KEY],
-      useFactory: (redis: RedisConfig): ConnectionOptions => {
-        if (!redis.url) {
-          throw new Error('REDIS_URL is not defined in environment variables');
-        }
-        const connection: ConnectionOptions = { url: redis.url };
-        if (redis.keyPrefix && redis.keyPrefix.length > 0) {
-          connection.keyPrefix = redis.keyPrefix;
-        }
-        return connection;
-      },
+      useFactory: (redis: RedisConfig): ConnectionOptions => createBullMqConnectionOptions(redis),
     },
     {
       provide: TOURNAMENT_QUEUE_TOKENS.QUEUE,
-      inject: [TOURNAMENT_QUEUE_TOKENS.CONNECTION],
-      useFactory: (connection: ConnectionOptions) => {
-        return new Queue(TOURNAMENT_QUEUE_NAME, { connection });
+      inject: [TOURNAMENT_QUEUE_TOKENS.CONNECTION, redisConfig.KEY],
+      useFactory: (connection: ConnectionOptions, redis: RedisConfig) => {
+        return new Queue(TOURNAMENT_QUEUE_NAME, {
+          connection,
+          prefix: createBullMqPrefix(redis),
+        });
       },
     },
     TournamentListenerAdapter,

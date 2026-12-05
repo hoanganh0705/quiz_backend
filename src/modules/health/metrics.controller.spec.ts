@@ -21,10 +21,12 @@ interface FakeQueueProbe {
 interface FakeMetrics {
   setRedisCircuitState: jest.Mock;
   incRedisCircuitShortCircuits: jest.Mock;
+  setRedisCircuitShortCircuits: jest.Mock;
   setBullmqQueueDepth: jest.Mock;
   setTracingActiveSpans: jest.Mock;
   setOutboxLag: jest.Mock;
   setOutboxDlqCount: jest.Mock;
+  resetOutboxDlqCounts: jest.Mock;
   render: jest.Mock;
 }
 
@@ -48,10 +50,12 @@ function buildController(opts: { token?: string | null; nodeEnv: string }) {
   const metrics: FakeMetrics = {
     setRedisCircuitState: jest.fn(),
     incRedisCircuitShortCircuits: jest.fn(),
+    setRedisCircuitShortCircuits: jest.fn(),
     setBullmqQueueDepth: jest.fn(),
     setTracingActiveSpans: jest.fn(),
     setOutboxLag: jest.fn(),
     setOutboxDlqCount: jest.fn(),
+    resetOutboxDlqCounts: jest.fn(),
     render: jest.fn(() => 'metric_output'),
   };
 

@@ -24,7 +24,11 @@ export class BullmqTournamentEventBusService
     private readonly logger: PinoLogger,
   ) {}
 
-  onModuleDestroy(): void {}
+  async onModuleDestroy(): Promise<void> {
+    if (typeof this.eventQueue?.close === 'function') {
+      await this.eventQueue.close();
+    }
+  }
 
   subscribe(handler: (event: TournamentDomainEvent) => void | Promise<void>): () => void {
     this.subscribeInProcHandlers.push(handler);
@@ -41,10 +45,20 @@ export class BullmqTournamentEventBusService
   > = [];
 
   async publish(event: TournamentDomainEvent): Promise<void> {
-    await this.dispatchInProc(event);
+    const payload = serializeEvent(event);
+    try {
+      await this.eventQueue.add(event.eventType, payload, DEFAULT_BULLMQ_JOB_OPTIONS);
+    } catch (error) {
+      this.logger.warn({
+        event: 'tournament_event_enqueue_failed_fallback_inproc',
+        eventType: event.eventType,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
+      await this.dispatchToSubscribers(event);
+    }
   }
 
-  private async dispatchInProc(event: TournamentDomainEvent): Promise<void> {
+  async dispatchToSubscribers(event: TournamentDomainEvent): Promise<void> {
     for (const handler of this.subscribeInProcHandlers) {
       try {
         await handler(event);
@@ -71,6 +85,7 @@ function serializeEvent(event: TournamentDomainEvent): TournamentEventJobData {
         tournamentId: event.tournamentId,
         userId: event.userId,
         tournamentTitle: event.tournamentTitle,
+        categoryTitle: event.categoryTitle,
         occurredAt: event.occurredAt.toISOString(),
         correlationId,
       };
@@ -88,6 +103,7 @@ function serializeEvent(event: TournamentDomainEvent): TournamentEventJobData {
         userId: event.userId,
         tournamentId: event.tournamentId,
         tournamentTitle: event.tournamentTitle,
+        categoryTitle: event.categoryTitle,
         startsAt: event.startsAt,
         timestamp: event.timestamp.toISOString(),
         correlationId,
@@ -98,6 +114,7 @@ function serializeEvent(event: TournamentDomainEvent): TournamentEventJobData {
         userId: event.userId,
         tournamentId: event.tournamentId,
         tournamentTitle: event.tournamentTitle,
+        categoryTitle: event.categoryTitle,
         rank: event.rank,
         totalParticipants: event.totalParticipants,
         timestamp: event.timestamp.toISOString(),
@@ -109,6 +126,7 @@ function serializeEvent(event: TournamentDomainEvent): TournamentEventJobData {
         userId: event.userId,
         tournamentId: event.tournamentId,
         tournamentTitle: event.tournamentTitle,
+        categoryTitle: event.categoryTitle,
         rank: event.rank,
         prize: event.prize,
         timestamp: event.timestamp.toISOString(),

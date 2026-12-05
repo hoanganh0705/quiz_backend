@@ -1,8 +1,12 @@
-import { and, asc, eq, isNotNull, isNull, lte, type SQL } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+
 import { outboxEvents } from '@/core/database/schema';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { OutboxPayloadValidationError } from './payload-schema';
 import { TracingProvider } from '@/core/observability/tracing.provider';
+
+import { outboxDlqWhere, outboxLiveWhere } from './outbox-predicates';
+import { OutboxPayloadValidationError } from './payload-schema';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 
 /**
  * Run async tasks with a concurrency cap using chunks + Promise.all.
@@ -68,6 +72,15 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
   protected abstract readonly logPrefix: string;
 
   /**
+   * Lease duration (seconds) applied to `nextAttemptAt` inside the short
+   * `FOR UPDATE SKIP LOCKED` claim transaction so concurrent replicas cannot
+   * pick up the same rows while this worker dispatches them. If the worker
+   * crashes mid-dispatch, the lease automatically expires and another replica
+   * can retry the row.
+   */
+  protected readonly leaseSeconds: number = 300;
+
+  /**
    * Optional tracing dependency. Subclasses inject via the base constructor
    * to enable structured spans around the drain loop and dispatch path.
    */
@@ -91,15 +104,7 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
    * processors scope to `attempt.xp_to_publish` only).
    */
   protected buildPendingWhere(nowIso: string): SQL {
-    const extra = this.buildAggregateFilter();
-    const clauses: (SQL | undefined)[] = [
-      eq(outboxEvents.aggregateType, this.aggregateType),
-      isNull(outboxEvents.processedAt),
-      isNull(outboxEvents.failedAt),
-      lte(outboxEvents.nextAttemptAt, nowIso),
-    ];
-    if (extra) clauses.push(extra);
-    return and(...clauses)!;
+    return outboxLiveWhere(nowIso, this.aggregateType, this.buildAggregateFilter());
   }
 
   /**
@@ -118,37 +123,18 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
    * processed.
    */
   protected buildDlqWhere(): SQL {
-    return and(
-      eq(outboxEvents.aggregateType, this.aggregateType),
-      isNull(outboxEvents.processedAt),
-      isNotNull(outboxEvents.failedAt),
-      isNotNull(outboxEvents.dlqReason),
-    )!;
+    return outboxDlqWhere(this.aggregateType);
   }
 
   /**
-   * Select pending rows with `FOR UPDATE SKIP LOCKED` and apply
-   * exponential backoff / DLQ discipline. Returns counters so
-   * subclasses can log completion metrics.
-   *
-   * Note: this method runs inside a transaction when called by auth's
-   * `processPendingEvents` (which uses `db.transaction(...)`). The
-   * transaction holds the row-level `FOR UPDATE SKIP LOCKED` until
-   * the commit, preventing parallel processors from claiming the same
-   * rows during the dispatch phase.
+   * Atomically claim up to `batchSize` pending rows inside a short transaction
+   * using `FOR UPDATE SKIP LOCKED`, bumping `nextAttemptAt` by `leaseSeconds`
+   * before committing the claim so concurrent replicas skip these rows while
+   * dispatch runs outside the claim transaction.
    */
-  async runProcessPendingEvents(db: DrizzleDB): Promise<{
-    processed: number;
-    failed: number;
-    retried: number;
-    movedToDlq: number;
-    idempotencyConflicts: number;
-    scanned: number;
-  }> {
-    const nowIso = new Date().toISOString();
-
-    const dispatchLoop = async (spanAttrs: Record<string, string | number | boolean>) => {
-      const rows = (await db
+  private async claimPendingRows(db: DrizzleDB, nowIso: string): Promise<T[]> {
+    const selectPending = async (executor: DrizzleDB): Promise<T[]> =>
+      (await executor
         .select({
           eventId: outboxEvents.eventId,
           aggregateType: outboxEvents.aggregateType,
@@ -164,6 +150,58 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
         .orderBy(asc(outboxEvents.createdAt))
         .limit(this.batchSize)
         .for('update', { skipLocked: true })) as T[];
+
+    if (typeof db.transaction !== 'function') {
+      return selectPending(db);
+    }
+
+    const leaseUntil = new Date(nowIso);
+    leaseUntil.setUTCSeconds(leaseUntil.getUTCSeconds() + this.leaseSeconds);
+    const leaseUntilIso = leaseUntil.toISOString();
+
+    return db.transaction(async (tx) => {
+      const claimed = await selectPending(tx as unknown as DrizzleDB);
+      if (claimed.length === 0) {
+        return claimed;
+      }
+
+      await tx
+        .update(outboxEvents)
+        .set({
+          nextAttemptAt: leaseUntilIso,
+          lastAttemptAt: nowIso,
+        })
+        .where(
+          and(
+            inArray(
+              outboxEvents.eventId,
+              claimed.map((row) => row.eventId),
+            ),
+            isNull(outboxEvents.processedAt),
+          ),
+        );
+
+      return claimed;
+    });
+  }
+
+  /**
+   * Claim pending rows atomically via `FOR UPDATE SKIP LOCKED` + lease bump,
+   * then dispatch and finalize each row independently with exponential backoff
+   * / DLQ discipline. Returns counters so subclasses can log completion metrics.
+   */
+  async runProcessPendingEvents(db: DrizzleDB): Promise<{
+    processed: number;
+    failed: number;
+    retried: number;
+    movedToDlq: number;
+    idempotencyConflicts: number;
+    scanned: number;
+  }> {
+    const nowIso = new Date().toISOString();
+
+    const dispatchLoop = async (spanAttrs: Record<string, string | number | boolean>) => {
+      const rows = await this.claimPendingRows(db, nowIso);
 
       let processed = 0;
       let failed = 0;
@@ -244,19 +282,15 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
   async runMonitorDeadLetterQueue(db: DrizzleDB): Promise<number> {
     const rows = await db
       .select({
-        eventId: outboxEvents.eventId,
-        aggregateType: outboxEvents.aggregateType,
-        eventType: outboxEvents.eventType,
-        attemptCount: outboxEvents.attemptCount,
-        failedAt: outboxEvents.failedAt,
-        dlqReason: outboxEvents.dlqReason,
-        lastError: outboxEvents.lastError,
+        total: sql<number>`count(*)::int`,
       })
       .from(outboxEvents)
       .where(this.buildDlqWhere())
-      .limit(1000);
+      .limit(1);
 
-    return rows.length;
+    if (!Array.isArray(rows) || rows.length === 0) return 0;
+    const first = rows[0] as { total?: number } | undefined;
+    return typeof first?.total === 'number' ? first.total : rows.length;
   }
 
   /**

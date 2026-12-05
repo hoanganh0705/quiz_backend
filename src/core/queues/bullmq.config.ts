@@ -1,4 +1,5 @@
-import type { JobsOptions } from 'bullmq';
+import type { ConnectionOptions, JobsOptions } from 'bullmq';
+import type { RedisConfig } from '@/core/config/redis.config';
 
 /**
  * Shared BullMQ producer configuration.
@@ -44,3 +45,31 @@ export const DEFAULT_BULLMQ_JOB_OPTIONS: JobsOptions = {
   ...DEFAULT_RETRY_POLICY,
   ...DEFAULT_REMOVAL_POLICY,
 };
+
+/**
+ * Build a BullMQ-safe Redis connection option object.
+ *
+ * IMPORTANT: Never pass ioredis `keyPrefix` inside `ConnectionOptions` —
+ * BullMQ Lua scripts construct dynamic keys using `ARGV[1]`, which breaks
+ * under ioredis `keyPrefix`. Use {@link createBullMqPrefix} with BullMQ's
+ * native `prefix` option on `Queue` and `Worker` instead.
+ */
+export function createBullMqConnectionOptions(redis: Pick<RedisConfig, 'url'>): ConnectionOptions {
+  if (!redis.url || redis.url.trim().length === 0) {
+    throw new Error('REDIS_URL is not defined in environment variables');
+  }
+  return {
+    url: redis.url,
+    maxRetriesPerRequest: null,
+  };
+}
+
+/**
+ * Derive BullMQ's native `prefix` option from `redisConfig.keyPrefix`.
+ * BullMQ appends `:` automatically between `prefix` and the queue name,
+ * so trailing colons are stripped (e.g. `dev:` -> `dev:bull`).
+ */
+export function createBullMqPrefix(redis: Pick<RedisConfig, 'keyPrefix'>): string {
+  const normalized = (redis.keyPrefix ?? '').trim().replace(/:+$/, '');
+  return normalized.length > 0 ? `${normalized}:bull` : 'bull';
+}

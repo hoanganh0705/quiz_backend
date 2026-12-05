@@ -44,9 +44,11 @@ function makeDbHandle(
 
   const selectResult: any = {};
   selectResult.select = jest.fn((cols: unknown) => {
-    const hasDlqReason =
-      typeof cols === 'object' && cols !== null && Object.keys(cols).includes('dlqReason');
-    return hasDlqReason ? dlqChain : pendingChain;
+    const isDlqQuery =
+      typeof cols === 'object' &&
+      cols !== null &&
+      (Object.keys(cols).includes('total') || Object.keys(cols).includes('dlqReason'));
+    return isDlqQuery ? dlqChain : pendingChain;
   });
 
   return { db: selectResult, pendingChain, dlqChain };

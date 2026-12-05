@@ -27,11 +27,11 @@ export class UploadFileResponseDto {
   @ApiProperty({ description: 'Reported image format.', example: 'webp' })
   format!: string;
 
-  @ApiProperty({ description: 'Reported width in pixels.', example: 1024 })
-  width!: number;
+  @ApiProperty({ description: 'Reported width in pixels.', example: 1024, required: false })
+  width?: number;
 
-  @ApiProperty({ description: 'Reported height in pixels.', example: 1024 })
-  height!: number;
+  @ApiProperty({ description: 'Reported height in pixels.', example: 1024, required: false })
+  height?: number;
 
   @ApiProperty({ description: 'The purpose that was bound to this asset.', enum: UPLOAD_PURPOSES })
   purpose!: UploadPurposeLiteral;

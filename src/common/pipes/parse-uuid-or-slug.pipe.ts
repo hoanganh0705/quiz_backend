@@ -1,8 +1,7 @@
 import { BadRequestException, Injectable, type PipeTransform } from '@nestjs/common';
 
-const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
-
-const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+import { UUID_PATTERN } from '@/common/utils/id-generator';
+import { DEFAULT_SLUG_PATTERN } from '@/common/utils/slug.util';
 
 /**
  * Pipe that accepts either a UUID or a kebab-case slug and rejects anything
@@ -16,10 +15,10 @@ const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 @Injectable()
 export class ParseUUIDOrSlugPipe implements PipeTransform<string, string> {
   transform(value: string): string {
-    if (UUID_RE.test(value)) {
+    if (UUID_PATTERN.test(value)) {
       return value;
     }
-    if (SLUG_RE.test(value)) {
+    if (DEFAULT_SLUG_PATTERN.test(value)) {
       return value;
     }
     throw new BadRequestException('Path param must be a UUID or a kebab-case slug');
@@ -27,9 +26,9 @@ export class ParseUUIDOrSlugPipe implements PipeTransform<string, string> {
 }
 
 /**
- * Plain helper used by controllers to dispatch on a path param. Kept here so
- * the regex definition lives in a single place.
+ * Plain helper used by controllers to dispatch on a path param. Delegates to
+ * the authoritative `UUID_PATTERN` in `id-generator.ts`.
  */
 export function isUuid(value: string): boolean {
-  return UUID_RE.test(value);
+  return UUID_PATTERN.test(value);
 }

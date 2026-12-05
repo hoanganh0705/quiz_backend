@@ -1,4 +1,4 @@
-import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { v7 as uuidv7 } from 'uuid';
 import {
@@ -6,11 +6,14 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   HeadBucketCommand,
+  HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 import { r2Config, type R2Config } from '@/core/config';
 import {
+  StorageProviderError,
+  type HeadObjectResult,
   type SignedUpload,
   type StoragePort,
   type UploadInput,
@@ -20,11 +23,26 @@ import {
 import { UPLOAD_POLICY } from '../../domain/upload-policy';
 import { R2_S3_CLIENT } from './r2.client';
 
+const isNotFoundS3Error = (err: unknown): boolean => {
+  if (!err || typeof err !== 'object') return false;
+  const candidate = err as {
+    name?: string;
+    Code?: string;
+    $metadata?: { httpStatusCode?: number };
+  };
+  return (
+    candidate.name === 'NotFound' ||
+    candidate.name === 'NoSuchKey' ||
+    candidate.Code === 'NoSuchKey' ||
+    candidate.$metadata?.httpStatusCode === 404
+  );
+};
+
 @Injectable()
 export class R2StorageAdapter implements StoragePort {
   private readonly bucketName: string;
   private readonly publicUrl: string;
-  private readonly endpoint: string;
+  private readonly accountId: string;
 
   constructor(
     @Inject(R2_S3_CLIENT) private readonly s3Client: S3Client,
@@ -32,8 +50,8 @@ export class R2StorageAdapter implements StoragePort {
     @InjectPinoLogger(R2StorageAdapter.name) private readonly logger: PinoLogger,
   ) {
     this.bucketName = this.config.bucketName;
-    this.publicUrl = this.config.publicUrl;
-    this.endpoint = this.config.endpoint;
+    this.publicUrl = this.config.publicUrl.replace(/\/+$/, '');
+    this.accountId = this.config.accountId;
   }
 
   async upload(input: UploadInput): Promise<UploadResult> {
@@ -53,16 +71,12 @@ export class R2StorageAdapter implements StoragePort {
       await this.s3Client.send(command);
 
       const format = input.mime.split('/')[1] ?? 'jpeg';
-      const width = input.purpose === 'avatar' ? 512 : 1600;
-      const height = input.purpose === 'avatar' ? 512 : 900;
 
       return {
         publicId,
         url: this.deriveUrl(publicId, input.purpose),
         bytes: input.bytes,
         format,
-        width,
-        height,
       };
     } catch (err) {
       this.logger.warn({
@@ -71,10 +85,11 @@ export class R2StorageAdapter implements StoragePort {
         purpose: input.purpose,
         error: err instanceof Error ? err.message : String(err),
       });
-      throw new InternalServerErrorException({
-        code: 'UPLOAD_PROVIDER_UNAVAILABLE',
-        message: 'Image upload to the storage provider failed. Please retry.',
-      });
+      throw new StorageProviderError(
+        'UPLOAD_PROVIDER_UNAVAILABLE',
+        'Image upload to the storage provider failed. Please retry.',
+        { cause: err },
+      );
     }
   }
 
@@ -86,11 +101,49 @@ export class R2StorageAdapter implements StoragePort {
       });
       await this.s3Client.send(command);
     } catch (err) {
+      if (isNotFoundS3Error(err)) {
+        return;
+      }
       this.logger.warn({
         event: 'r2_destroy_failed',
         publicId,
         error: err instanceof Error ? err.message : String(err),
       });
+      throw new StorageProviderError(
+        'STORAGE_DELETE_FAILED',
+        `Failed to delete object "${publicId}" from R2.`,
+        { cause: err },
+      );
+    }
+  }
+
+  async headObject(publicId: string): Promise<HeadObjectResult> {
+    try {
+      const response = await this.s3Client.send(
+        new HeadObjectCommand({
+          Bucket: this.bucketName,
+          Key: publicId,
+        }),
+      );
+      return {
+        exists: true,
+        contentType: response.ContentType,
+        contentLength: response.ContentLength,
+      };
+    } catch (err) {
+      if (isNotFoundS3Error(err)) {
+        return { exists: false };
+      }
+      this.logger.warn({
+        event: 'r2_head_object_failed',
+        publicId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw new StorageProviderError(
+        'UPLOAD_PROVIDER_UNAVAILABLE',
+        'Failed to inspect uploaded object in storage.',
+        { cause: err },
+      );
     }
   }
 
@@ -98,13 +151,17 @@ export class R2StorageAdapter implements StoragePort {
     if (publicId.startsWith('http://') || publicId.startsWith('https://')) {
       return publicId;
     }
+    const normalizedKey = publicId.replace(/^\/+/, '');
     if (this.publicUrl) {
-      return `${this.publicUrl}/${publicId}`;
+      return `${this.publicUrl}/${normalizedKey}`;
     }
-    const endpoint = this.endpoint
-      ? this.endpoint.replace(/\/+$/, '')
-      : `https://${this.bucketName}.r2.cloudflarestorage.com`;
-    return `${endpoint}/${this.bucketName}/${publicId}`;
+    if (!this.accountId) {
+      throw new StorageProviderError(
+        'STORAGE_URL_MISCONFIGURED',
+        'R2_PUBLIC_URL or R2_ACCOUNT_ID must be configured to derive storage URLs.',
+      );
+    }
+    return `https://${this.accountId}.r2.cloudflarestorage.com/${this.bucketName}/${normalizedKey}`;
   }
 
   async ping(): Promise<void> {
@@ -126,27 +183,34 @@ export class R2StorageAdapter implements StoragePort {
   async createSignedUpload(input: {
     readonly ownerId: string;
     readonly purpose: UploadPurpose;
+    readonly contentType: string;
+    readonly contentLength: number;
     readonly expiresInSeconds: number;
   }): Promise<SignedUpload> {
     const policy = UPLOAD_POLICY[input.purpose];
     const publicId = `${policy.folder}/${input.ownerId}/${uuidv7()}`;
     const expiresInSeconds = Math.min(Math.max(input.expiresInSeconds, 60), 3600);
-    const timestamp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+    const expiresAtMs = Date.now() + expiresInSeconds * 1000;
 
     try {
       const command = new PutObjectCommand({
         Bucket: this.bucketName,
         Key: publicId,
+        ContentType: input.contentType,
+        ContentLength: input.contentLength,
+        CacheControl: 'public, max-age=31536000, immutable',
       });
       const uploadUrl = await getSignedUrl(this.s3Client, command, {
         expiresIn: expiresInSeconds,
       });
-      const expiresAt = new Date(timestamp * 1000).toISOString();
+      const expiresAt = new Date(expiresAtMs).toISOString();
 
       this.logger.info({
         event: 'r2_signed_upload_issued',
         publicId,
         purpose: input.purpose,
+        contentType: input.contentType,
+        contentLength: input.contentLength,
         expiresAt,
       });
 
@@ -154,10 +218,9 @@ export class R2StorageAdapter implements StoragePort {
         uploadUrl,
         publicId,
         expiresAt,
-        apiKey: '',
-        signature: '',
-        timestamp,
         folder: policy.folder,
+        contentType: input.contentType,
+        contentLength: input.contentLength,
       };
     } catch (error) {
       this.logger.warn({
@@ -165,10 +228,11 @@ export class R2StorageAdapter implements StoragePort {
         purpose: input.purpose,
         message: error instanceof Error ? error.message : String(error),
       });
-      throw new InternalServerErrorException({
-        code: 'UPLOAD_SIGN_FAILED',
-        message: 'Failed to issue a signed upload URL. Please retry.',
-      });
+      throw new StorageProviderError(
+        'UPLOAD_SIGN_FAILED',
+        'Failed to issue a signed upload URL. Please retry.',
+        { cause: error },
+      );
     }
   }
 }

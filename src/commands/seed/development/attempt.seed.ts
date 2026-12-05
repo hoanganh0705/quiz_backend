@@ -1,19 +1,24 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { db, type SeedContext } from '../infrastructure';
+import { eq, inArray } from 'drizzle-orm';
+import {
+  assertUniqueBy,
+  logger,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
 import {
-  quizzes,
-  quizVersions,
-  quizQuestions,
   quizAnswerOptions,
-  quizAttempts,
   quizAttemptAnswers,
-  quizStats,
+  quizAttempts,
+  quizQuestions,
+  quizVersions,
 } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
-import type { SeedSummary } from '../infrastructure/types';
+import { AttemptScoringService } from '@/modules/attempt/domain/attempt-scoring.service';
 
 interface AttemptSeedConfig {
+  attemptId: string;
   username: string;
   quizSlug: string;
   scorePercent: number;
@@ -22,9 +27,10 @@ interface AttemptSeedConfig {
   durationMs: number;
 }
 
-const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
+const ATTEMPT_SEEDS: readonly AttemptSeedConfig[] = [
   // learner_user history (realistic mix of pass/fail/in-progress)
   {
+    attemptId: '80000000-0000-7000-8000-000000000001',
     username: 'learner_user',
     quizSlug: 'javascript-fundamentals',
     scorePercent: 80,
@@ -33,6 +39,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 140_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000002',
     username: 'learner_user',
     quizSlug: 'world-history-chronicles',
     scorePercent: 100,
@@ -41,6 +48,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 180_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000003',
     username: 'learner_user',
     quizSlug: 'algorithms-advanced',
     scorePercent: 33.33,
@@ -49,6 +57,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 240_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000004',
     username: 'learner_user',
     quizSlug: 'modern-science-wonders',
     scorePercent: 80,
@@ -57,6 +66,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 160_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000005',
     username: 'learner_user',
     quizSlug: 'system-design-v2',
     scorePercent: 0,
@@ -67,6 +77,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
 
   // power_user history (flawless master)
   {
+    attemptId: '80000000-0000-7000-8000-000000000006',
     username: 'power_user',
     quizSlug: 'javascript-fundamentals',
     scorePercent: 100,
@@ -75,6 +86,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 85_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000007',
     username: 'power_user',
     quizSlug: 'system-design-v2',
     scorePercent: 100,
@@ -83,6 +95,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 120_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000008',
     username: 'power_user',
     quizSlug: 'algorithms-advanced',
     scorePercent: 100,
@@ -91,6 +104,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 110_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000009',
     username: 'power_user',
     quizSlug: 'world-history-chronicles',
     scorePercent: 100,
@@ -99,6 +113,7 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
     durationMs: 95_000,
   },
   {
+    attemptId: '80000000-0000-7000-8000-000000000010',
     username: 'power_user',
     quizSlug: 'world-geography-explorer',
     scorePercent: 100,
@@ -108,28 +123,38 @@ const ATTEMPT_SEEDS: AttemptSeedConfig[] = [
   },
 ];
 
-export const runAttemptSeed = async (): Promise<SeedSummary[]> => {
-  const now = Date.now();
-  let insertedAttempts = 0;
-  let insertedAnswers = 0;
+export const createAttemptDomain = (): SeedDomain => ({
+  domain: 'quiz_attempts',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
+    assertUniqueBy(ATTEMPT_SEEDS, (seed) => seed.attemptId, 'attemptId');
 
-  await db.transaction(async (tx) => {
+    const now = new Date(ctx.nowIso).getTime();
     const lookup = new SeedLookup(tx);
-    const affectedQuizIds = new Set<string>();
+
+    let insertedAttempts = 0;
+    let skippedAttempts = 0;
+    let insertedAnswers = 0;
+    let skippedAnswers = 0;
 
     for (const config of ATTEMPT_SEEDS) {
       const userId = await lookup.userIdByUsername(config.username);
-      const quizId = await lookup.quizIdBySlug(config.quizSlug);
       const quizVersionId = await lookup.publishedVersionIdByQuizSlug(config.quizSlug);
 
-      if (!quizId || !quizVersionId) {
+      if (!quizVersionId) {
         logger.warn(`Attempt seed: quiz "${config.quizSlug}" published version not found.`);
+        skippedAttempts += 1;
         continue;
       }
 
-      affectedQuizIds.add(quizId);
+      const [versionMeta] = await tx
+        .select({
+          passingScorePercent: quizVersions.passingScorePercent,
+          rewardXp: quizVersions.rewardXp,
+        })
+        .from(quizVersions)
+        .where(eq(quizVersions.quizVersionId, quizVersionId))
+        .limit(1);
 
-      // Get questions for this version
       const questions = await tx
         .select({
           questionId: quizQuestions.questionId,
@@ -139,7 +164,10 @@ export const runAttemptSeed = async (): Promise<SeedSummary[]> => {
         .where(eq(quizQuestions.quizVersionId, quizVersionId))
         .orderBy(quizQuestions.position);
 
-      if (questions.length === 0) continue;
+      if (!versionMeta || questions.length === 0) {
+        skippedAttempts += 1;
+        continue;
+      }
 
       const totalQuestions = questions.length;
       const targetCorrectCount =
@@ -155,115 +183,127 @@ export const runAttemptSeed = async (): Promise<SeedSummary[]> => {
           ? new Date(now - config.daysAgo * 86_400_000).toISOString()
           : null;
 
-      const [attempt] = await tx
+      const xpEarned =
+        config.status === 'completed'
+          ? AttemptScoringService.calculateXpEarned(
+              String(config.scorePercent),
+              versionMeta.passingScorePercent,
+              versionMeta.rewardXp,
+            )
+          : 0;
+
+      const inserted = await tx
         .insert(quizAttempts)
         .values({
+          attemptId: config.attemptId,
           userId,
           quizVersionId,
           contextType: 'solo',
           status: config.status,
-          scorePercent:
-            config.status === 'completed' ? String(config.scorePercent) : null,
+          scorePercent: config.status === 'completed' ? String(config.scorePercent) : null,
           correctCount: config.status === 'completed' ? targetCorrectCount : null,
           startedAt,
           finishedAt,
-          timeTakenMs: config.durationMs,
-          xpEarned:
-            config.status === 'completed'
-              ? Math.round(config.scorePercent)
-              : 0,
+          timeTakenMs: config.status === 'completed' ? config.durationMs : null,
+          xpEarned,
           createdAt: startedAt,
           updatedAt: finishedAt ?? startedAt,
         })
+        .onConflictDoNothing({ target: quizAttempts.attemptId })
         .returning({ attemptId: quizAttempts.attemptId });
 
-      insertedAttempts++;
+      if (inserted.length === 0) {
+        skippedAttempts += 1;
+        continue;
+      }
 
-      // Populate answers
+      insertedAttempts += 1;
+
+      const questionIds = questions.map((q) => q.questionId);
+      const allOptions = await tx
+        .select({
+          questionId: quizAnswerOptions.questionId,
+          optionId: quizAnswerOptions.optionId,
+          isCorrect: quizAnswerOptions.isCorrect,
+        })
+        .from(quizAnswerOptions)
+        .where(inArray(quizAnswerOptions.questionId, questionIds));
+
+      const optionsByQuestion = new Map<string, Array<{ optionId: string; isCorrect: boolean }>>();
+      for (const opt of allOptions) {
+        const list = optionsByQuestion.get(opt.questionId) ?? [];
+        list.push({ optionId: opt.optionId, isCorrect: opt.isCorrect });
+        optionsByQuestion.set(opt.questionId, list);
+      }
+
       const numQuestionsToAnswer =
-        config.status === 'completed'
-          ? totalQuestions
-          : Math.min(2, totalQuestions);
+        config.status === 'completed' ? totalQuestions : Math.min(2, totalQuestions);
 
       let correctAssigned = 0;
+      const answerRows: Array<{
+        attemptId: string;
+        questionId: string;
+        selectedOptionId: string;
+        answeredAt: string;
+        timeTakenMs: number;
+      }> = [];
 
-      for (let i = 0; i < numQuestionsToAnswer; i++) {
+      for (let i = 0; i < numQuestionsToAnswer; i += 1) {
         const q = questions[i];
-        const options = await tx
-          .select({
-            optionId: quizAnswerOptions.optionId,
-            isCorrect: quizAnswerOptions.isCorrect,
-          })
-          .from(quizAnswerOptions)
-          .where(eq(quizAnswerOptions.questionId, q.questionId));
-
+        const options = optionsByQuestion.get(q.questionId) ?? [];
         if (options.length === 0) continue;
 
-        let selectedOptionId: string | null = null;
+        let selectedOptionId: string;
         if (correctAssigned < targetCorrectCount) {
           const correctOpt = options.find((o) => o.isCorrect);
           selectedOptionId = correctOpt ? correctOpt.optionId : options[0].optionId;
-          correctAssigned++;
+          correctAssigned += 1;
         } else {
           const wrongOpt = options.find((o) => !o.isCorrect);
           selectedOptionId = wrongOpt ? wrongOpt.optionId : options[0].optionId;
         }
 
-        const answerTime = new Date(
-          new Date(startedAt).getTime() + (i + 1) * 20_000,
-        ).toISOString();
+        const answerTime = new Date(new Date(startedAt).getTime() + (i + 1) * 20_000).toISOString();
 
-        await tx.insert(quizAttemptAnswers).values({
-          attemptId: attempt.attemptId,
+        answerRows.push({
+          attemptId: config.attemptId,
           questionId: q.questionId,
           selectedOptionId,
           answeredAt: answerTime,
           timeTakenMs: 20_000,
         });
+      }
 
-        insertedAnswers++;
+      if (answerRows.length > 0) {
+        const insertedAnswerRows = await tx
+          .insert(quizAttemptAnswers)
+          .values(answerRows)
+          .onConflictDoNothing({
+            target: [quizAttemptAnswers.attemptId, quizAttemptAnswers.questionId],
+          })
+          .returning({ attemptAnswerId: quizAttemptAnswers.attemptAnswerId });
+        insertedAnswers += insertedAnswerRows.length;
+        skippedAnswers += answerRows.length - insertedAnswerRows.length;
       }
     }
 
-    // Update quiz_stats for each affected quiz
-    for (const quizId of affectedQuizIds) {
-      await tx
-        .insert(quizStats)
-        .values({
-          quizId,
-          totalAttempts: 5,
-          totalPlayers: 3,
-          avgScorePercent: '85.50',
-          avgRating: '4.80',
-          ratingCount: 3,
-          bookmarkCount: 2,
-          completionRate: '92.00',
-          popularityScore: '78.5000',
-          trendingScore: '88.0000',
-          lastAttemptAt: new Date().toISOString(),
-          lastCalculatedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        })
-        .onConflictDoUpdate({
-          target: quizStats.quizId,
-          set: {
-            totalAttempts: 5,
-            totalPlayers: 3,
-            avgScorePercent: '85.50',
-            completionRate: '92.00',
-            lastAttemptAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-          },
-        });
-    }
-
     logger.info(
-      `Seeded quiz attempts (attempts: ${insertedAttempts}, answers: ${insertedAnswers})`,
+      `Seeded quiz attempts (inserted=${insertedAttempts}, skipped=${skippedAttempts}, answers=${insertedAnswers})`,
     );
-  });
 
-  return [
-    { domain: 'quiz_attempts', inserted: insertedAttempts, updated: 0, skipped: 0 },
-    { domain: 'quiz_attempt_answers', inserted: insertedAnswers, updated: 0, skipped: 0 },
-  ];
-};
+    return [
+      {
+        domain: 'quiz_attempts',
+        inserted: insertedAttempts,
+        updated: 0,
+        skipped: skippedAttempts,
+      },
+      {
+        domain: 'quiz_attempt_answers',
+        inserted: insertedAnswers,
+        updated: 0,
+        skipped: skippedAnswers,
+      },
+    ];
+  },
+});

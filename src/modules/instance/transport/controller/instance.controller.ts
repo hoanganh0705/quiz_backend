@@ -23,7 +23,7 @@ import {
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Transactional } from '@/common/interceptors/transactional.interceptor';
 import { ProblemDetailDto, ErrorResponseExamples } from '@/common/swagger/swagger-schemas';
-import { decodeInstancePlayerCursor, decodeLeaderboardCursor } from '@/common/utils/cursor.util';
+import { decodeInstancePlayerCursor, decodeLeaderboardCursor } from '../utils/instance-cursor.util';
 import { type JwtPayload } from '@/common/guards/jwt.guard';
 import { AUTH_SECURITY_NAME } from '@/core/swagger/swagger.config';
 import { InstanceApplicationService } from '../../application/instance.application.service';

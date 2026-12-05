@@ -7,6 +7,7 @@ import { EmailService } from './email.service';
 import { EMAIL_QUEUE_NAME, EMAIL_QUEUE_TOKENS } from './email.constants';
 import { redisConfig, emailConfig } from '@/core/config';
 import type { RedisConfig, EmailConfig } from '@/core/config';
+import { createBullMqConnectionOptions, createBullMqPrefix } from '@/core/queues/bullmq.config';
 import { VerificationEmailHandler } from './handlers/verification.handler';
 import { PasswordResetEmailHandler } from './handlers/password-reset.handler';
 import { PaymentReceiptEmailHandler } from './handlers/payment-receipt.handler';
@@ -18,22 +19,16 @@ import { EmailResilienceRunner } from './resilience/email-resilience.runner';
     {
       provide: EMAIL_QUEUE_TOKENS.CONNECTION,
       inject: [redisConfig.KEY],
-      useFactory: (redis: RedisConfig): ConnectionOptions => {
-        if (!redis.url) {
-          throw new Error('REDIS_URL is not defined in environment variables');
-        }
-        const connection: ConnectionOptions = { url: redis.url };
-        if (redis.keyPrefix && redis.keyPrefix.length > 0) {
-          connection.keyPrefix = redis.keyPrefix;
-        }
-        return connection;
-      },
+      useFactory: (redis: RedisConfig): ConnectionOptions => createBullMqConnectionOptions(redis),
     },
     {
       provide: EMAIL_QUEUE_TOKENS.QUEUE,
-      inject: [EMAIL_QUEUE_TOKENS.CONNECTION],
-      useFactory: (connection: ConnectionOptions): Queue => {
-        return new Queue(EMAIL_QUEUE_NAME, { connection });
+      inject: [EMAIL_QUEUE_TOKENS.CONNECTION, redisConfig.KEY],
+      useFactory: (connection: ConnectionOptions, redis: RedisConfig): Queue => {
+        return new Queue(EMAIL_QUEUE_NAME, {
+          connection,
+          prefix: createBullMqPrefix(redis),
+        });
       },
     },
     {

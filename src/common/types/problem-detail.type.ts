@@ -42,6 +42,7 @@ export const RFC7807_TYPE_URIS: Record<number, string> = {
   403: 'https://api.quiz.local/problems/forbidden',
   404: 'https://api.quiz.local/problems/not-found',
   409: 'https://api.quiz.local/problems/conflict',
+  413: 'https://api.quiz.local/problems/payload-too-large',
   422: 'https://api.quiz.local/problems/unprocessable-entity',
   423: 'https://api.quiz.local/problems/locked',
   429: 'https://api.quiz.local/problems/too-many-requests',

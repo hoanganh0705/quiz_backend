@@ -1,12 +1,14 @@
 import { and, inArray, isNull, or, sql } from 'drizzle-orm';
-import { db, type SeedTx, type SeedContext, recorder } from '../infrastructure';
 import {
   assertUniqueBy,
   normalizeCategorySeeds,
-  normalizeSlug,
-  trimText,
-} from '../infrastructure/utils';
-import type { NormalizedCategorySeed, RawCategorySeed, SeedDomain, SeedSummary } from '../infrastructure/types';
+  recorder,
+  type RawCategorySeed,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { categories } from '@/core/database/schema';
 
 const CATEGORY_SEEDS: readonly RawCategorySeed[] = [
@@ -52,7 +54,7 @@ export { CATEGORY_SEEDS };
 
 export const createCategoriesDomain = (): SeedDomain => ({
   domain: 'categories',
-  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary> => {
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const seeds = normalizeCategorySeeds(CATEGORY_SEEDS);
 
     assertUniqueBy(seeds, (seed) => seed.slug, 'category slug');
@@ -90,9 +92,6 @@ export const createCategoriesDomain = (): SeedDomain => ({
       }
     }
 
-    // Always return rows to populate the SEED_RECORD with IDs and timestamps.
-    // Using COALESCE in the setWhere means "no update needed" rows are still
-    // returned (the condition evaluates to true via COALESCE).
     const touchedRows = await tx
       .insert(categories)
       .values(
@@ -113,7 +112,6 @@ export const createCategoriesDomain = (): SeedDomain => ({
           imageUrl: sql`excluded.image_url`,
           updatedAt: ctx.nowIso,
         },
-        // Always evaluate to true so RETURNING includes all rows (inserted and updated).
         setWhere: sql`true`,
       })
       .returning({
@@ -154,16 +152,13 @@ export const createCategoriesDomain = (): SeedDomain => ({
       });
     }
 
-    return {
-      domain: 'categories',
-      inserted: insertedCount,
-      updated: updatedCount,
-      skipped: 0,
-    };
+    return [
+      {
+        domain: 'categories',
+        inserted: insertedCount,
+        updated: updatedCount,
+        skipped: 0,
+      },
+    ];
   },
 });
-
-export const runCategoriesSeed = async (): Promise<SeedSummary> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  return db.transaction(async (tx) => createCategoriesDomain().run(tx, ctx));
-};

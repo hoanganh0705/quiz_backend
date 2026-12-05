@@ -1,7 +1,14 @@
 import { and, inArray, isNull, or, sql } from 'drizzle-orm';
-import { db, type SeedTx, type SeedContext, recorder } from '../infrastructure';
-import { assertUniqueBy, normalizeSlug, normalizeTagSeeds } from '../infrastructure/utils';
-import type { NormalizedTagSeed, RawTagSeed, SeedDomain, SeedSummary } from '../infrastructure/types';
+import {
+  assertUniqueBy,
+  normalizeTagSeeds,
+  recorder,
+  type RawTagSeed,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { tags } from '@/core/database/schema';
 
 const TAG_SEEDS: readonly RawTagSeed[] = [
@@ -19,7 +26,7 @@ export { TAG_SEEDS };
 
 export const createTagsDomain = (): SeedDomain => ({
   domain: 'tags',
-  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary> => {
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const seeds = normalizeTagSeeds(TAG_SEEDS);
 
     assertUniqueBy(seeds, (seed) => seed.slug, 'tag slug');
@@ -55,9 +62,6 @@ export const createTagsDomain = (): SeedDomain => ({
       }
     }
 
-    // Always return rows to populate the SEED_RECORD with IDs and timestamps.
-    // Using COALESCE in the setWhere means "no update needed" rows are still
-    // returned (the condition evaluates to true via COALESCE).
     const touchedRows = await tx
       .insert(tags)
       .values(
@@ -74,7 +78,6 @@ export const createTagsDomain = (): SeedDomain => ({
           name: sql`excluded.name`,
           updatedAt: ctx.nowIso,
         },
-        // Always evaluate to true so RETURNING includes all rows (inserted or updated).
         setWhere: sql`true`,
       })
       .returning({
@@ -110,16 +113,13 @@ export const createTagsDomain = (): SeedDomain => ({
       });
     }
 
-    return {
-      domain: 'tags',
-      inserted: insertedCount,
-      updated: updatedCount,
-      skipped: 0,
-    };
+    return [
+      {
+        domain: 'tags',
+        inserted: insertedCount,
+        updated: updatedCount,
+        skipped: 0,
+      },
+    ];
   },
 });
-
-export const runTagsSeed = async (): Promise<SeedSummary> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  return db.transaction(async (tx) => createTagsDomain().run(tx, ctx));
-};

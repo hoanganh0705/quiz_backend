@@ -29,8 +29,8 @@ RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 # Stage 2: Production Dependencies (prod-deps)
 # ------------------------------------------------------------------------------
 # Installs strictly production dependencies. Using --no-optional prevents
-# optional peer dependencies (notably TypeScript from @nestjs/swagger and
-# @nestjs/graphql) from being pulled into production node_modules, saving 24 MB.
+# optional peer dependencies (notably TypeScript from @nestjs/swagger)
+# from being pulled into production node_modules, saving 24 MB.
 # Mounts pnpm's actual default store directory for persistent BuildKit caching.
 FROM base AS prod-deps
 WORKDIR /app

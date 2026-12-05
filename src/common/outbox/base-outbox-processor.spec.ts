@@ -252,13 +252,12 @@ describe('BaseOutboxProcessor — DLQ discipline', () => {
 });
 
 describe('BaseOutboxProcessor — DLQ monitor', () => {
-  it('counts DLQ rows by aggregate type', async () => {
+  it('counts DLQ rows by aggregate type via SQL count(*)', async () => {
     const processor = new TestProcessor();
-    const rows = [{ eventId: 'p-1' }, { eventId: 'p-2' }];
     const chain: any = {
       from: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
-      limit: jest.fn().mockResolvedValue(rows),
+      limit: jest.fn().mockResolvedValue([{ total: 2 }]),
     };
     const db = { select: jest.fn().mockReturnValue(chain) } as unknown as DrizzleDB;
 
@@ -272,13 +271,41 @@ describe('BaseOutboxProcessor — DLQ monitor', () => {
     const chain: any = {
       from: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
-      limit: jest.fn().mockResolvedValue([]),
+      limit: jest.fn().mockResolvedValue([{ total: 0 }]),
     };
     const db = { select: jest.fn().mockReturnValue(chain) } as unknown as DrizzleDB;
 
     const count = await processor.runMonitorDeadLetterQueue(db);
 
     expect(count).toBe(0);
+  });
+});
+
+describe('BaseOutboxProcessor — transactional claim lease', () => {
+  it('claims pending rows inside db.transaction() and bumps nextAttemptAt lease', async () => {
+    const processor = new TestProcessor();
+    const txUpdate = makeUpdateChain();
+    const txSelect = makePendingChain([baseRow]);
+    const outerUpdate = makeUpdateChain();
+
+    const db = {
+      transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) =>
+        fn({
+          select: jest.fn().mockReturnValue(txSelect),
+          update: jest.fn().mockReturnValue(txUpdate.chain),
+        }),
+      ),
+      update: jest.fn().mockReturnValue(outerUpdate.chain),
+    } as unknown as DrizzleDB;
+
+    const result = await processor.runProcessPendingEvents(db);
+
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(txSelect.for).toHaveBeenCalledWith('update', { skipLocked: true });
+    expect(txUpdate.calls).toHaveLength(1);
+    expect(txUpdate.calls[0].setValues.nextAttemptAt).toBeDefined();
+    expect(result.processed).toBe(1);
+    expect(outerUpdate.calls).toHaveLength(1);
   });
 });
 

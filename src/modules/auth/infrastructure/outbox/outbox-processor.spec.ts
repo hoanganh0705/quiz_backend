@@ -166,8 +166,8 @@ describe('OutboxProcessorService (auth) — DLQ monitor', () => {
   });
 });
 
-describe('OutboxProcessorService (auth) — transaction per-row', () => {
-  it('does not wrap runProcessPendingEvents in a transaction', async () => {
+describe('OutboxProcessorService (auth) — transactional claim lease', () => {
+  it('uses a single short claim transaction for FOR UPDATE SKIP LOCKED without wrapping dispatch', async () => {
     const db = makeDb([baseRow]).db;
     const transactionSpy = jest.spyOn(db, 'transaction');
 
@@ -177,6 +177,6 @@ describe('OutboxProcessorService (auth) — transaction per-row', () => {
 
     await processor.processPendingEvents();
 
-    expect(transactionSpy).not.toHaveBeenCalled();
+    expect(transactionSpy).toHaveBeenCalledTimes(1);
   });
 });
