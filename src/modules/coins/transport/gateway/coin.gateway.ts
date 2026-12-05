@@ -24,6 +24,7 @@ const USER_ROOM_PREFIX = 'user:';
 
 const WIRE_EVENT_BALANCE_CHANGED = 'coin:balance_changed' as const;
 const WIRE_EVENT_TRANSACTION_RECORDED = 'coin:transaction_recorded' as const;
+const WIRE_EVENT_PAYMENT_ORDER_UPDATED = 'payment:order_updated' as const;
 
 @WebSocketGateway({
   namespace: NAMESPACE,
@@ -138,6 +139,29 @@ export class CoinGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
       userId: event.userId,
       room,
       wireEventName: eventName,
+    });
+  }
+
+  pushPaymentOrderUpdated(payload: {
+    userId: string;
+    orderId: string;
+    status: string;
+    amountMinor: number;
+    currency: string;
+    coinsCredited?: number;
+    newBalance?: number;
+    timestamp: string;
+  }): void {
+    const room = `${USER_ROOM_PREFIX}${payload.userId}`;
+    this.server.to(room).emit(WIRE_EVENT_PAYMENT_ORDER_UPDATED, payload);
+
+    this.logger.debug({
+      event: 'payment_order_updated_pushed_to_user',
+      orderId: payload.orderId,
+      status: payload.status,
+      userId: payload.userId,
+      room,
+      wireEventName: WIRE_EVENT_PAYMENT_ORDER_UPDATED,
     });
   }
 

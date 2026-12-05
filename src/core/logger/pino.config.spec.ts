@@ -55,6 +55,22 @@ describe('pino.config redaction paths', () => {
     expect(paths).toEqual(expect.arrayContaining(['responseTime.res.req.cookies.*']));
   });
 
+  it('redacts payment provider API keys, client IDs, checksum keys, and webhook signatures', () => {
+    const paths = getRedactPaths();
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        'req.headers["x-api-key"]',
+        'req.headers["x-client-id"]',
+        'req.headers["stripe-signature"]',
+        'req.body.apiKey',
+        'req.body.checksumKey',
+        'req.body.signature',
+        'responseTime.res.req.headers["x-api-key"]',
+        'responseTime.res.req.headers["x-client-id"]',
+      ]),
+    );
+  });
+
   it('uses [REDACTED] as the censor token', () => {
     const config = createPinoHttpConfig(makeConfigService());
     const redact = config.pinoHttp.redact;

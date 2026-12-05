@@ -29,6 +29,13 @@
       "when": 1796124602106,
       "tag": "0003_romantic_fantastic_four",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796299587484,
+      "tag": "0004_chubby_puma",
+      "breakpoints": true
     }
   ]
 }

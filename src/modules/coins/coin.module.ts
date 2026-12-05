@@ -100,6 +100,7 @@ import { USER_DOMAIN_EVENT_BUS } from '@/modules/user/domain/events/user-domain-
     COIN_REPOSITORY_PORT,
     COIN_DOMAIN_EVENT_BUS,
     CoinRefundService,
+    CoinGateway,
   ],
 })
 export class CoinModule {}

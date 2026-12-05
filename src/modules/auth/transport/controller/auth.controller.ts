@@ -298,7 +298,11 @@ export class AuthController {
   @ApiBadRequest()
   @ApiTooManyRequests()
   @ApiInternalError()
-  async login(@Body() loginDto: LoginDto, @RequestContext() context: AuthRequestContext) {
+  async login(
+    @Body() loginDto: LoginDto,
+    @RequestContext() context: AuthRequestContext,
+    @RefreshToken() existingRefreshToken: string | null = null,
+  ) {
     const command: LoginCommand = {
       email: loginDto.email,
       password: loginDto.password,
@@ -306,6 +310,9 @@ export class AuthController {
     };
 
     const loginResult = await this.authApplicationService.login(command, context.session);
+    if (existingRefreshToken) {
+      await this.authApplicationService.logout(existingRefreshToken).catch(() => undefined);
+    }
     context.setRefreshToken(loginResult.refreshToken, loginResult.rememberMe);
     return this.presenter.login(loginResult.response);
   }
@@ -332,9 +339,13 @@ export class AuthController {
   async googleLogin(
     @Body() googleLoginDto: GoogleLoginDto,
     @RequestContext() context: AuthRequestContext,
+    @RefreshToken() existingRefreshToken: string | null = null,
   ) {
     const loginResult: { response: LoginResponseDto; refreshToken: string; sessionId: string } =
       await this.authApplicationService.googleLogin(googleLoginDto.idToken, context.session);
+    if (existingRefreshToken) {
+      await this.authApplicationService.logout(existingRefreshToken).catch(() => undefined);
+    }
     context.setRefreshToken(loginResult.refreshToken);
     return this.presenter.googleLogin(loginResult.response);
   }

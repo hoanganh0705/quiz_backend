@@ -1,4 +1,5 @@
 import type { CoinReason } from '../types/coin.types';
+import type { CoinReferenceType } from '../ports/coin-repository.port';
 
 export interface CoinBalanceChangedEvent {
   readonly eventType: 'coin.balance_changed';
@@ -6,17 +7,7 @@ export interface CoinBalanceChangedEvent {
   readonly delta: number;
   readonly reason: CoinReason;
   readonly newBalance: number;
-  readonly referenceType:
-    | 'attempt'
-    | 'daily_challenge'
-    | 'streak'
-    | 'badge'
-    | 'tournament'
-    | 'tip'
-    | 'flair'
-    | 'suppress'
-    | 'admin'
-    | null;
+  readonly referenceType: CoinReferenceType | null;
   readonly referenceId: string | null;
   readonly timestamp: Date;
 }
@@ -28,17 +19,7 @@ export interface CoinTransactionRecordedEvent {
   readonly reason: CoinReason;
   readonly amount: number;
   readonly balanceAfter: number;
-  readonly referenceType:
-    | 'attempt'
-    | 'daily_challenge'
-    | 'streak'
-    | 'badge'
-    | 'tournament'
-    | 'tip'
-    | 'flair'
-    | 'suppress'
-    | 'admin'
-    | null;
+  readonly referenceType: CoinReferenceType | null;
   readonly referenceId: string | null;
   readonly timestamp: Date;
 }
@@ -52,17 +33,7 @@ export interface CoinRefundedEvent {
   readonly refundAmount: number;
   readonly balanceAfter: number;
   readonly refundReason: string;
-  readonly referenceType:
-    | 'attempt'
-    | 'daily_challenge'
-    | 'streak'
-    | 'badge'
-    | 'tournament'
-    | 'tip'
-    | 'flair'
-    | 'suppress'
-    | 'admin'
-    | null;
+  readonly referenceType: CoinReferenceType | null;
   readonly referenceId: string | null;
   readonly timestamp: Date;
 }

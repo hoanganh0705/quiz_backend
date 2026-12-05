@@ -168,4 +168,32 @@ describe('MetricsRegistry', () => {
       /quiz_http_log_volume_total\{method="GET",path="\/health",status="200"\} 1/,
     );
   });
+
+  it('records payment counters, audit drift gauge, and gateway latency histogram', () => {
+    const registry = makeRegistry();
+    registry.incPaymentCounter('ordersCreated', { provider: 'payos', product_type: 'coin_pack' });
+    registry.incPaymentCounter('fulfillmentFailed', { order_type: 'coin_pack' });
+    registry.incPaymentCounter('requiresReview', { reason: 'amount_mismatch' });
+    registry.incPaymentCounter('webhookInvalidSig', { provider: 'payos' });
+    registry.incPaymentCounter('reconciliationRecovered', { provider: 'payos' });
+    registry.setPaymentAuditDrift('missing_coin_ledger', 0);
+    registry.observePaymentGatewayLatency(
+      { provider: 'payos', operation: 'create_checkout', outcome: 'ok' },
+      0.42,
+    );
+
+    const output = registry.render();
+    expect(output).toContain(
+      'quiz_payment_orders_created_total{product_type="coin_pack",provider="payos"} 1',
+    );
+    expect(output).toContain('quiz_payment_fulfillment_failed_total{order_type="coin_pack"} 1');
+    expect(output).toContain('quiz_payment_requires_review_total{reason="amount_mismatch"} 1');
+    expect(output).toContain('quiz_payment_webhook_invalid_sig_total{provider="payos"} 1');
+    expect(output).toContain('quiz_payment_reconciliation_recovered_total{provider="payos"} 1');
+    expect(output).toContain('quiz_payment_audit_drift_total{kind="missing_coin_ledger"} 0');
+    expect(output).toContain('# TYPE quiz_payment_gateway_latency_seconds histogram');
+    expect(output).toMatch(
+      /quiz_payment_gateway_latency_seconds_count\{operation="create_checkout",outcome="ok",provider="payos"\} 1/,
+    );
+  });
 });

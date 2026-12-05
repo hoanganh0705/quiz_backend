@@ -37,7 +37,8 @@ export type CoinReferenceType =
   | 'tip'
   | 'flair'
   | 'suppress'
-  | 'admin';
+  | 'admin'
+  | 'payment_order';
 
 export interface ApplyDeltaParams {
   userId: string;

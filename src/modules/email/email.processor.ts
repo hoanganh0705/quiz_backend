@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Job, Worker, type ConnectionOptions } from 'bullmq';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { emailConfig, type EmailConfig } from '@/core/config';
@@ -7,6 +7,7 @@ import { SendPasswordResetEmailJobData, SendVerificationEmailJobData } from './e
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
 import type { EmailJobHandler } from './handlers/email-job.handler';
 import { PasswordResetEmailHandler } from './handlers/password-reset.handler';
+import { PaymentReceiptEmailHandler } from './handlers/payment-receipt.handler';
 import { VerificationEmailHandler } from './handlers/verification.handler';
 
 const EMAIL_JOB_NAME_PATTERN = /^[A-Za-z0-9_:.]+$/;
@@ -24,9 +25,12 @@ export class EmailProcessor implements OnModuleInit, OnModuleDestroy {
     verificationHandler: VerificationEmailHandler,
     passwordResetHandler: PasswordResetEmailHandler,
     @InjectPinoLogger(EmailProcessor.name) private readonly logger: PinoLogger,
+    @Optional() paymentReceiptHandler?: PaymentReceiptEmailHandler,
   ) {
     this.concurrency = this.email.queueConcurrency;
-    this.handlers = [verificationHandler, passwordResetHandler];
+    this.handlers = paymentReceiptHandler
+      ? [verificationHandler, passwordResetHandler, paymentReceiptHandler]
+      : [verificationHandler, passwordResetHandler];
   }
 
   onModuleInit(): void {

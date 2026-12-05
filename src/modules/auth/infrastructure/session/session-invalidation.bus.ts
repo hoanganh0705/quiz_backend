@@ -45,7 +45,7 @@ import { sessionsConfig, type SessionsConfig } from '@/core/config';
  * database. Five minutes is generous; the database is the source
  * of truth past that point.
  */
-const SESSION_INVALIDATION_TTL_MS = 5 * 60 * 1000;
+const SESSION_INVALIDATION_TTL_MS = 15 * 60 * 1000;
 const SESSION_INVALIDATION_TTL_SECONDS = Math.ceil(SESSION_INVALIDATION_TTL_MS / 1000);
 const SESSION_INVALIDATION_REPLAY_LIMIT = 100;
 

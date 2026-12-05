@@ -23,6 +23,7 @@ export type DbHistogramLabels = { operation: string };
 
 const HTTP_BUCKETS_SECONDS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10];
 const DB_BUCKETS_SECONDS = [0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5];
+const PAYMENT_GATEWAY_BUCKETS_SECONDS = [0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10];
 
 @Injectable()
 export class MetricsRegistry implements OnModuleInit {
@@ -156,6 +157,71 @@ export class MetricsRegistry implements OnModuleInit {
     labelKeys: ['path', 'method', 'status'],
     values: new Map(),
   };
+  readonly paymentOrdersCreated: Metric = {
+    name: 'quiz_payment_orders_created_total',
+    type: 'counter',
+    help: 'Number of payment orders created',
+    labelKeys: ['provider', 'product_type'],
+    values: new Map(),
+  };
+  readonly paymentWebhooksReceived: Metric = {
+    name: 'quiz_payment_webhooks_received_total',
+    type: 'counter',
+    help: 'Number of payment webhooks received by outcome',
+    labelKeys: ['provider', 'outcome'],
+    values: new Map(),
+  };
+  readonly paymentWebhookInvalidSig: Metric = {
+    name: 'quiz_payment_webhook_invalid_sig_total',
+    type: 'counter',
+    help: 'Number of payment webhooks rejected due to invalid cryptographic signature',
+    labelKeys: ['provider'],
+    values: new Map(),
+  };
+  readonly paymentFulfillmentFailed: Metric = {
+    name: 'quiz_payment_fulfillment_failed_total',
+    type: 'counter',
+    help: 'Number of paid orders whose fulfillment failed inside savepoint',
+    labelKeys: ['order_type'],
+    values: new Map(),
+  };
+  readonly paymentRequiresReview: Metric = {
+    name: 'quiz_payment_requires_review_total',
+    type: 'counter',
+    help: 'Number of payment orders routed to manual ops review (amount mismatch / late transfer)',
+    labelKeys: ['reason'],
+    values: new Map(),
+  };
+  readonly paymentReconciliationRecovered: Metric = {
+    name: 'quiz_payment_reconciliation_recovered_total',
+    type: 'counter',
+    help: 'Number of missed webhooks auto-healed by payment reconciliation',
+    labelKeys: ['provider'],
+    values: new Map(),
+  };
+  readonly paymentRefundsTotal: Metric = {
+    name: 'quiz_payment_refunds_total',
+    type: 'counter',
+    help: 'Number of payment refunds initiated or completed',
+    labelKeys: ['outcome'],
+    values: new Map(),
+  };
+  readonly paymentAuditDrift: Metric = {
+    name: 'quiz_payment_audit_drift_total',
+    type: 'gauge',
+    help: 'Number of payment-to-coin or refund-sum parity drifts detected in latest audit',
+    labelKeys: ['kind'],
+    values: new Map(),
+  };
+  readonly paymentGatewayLatency: Metric = {
+    name: 'quiz_payment_gateway_latency_seconds',
+    type: 'histogram',
+    help: 'External payment gateway HTTP request duration in seconds',
+    labelKeys: ['provider', 'operation', 'outcome'],
+    values: new Map(),
+    buckets: PAYMENT_GATEWAY_BUCKETS_SECONDS,
+    sum: 0,
+  };
 
   private readonly allMetrics: Metric[];
 
@@ -182,6 +248,15 @@ export class MetricsRegistry implements OnModuleInit {
       this.cacheMiss,
       this.wsThrottlerRejections,
       this.httpLogVolume,
+      this.paymentOrdersCreated,
+      this.paymentWebhooksReceived,
+      this.paymentWebhookInvalidSig,
+      this.paymentFulfillmentFailed,
+      this.paymentRequiresReview,
+      this.paymentReconciliationRecovered,
+      this.paymentRefundsTotal,
+      this.paymentAuditDrift,
+      this.paymentGatewayLatency,
     ];
   }
 
@@ -258,6 +333,41 @@ export class MetricsRegistry implements OnModuleInit {
       labelKey,
       (this.authRateLimiterFailOpen.values.get(labelKey) ?? 0) + 1,
     );
+  }
+
+  incPaymentCounter(
+    metric:
+      | 'ordersCreated'
+      | 'webhooksReceived'
+      | 'webhookInvalidSig'
+      | 'fulfillmentFailed'
+      | 'requiresReview'
+      | 'reconciliationRecovered'
+      | 'refundsTotal',
+    labels: Record<string, string>,
+  ): void {
+    const target = {
+      ordersCreated: this.paymentOrdersCreated,
+      webhooksReceived: this.paymentWebhooksReceived,
+      webhookInvalidSig: this.paymentWebhookInvalidSig,
+      fulfillmentFailed: this.paymentFulfillmentFailed,
+      requiresReview: this.paymentRequiresReview,
+      reconciliationRecovered: this.paymentReconciliationRecovered,
+      refundsTotal: this.paymentRefundsTotal,
+    }[metric];
+    const key = labelsKey(labels);
+    target.values.set(key, (target.values.get(key) ?? 0) + 1);
+  }
+
+  setPaymentAuditDrift(kind: 'missing_coin_ledger' | 'refund_sum_drift', count: number): void {
+    this.paymentAuditDrift.values.set(`kind=${kind}`, count);
+  }
+
+  observePaymentGatewayLatency(
+    labels: { provider: string; operation: string; outcome: 'ok' | 'error' },
+    durationSeconds: number,
+  ): void {
+    incrementHistogram(this.paymentGatewayLatency, labelsKey(labels), durationSeconds);
   }
 
   incSchedulerSkipped(job: string): void {

@@ -9,6 +9,7 @@ export const EMAIL_QUEUE_TOKENS = {
 export const EMAIL_JOB_NAMES = {
   SEND_VERIFICATION_EMAIL: 'sendVerificationEmail',
   SEND_PASSWORD_RESET_EMAIL: 'sendPasswordResetEmail',
+  SEND_PAYMENT_RECEIPT_EMAIL: 'sendPaymentReceiptEmail',
 } as const;
 
 export const EMAIL_DEFAULT_BASE_URLS = Object.freeze({

@@ -2,6 +2,7 @@ export type NodeEnv = 'development' | 'test' | 'production';
 
 const NODE_ENVS = ['development', 'test', 'production'] as const;
 const EMAIL_PROVIDERS = ['resend'] as const;
+const PAYMENT_GATEWAY_ADAPTERS = ['payos', 'fake'] as const;
 const DATABASE_PROTOCOLS = ['postgres:', 'postgresql:'] as const;
 const REDIS_PROTOCOLS = ['redis:', 'rediss:'] as const;
 
@@ -503,6 +504,109 @@ export const validateEnv = (env: Record<string, unknown>) => {
     return n;
   })();
 
+  // Payment Gateway Configuration (Phase 1: PayOS VietQR + dev/test Fake adapter)
+  const paymentsEnabled = parseBoolean(env, 'PAYMENTS_ENABLED', false);
+  const paymentGatewayAdapterRaw = parseStringWithDefault(env, 'PAYMENT_GATEWAY_ADAPTER', 'payos');
+  const paymentGatewayAdapter = parseEnum(
+    { PAYMENT_GATEWAY_ADAPTER: paymentGatewayAdapterRaw },
+    'PAYMENT_GATEWAY_ADAPTER',
+    PAYMENT_GATEWAY_ADAPTERS,
+    'payment gateway adapter',
+  );
+
+  if (isProduction && paymentGatewayAdapter === 'fake') {
+    throw new Error(
+      'PAYMENT_GATEWAY_ADAPTER must not be "fake" in production; configure a real gateway adapter (e.g. "payos").',
+    );
+  }
+
+  const payosClientId = parseStringWithDefault(env, 'PAYOS_CLIENT_ID', '');
+  const payosApiKey = parseStringWithDefault(env, 'PAYOS_API_KEY', '');
+  const payosChecksumKey = parseStringWithDefault(env, 'PAYOS_CHECKSUM_KEY', '');
+  const payosApiBaseUrl = parseOptionalUrl(
+    env,
+    'PAYOS_API_BASE_URL',
+    'https://api-merchant.payos.vn',
+  );
+
+  const paymentReturnBaseUrl = parseOptionalUrl(
+    env,
+    'PAYMENT_RETURN_BASE_URL',
+    'http://localhost:3000/payments',
+  );
+
+  const paymentCheckoutTtlSeconds = (() => {
+    const val = parsePositiveInteger(env, 'PAYMENT_CHECKOUT_TTL_SECONDS', 900);
+    if (val < 300 || val > 3_600) {
+      throw new Error('PAYMENT_CHECKOUT_TTL_SECONDS must be an integer between 300 and 3600');
+    }
+    return val;
+  })();
+
+  const paymentMaxPendingPerUser = parsePositiveInteger(env, 'PAYMENT_MAX_PENDING_PER_USER', 3);
+
+  const paymentVerifyPullbackThresholdVnd = (() => {
+    const raw = env.PAYMENT_VERIFY_PULLBACK_THRESHOLD_VND;
+    if (raw === undefined || raw === null || raw === '') {
+      return 500_000;
+    }
+    let normalized: string;
+    if (typeof raw === 'number') {
+      normalized = String(raw);
+    } else if (typeof raw === 'string') {
+      normalized = raw.trim();
+    } else {
+      throw new Error('PAYMENT_VERIFY_PULLBACK_THRESHOLD_VND must be a non-negative integer');
+    }
+    const parsed = Number(normalized);
+    if (!Number.isInteger(parsed) || parsed < 0) {
+      throw new Error('PAYMENT_VERIFY_PULLBACK_THRESHOLD_VND must be a non-negative integer');
+    }
+    return parsed;
+  })();
+
+  const paymentExpiryCronOverride = parseStringWithDefault(
+    env,
+    'PAYMENT_EXPIRY_CRON_OVERRIDE',
+    '*/1 * * * *',
+  );
+  const paymentReconcileCronOverride = parseStringWithDefault(
+    env,
+    'PAYMENT_RECONCILE_CRON_OVERRIDE',
+    '*/10 * * * *',
+  );
+
+  if (paymentsEnabled && paymentGatewayAdapter === 'payos') {
+    if (!payosClientId) {
+      throw new Error(
+        'PAYOS_CLIENT_ID must be defined when PAYMENTS_ENABLED is true and PAYMENT_GATEWAY_ADAPTER is "payos"',
+      );
+    }
+    if (!payosApiKey) {
+      throw new Error(
+        'PAYOS_API_KEY must be defined when PAYMENTS_ENABLED is true and PAYMENT_GATEWAY_ADAPTER is "payos"',
+      );
+    }
+    if (!payosChecksumKey) {
+      throw new Error(
+        'PAYOS_CHECKSUM_KEY must be defined when PAYMENTS_ENABLED is true and PAYMENT_GATEWAY_ADAPTER is "payos"',
+      );
+    }
+    if (isProduction && payosChecksumKey.length < MIN_SECRET_LENGTH) {
+      throw new Error(
+        `PAYOS_CHECKSUM_KEY must be at least ${MIN_SECRET_LENGTH} characters long in production`,
+      );
+    }
+    if (isProduction) {
+      const parsedReturnUrl = new URL(paymentReturnBaseUrl);
+      if (parsedReturnUrl.protocol !== 'https:') {
+        throw new Error(
+          `PAYMENT_RETURN_BASE_URL must use https: protocol in production. Got: ${parsedReturnUrl.protocol}`,
+        );
+      }
+    }
+  }
+
   return {
     DATABASE_URL: databaseUrl,
     DATABASE_POOL_MAX: databasePoolMax,
@@ -569,7 +673,20 @@ export const validateEnv = (env: Record<string, unknown>) => {
     RETRY_QUEUE_DLQ_ATTEMPT_KEY: retryQueueDlqAttemptKey,
     RETRY_QUEUE_DLQ_COIN_KEY: retryQueueDlqCoinKey,
     RETRY_QUEUE_DLQ_COMMENT_KEY: retryQueueDlqCommentKey,
+    PAYMENTS_ENABLED: paymentsEnabled,
+    PAYMENT_GATEWAY_ADAPTER: paymentGatewayAdapter,
+    PAYOS_CLIENT_ID: payosClientId,
+    PAYOS_API_KEY: payosApiKey,
+    PAYOS_CHECKSUM_KEY: payosChecksumKey,
+    PAYOS_API_BASE_URL: payosApiBaseUrl,
+    PAYMENT_RETURN_BASE_URL: paymentReturnBaseUrl,
+    PAYMENT_CHECKOUT_TTL_SECONDS: paymentCheckoutTtlSeconds,
+    PAYMENT_MAX_PENDING_PER_USER: paymentMaxPendingPerUser,
+    PAYMENT_VERIFY_PULLBACK_THRESHOLD_VND: paymentVerifyPullbackThresholdVnd,
+    PAYMENT_EXPIRY_CRON_OVERRIDE: paymentExpiryCronOverride,
+    PAYMENT_RECONCILE_CRON_OVERRIDE: paymentReconcileCronOverride,
   };
 };
 
 export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
+export type PaymentGatewayAdapter = (typeof PAYMENT_GATEWAY_ADAPTERS)[number];

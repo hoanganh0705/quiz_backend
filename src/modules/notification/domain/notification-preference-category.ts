@@ -46,6 +46,9 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationPr
     all_other_sessions_revoked: 'security',
     oauth_linked: 'security',
     oauth_unlinked: 'security',
+    payment_succeeded: 'system',
+    payment_refunded: 'system',
+    payment_action_required: 'system',
   };
 
 export const NOTIFICATION_CHANNEL_GATE: Record<

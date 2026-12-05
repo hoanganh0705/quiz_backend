@@ -3,10 +3,13 @@ import {
   ExecutionContext,
   Injectable,
   NestInterceptor,
+  Optional,
   StreamableFile,
 } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { Observable, map } from 'rxjs';
+import { SKIP_RESPONSE_ENVELOPE_KEY } from '@/common/decorators/skip-response-envelope.decorator';
 import { isApiResponse } from '@/common/responses/api-response';
 import { normalizeTemporalFields } from '@/common/utils/temporal-normalizer.util';
 
@@ -25,6 +28,8 @@ export class ResponseFormatInterceptor<T> implements NestInterceptor<T, Formatte
   constructor(
     @InjectPinoLogger(ResponseFormatInterceptor.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly reflector?: Reflector,
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler<T>): Observable<FormattedResponse<T>> {
@@ -59,6 +64,15 @@ export class ResponseFormatInterceptor<T> implements NestInterceptor<T, Formatte
   }
 
   private shouldBypass(context: ExecutionContext, payload: unknown): boolean {
+    if (
+      this.reflector?.getAllAndOverride<boolean>(SKIP_RESPONSE_ENVELOPE_KEY, [
+        context.getHandler(),
+        context.getClass(),
+      ])
+    ) {
+      return true;
+    }
+
     return isStreamableFile(payload) || this.isNativeResponseHandled(context);
   }
 

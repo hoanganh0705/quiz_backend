@@ -2,15 +2,22 @@ import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { EMAIL_JOB_NAMES, EMAIL_QUEUE_TOKENS } from './email.constants';
-import type { SendVerificationEmailJobData, SendPasswordResetEmailJobData } from './email.types';
+import type {
+  SendVerificationEmailJobData,
+  SendPasswordResetEmailJobData,
+  SendPaymentReceiptEmailJobData,
+} from './email.types';
 import type { EmailProvider } from '@/common/ports/email.provider';
 import { DEFAULT_BULLMQ_JOB_OPTIONS } from '@/core/queues/bullmq.config';
 import { createCorrelationId, getCorrelationId } from '@/common/interceptors/correlation-id';
 
 type EmailJobName =
-  typeof EMAIL_JOB_NAMES.SEND_VERIFICATION_EMAIL | typeof EMAIL_JOB_NAMES.SEND_PASSWORD_RESET_EMAIL;
+  | typeof EMAIL_JOB_NAMES.SEND_VERIFICATION_EMAIL
+  | typeof EMAIL_JOB_NAMES.SEND_PASSWORD_RESET_EMAIL
+  | typeof EMAIL_JOB_NAMES.SEND_PAYMENT_RECEIPT_EMAIL;
 
-type EmailJobData = SendVerificationEmailJobData | SendPasswordResetEmailJobData;
+type EmailJobData =
+  SendVerificationEmailJobData | SendPasswordResetEmailJobData | SendPaymentReceiptEmailJobData;
 
 @Injectable()
 export class EmailService implements EmailProvider, OnModuleDestroy {
@@ -40,12 +47,26 @@ export class EmailService implements EmailProvider, OnModuleDestroy {
     });
   }
 
-  private async enqueueJob(jobName: EmailJobName, payload: EmailJobData): Promise<void> {
+  async enqueuePaymentReceiptEmail(
+    payload: Omit<SendPaymentReceiptEmailJobData, 'correlationId'>,
+    idempotencyJobId?: string,
+  ): Promise<void> {
+    await this.enqueueJob(EMAIL_JOB_NAMES.SEND_PAYMENT_RECEIPT_EMAIL, payload, idempotencyJobId);
+  }
+
+  private async enqueueJob(
+    jobName: EmailJobName,
+    payload: EmailJobData,
+    jobId?: string,
+  ): Promise<void> {
     const correlationId = getCorrelationId() ?? createCorrelationId();
     const data = { ...payload, correlationId } as EmailJobData;
 
     try {
-      const job = await this.emailQueue.add(jobName, data, DEFAULT_BULLMQ_JOB_OPTIONS);
+      const job = await this.emailQueue.add(jobName, data, {
+        ...DEFAULT_BULLMQ_JOB_OPTIONS,
+        ...(jobId ? { jobId } : {}),
+      });
       this.logger.info({
         event: 'email_job_enqueued',
         jobId: job.id,
