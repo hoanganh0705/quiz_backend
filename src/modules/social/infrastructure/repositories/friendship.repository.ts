@@ -45,6 +45,19 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
     addresseeUsername: string;
   }> {
     return this.db.transaction(async (tx) => {
+      const now = new Date().toISOString();
+      await tx
+        .update(friendships)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(
+          and(
+            eq(friendships.requesterId, requesterId),
+            eq(friendships.addresseeId, addresseeId),
+            eq(friendships.status, 'rejected'),
+            notDeleted(friendships.deletedAt),
+          ),
+        );
+
       const [friendship] = await tx
         .insert(friendships)
         .values({
@@ -254,12 +267,14 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
     requesterId: string,
   ): Promise<number> {
     const newStatus = params.accept ? 'accepted' : 'rejected';
+    const now = new Date().toISOString();
 
     const result = await this.db
       .update(friendships)
       .set({
         status: newStatus,
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
+        ...(params.accept ? {} : { deletedAt: now }),
       })
       .where(
         and(
