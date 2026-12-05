@@ -47,6 +47,11 @@ export enum Permission {
   RANKING_ADMIN = 'RANKING_ADMIN',
   COIN_ADMIN = 'COIN_ADMIN',
 
+  // Payment ops (split per ADR-0033 financial operation isolation)
+  PAYMENT_READ = 'PAYMENT_READ',
+  PAYMENT_REFUND = 'PAYMENT_REFUND',
+  PAYMENT_CATALOG_MANAGE = 'PAYMENT_CATALOG_MANAGE',
+
   AUDIT_READ = 'AUDIT_READ',
   ADMIN_DASHBOARD_READ = 'ADMIN_DASHBOARD_READ',
 
@@ -101,6 +106,11 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.NOTIFICATION_ANALYTICS,
     Permission.RANKING_ADMIN,
     Permission.COIN_ADMIN,
+
+    // Payment ops
+    Permission.PAYMENT_READ,
+    Permission.PAYMENT_REFUND,
+    Permission.PAYMENT_CATALOG_MANAGE,
 
     // User management
     Permission.USER_MANAGE,

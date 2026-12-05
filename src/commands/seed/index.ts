@@ -10,6 +10,7 @@ import {
   runCategoriesSeed,
   runTagsSeed,
   runBadgesSeed,
+  runPaymentProductsSeed,
 } from './foundation';
 
 import {
@@ -48,6 +49,7 @@ const runFoundation = async (): Promise<void> => {
     results.push(await runUserProfilesSeed());
     results.push(await runCategoriesSeed());
     results.push(await runTagsSeed());
+    results.push(await runPaymentProductsSeed());
     summaries = results;
   });
   console.log('\nFoundation summary:');

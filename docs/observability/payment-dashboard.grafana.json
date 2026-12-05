@@ -1,0 +1,163 @@
+{
+  "uid": "quizhub-payments-overview",
+  "title": "QuizHub — Payments & VietQR Operations",
+  "tags": ["quizhub", "payments", "payos", "finops"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Fulfillment Failures (24h)",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(increase(quiz_payment_fulfillment_failed_total[24h])) or vector(0)",
+          "legendFormat": "Failed"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Orders Requiring Manual Review (24h)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(increase(quiz_payment_requires_review_total[24h])) or vector(0)",
+          "legendFormat": "Review"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Payment Outbox DLQ Depth",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "max(quiz_outbox_dlq_total{aggregate_type=\"payment\"}) or vector(0)",
+          "legendFormat": "DLQ"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Ledger Audit Drift",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum(quiz_payment_audit_drift_total) or vector(0)",
+          "legendFormat": "Drift"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "red", "value": 1 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Orders Created & Webhook Settlements (rate/5m)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [
+        {
+          "expr": "sum by (provider) (rate(quiz_payment_orders_created_total[5m]))",
+          "legendFormat": "Created ({{provider}})"
+        },
+        {
+          "expr": "sum by (outcome) (rate(quiz_payment_webhooks_received_total[5m]))",
+          "legendFormat": "Webhook {{outcome}}"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "PayOS Gateway Latency (p50 / p95 seconds)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum by (le, operation) (rate(quiz_payment_gateway_latency_seconds_bucket[5m])))",
+          "legendFormat": "p50 {{operation}}"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, operation) (rate(quiz_payment_gateway_latency_seconds_bucket[5m])))",
+          "legendFormat": "p95 {{operation}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Invalid Signatures & Reconciliation Auto-Heals (30m)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        {
+          "expr": "sum by (provider) (increase(quiz_payment_webhook_invalid_sig_total[30m]))",
+          "legendFormat": "Invalid Sig ({{provider}})"
+        },
+        {
+          "expr": "sum by (provider) (increase(quiz_payment_reconciliation_recovered_total[30m]))",
+          "legendFormat": "Reconciled ({{provider}})"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Admin Refunds by Outcome (24h)",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        {
+          "expr": "sum by (outcome) (increase(quiz_payment_refunds_total[24h]))",
+          "legendFormat": "Refund {{outcome}}"
+        }
+      ]
+    }
+  ]
+}

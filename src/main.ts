@@ -34,7 +34,16 @@ async function bootstrap() {
   );
   app.use(cookieParser());
 
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    express.json({
+      limit: '1mb',
+      // Preserve exact raw request bytes for cryptographic webhook signature
+      // verification (e.g., PayOS / Phase 2 Stripe raw-body HMAC checks).
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
   app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.set('trust proxy', server.trustProxy); // set up trust proxy so that app can correctly identify client IP and protocol when behind a proxy, which is important for security and logging purposes
   // GraphQL is its own contract surface rather than a versioned REST resource,

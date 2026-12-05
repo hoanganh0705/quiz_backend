@@ -83,6 +83,12 @@ export type AuthzResource =
   | 'auth.registration'
   | 'admin.audit'
   | 'admin.metrics'
+  | 'payment.products'
+  | 'payment.orders'
+  | 'payment.admin.orders'
+  | 'payment.admin.reconcile'
+  | 'payment.admin.refunds'
+  | 'payment.admin.products'
   | 'health'
   | 'metrics';
 
@@ -797,6 +803,39 @@ export const AUTHZ_MATRIX: ReadonlyArray<AuthzExpectation> = [
     action: 'update',
     allow: ['admin'],
     successStatus: 200,
+  },
+  // -- Payments ---------------------------------------------------------------
+  {
+    method: 'GET',
+    path: '/payments/products',
+    resource: 'payment.products',
+    action: 'read',
+    allow: ['user', 'admin'],
+    successStatus: 200,
+  },
+  {
+    method: 'GET',
+    path: '/payments/orders',
+    resource: 'payment.orders',
+    action: 'read',
+    allow: ['user', 'admin'],
+    successStatus: 200,
+  },
+  {
+    method: 'GET',
+    path: '/admin/payments/orders',
+    resource: 'payment.admin.orders',
+    action: 'read',
+    allow: ['admin'],
+    successStatus: 200,
+  },
+  {
+    method: 'POST',
+    path: '/admin/payments/products',
+    resource: 'payment.admin.products',
+    action: 'create',
+    allow: ['admin'],
+    successStatus: 201,
   },
 ];
 

@@ -1,0 +1,127 @@
+# QuizHub Payment Integration — Prometheus Alerting Rules
+# Deploy into Prometheus / Alertmanager / Grafana Mimir rule group.
+# All metric names match `quiz_backend/src/core/observability/metrics.registry.ts`.
+
+groups:
+  - name: quizhub-payments-p1-critical
+    interval: 30s
+    rules:
+      - alert: PaymentFulfillmentFailed
+        expr: sum by (order_type) (increase(quiz_payment_fulfillment_failed_total[5m])) >= 1
+        for: 0m
+        labels:
+          severity: critical
+          priority: P1
+          domain: payments
+        annotations:
+          summary: "Paid order failed coin fulfillment ({{ $labels.order_type }})"
+          description: >-
+            At least one paid order rolled back its fulfillment SAVEPOINT in the last 5m.
+            Customer funds were captured, but coins were not credited.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p1-paymentfulfillmentfailed"
+
+      - alert: PaymentRequiresReview
+        expr: sum by (reason) (increase(quiz_payment_requires_review_total[5m])) >= 1
+        for: 0m
+        labels:
+          severity: critical
+          priority: P1
+          domain: payments
+        annotations:
+          summary: "Payment order routed to manual review ({{ $labels.reason }})"
+          description: >-
+            A bank transfer arrived late (after expiry/cancellation) or with an amount mismatch.
+            Inspect `/admin/payments` filtered by `requires_review`.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p1-paymentrequiresreview"
+
+      - alert: PaymentOutboxDlqNonZero
+        expr: max(quiz_outbox_dlq_total{aggregate_type="payment"}) >= 1
+        for: 1m
+        labels:
+          severity: critical
+          priority: P1
+          domain: payments
+        annotations:
+          summary: "Payment outbox dead-letter queue is non-zero ({{ $value }} events)"
+          description: >-
+            Payment side effects (Socket.IO notifications or receipt emails) exhausted retries.
+            Run `pnpm outbox:inspect` and `pnpm outbox:retry`.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p1-paymentoutboxdlqnonzero"
+
+      - alert: PaymentLedgerAuditDrift
+        expr: max by (kind) (quiz_payment_audit_drift_total) > 0
+        for: 0m
+        labels:
+          severity: critical
+          priority: P1
+          domain: payments
+        annotations:
+          summary: "Daily payment ledger audit detected drift ({{ $labels.kind }}={{ $value }})"
+          description: >-
+            `PaymentAuditScheduler` detected a mismatch between fulfilled orders and `coin_transactions`,
+            or between completed `payment_refunds` and `payment_orders.refunded_amount_minor`.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p1-paymentledgerauditdrift"
+
+  - name: quizhub-payments-p2-warning
+    interval: 1m
+    rules:
+      - alert: PaymentWebhookInvalidSignatureBurst
+        expr: sum by (provider) (increase(quiz_payment_webhook_invalid_sig_total[5m])) > 5
+        for: 1m
+        labels:
+          severity: warning
+          priority: P2
+          domain: payments
+        annotations:
+          summary: "Spike in invalid payment webhook signatures ({{ $labels.provider }})"
+          description: >-
+            More than 5 invalid webhook signatures rejected in 5 minutes.
+            Could indicate PayOS checksum key mismatch, proxy body mutation, or probing attack.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p2-paymentwebhookinvalidsignatureburst"
+
+      - alert: PaymentReconciliationRecoveredBurst
+        expr: sum by (provider) (increase(quiz_payment_reconciliation_recovered_total[30m])) > 2
+        for: 1m
+        labels:
+          severity: warning
+          priority: P2
+          domain: payments
+        annotations:
+          summary: "Reconciliation cron auto-healed >2 missed webhooks in 30m ({{ $labels.provider }})"
+          description: >-
+            Users paid successfully, but primary PayOS webhooks did not reach the backend.
+            Check WAF / Cloudflare rules, TLS cert, and PayOS webhook URL registration.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p2-paymentreconciliationrecoveredburst"
+
+      - alert: PaymentGatewayHighLatencyP95
+        expr: >-
+          histogram_quantile(
+            0.95,
+            sum by (le, provider, operation) (
+              rate(quiz_payment_gateway_latency_seconds_bucket[5m])
+            )
+          ) > 3
+        for: 5m
+        labels:
+          severity: warning
+          priority: P2
+          domain: payments
+        annotations:
+          summary: "PayOS gateway p95 latency > 3s ({{ $labels.provider }} / {{ $labels.operation }})"
+          description: >-
+            External payment provider latency exceeded 3 seconds p95 over the past 5 minutes.
+            Checkout creation timeout is 5s; monitor for upstream PayOS degradation.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p2-paymentgatewayhighlatencyp95"
+
+      - alert: PaymentSchedulerSkipped
+        expr: sum by (job) (increase(quiz_scheduler_skipped_total{job=~"payment-.*"}[15m])) >= 3
+        for: 1m
+        labels:
+          severity: warning
+          priority: P2
+          domain: payments
+        annotations:
+          summary: "Payment scheduler skipped >=3 runs in 15m ({{ $labels.job }})"
+          description: >-
+            Redis circuit breaker or advisory lock contention skipped payment cron executions.
+          runbook: "quiz_backend/docs/runbooks/payment-operations-and-rollout.md#p2-paymentschedulerskipped"

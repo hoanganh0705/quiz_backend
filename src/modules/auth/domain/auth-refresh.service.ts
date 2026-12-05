@@ -66,6 +66,15 @@ export class AuthRefreshService {
       return sessionByJti;
     }
 
+    if (this.sessionService.isJtiDenied(payload.jti)) {
+      this.logger.info({
+        event: 'auth_refresh_revoked_session_rejected',
+        userId: payload.sub,
+        jti: payload.jti,
+      });
+      throw new TokenReuseDetectedError('Session has been revoked. Please log in again.');
+    }
+
     const latestSession = await this.sessionService.findLatestActiveSessionByUserId(
       payload.sub,
       nowIso,

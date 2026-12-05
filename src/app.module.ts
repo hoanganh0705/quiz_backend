@@ -30,6 +30,7 @@ import { DailyChallengeModule } from './modules/daily-challenge/daily-challenge.
 import { HomeModule } from './modules/home/home.module';
 import { SupportModule } from './modules/support/support.module';
 import { CoinModule } from './modules/coins/coin.module';
+import { PaymentModule } from './modules/payment/payment.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { StorageModule } from './core/storage';
@@ -51,6 +52,7 @@ import {
   swaggerConfig,
   r2Config,
   coinAdminConfig,
+  paymentConfig,
 } from './core/config';
 import { RedisModule } from './core/redis/redis.module';
 import { THROTTLER_CACHE_PORT, type ThrottlerCachePort } from './common/ports/throttler-cache.port';
@@ -87,6 +89,7 @@ import { graphqlConfig } from './core/config';
         swaggerConfig,
         r2Config,
         coinAdminConfig,
+        paymentConfig,
       ],
     }),
     ThrottlerModule.forRootAsync({
@@ -142,6 +145,7 @@ import { graphqlConfig } from './core/config';
     ObservabilityModule,
     AdminModule,
     CoinModule,
+    PaymentModule,
   ],
   providers: [
     {

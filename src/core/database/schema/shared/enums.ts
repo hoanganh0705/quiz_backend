@@ -194,6 +194,9 @@ export const notificationType = pgEnum('notification_type', [
   'all_other_sessions_revoked',
   'oauth_linked',
   'oauth_unlinked',
+  'payment_succeeded',
+  'payment_refunded',
+  'payment_action_required',
 ]);
 
 export const notificationChannel = pgEnum('notification_channel', ['in_app', 'email', 'push']);
@@ -219,4 +222,62 @@ export const coinReason = pgEnum('coin_reason', [
   'SUPPRESS_RECOMMENDED_PURCHASED',
   'ADMIN_ADJUSTMENT',
   'REFUND',
+  'COIN_PACK_PURCHASE',
+  'COIN_PACK_REFUND',
+]);
+
+// -- Payment ------------------------------------------------------------------
+
+export const paymentProvider = pgEnum('payment_provider', ['payos', 'stripe', 'paddle', 'fake']);
+
+export const paymentProductType = pgEnum('payment_product_type', [
+  'coin_pack',
+  'subscription_pass',
+]);
+
+export const paymentCheckoutMode = pgEnum('payment_checkout_mode', ['qr_inline', 'redirect']);
+
+export const paymentOrderStatus = pgEnum('payment_order_status', [
+  'pending',
+  'paid',
+  'fulfilled',
+  'fulfillment_failed',
+  'partially_refunded',
+  'refunded',
+  'cancelled',
+  'expired',
+  'failed',
+  'requires_review',
+]);
+
+export const paymentAttemptStatus = pgEnum('payment_attempt_status', [
+  'initiated',
+  'pending',
+  'succeeded',
+  'late_succeeded',
+  'failed',
+  'cancelled',
+  'expired',
+  'amount_mismatch',
+]);
+
+export const paymentRefundMethod = pgEnum('payment_refund_method', [
+  'manual_bank_transfer',
+  'provider_api',
+  'coin_credit',
+]);
+
+export const paymentRefundStatus = pgEnum('payment_refund_status', [
+  'requested',
+  'processing',
+  'completed',
+  'failed',
+  'cancelled',
+]);
+
+export const paymentWebhookStatus = pgEnum('payment_webhook_status', [
+  'received',
+  'processed',
+  'ignored',
+  'failed',
 ]);

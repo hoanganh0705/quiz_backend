@@ -36,6 +36,7 @@ import { RankingProblemCodeMapping } from './problem-code-mappings/ranking.probl
 import { NotificationProblemCodeMapping } from './problem-code-mappings/notification.problem-codes';
 import { CoinProblemCodeMapping } from './problem-code-mappings/coin.problem-codes';
 import { DailyChallengeProblemCodeMapping } from './problem-code-mappings/daily-challenge.problem-codes';
+import { PaymentProblemCodeMapping } from './problem-code-mappings/payment.problem-codes';
 
 export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Object.freeze({
   ...AuthProblemCodeMapping,
@@ -56,6 +57,7 @@ export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Obj
   ...NotificationProblemCodeMapping,
   ...CoinProblemCodeMapping,
   ...DailyChallengeProblemCodeMapping,
+  ...PaymentProblemCodeMapping,
 });
 
 const DEFAULT_TYPE_URIS: Readonly<Record<number, string>> = {

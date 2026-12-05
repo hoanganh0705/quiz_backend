@@ -17,7 +17,12 @@
  */
 
 // Environment validation (must be loaded first for fail-fast)
-export { validateEnv, type NodeEnv, type EmailProvider } from './env.validation';
+export {
+  validateEnv,
+  type NodeEnv,
+  type EmailProvider,
+  type PaymentGatewayAdapter,
+} from './env.validation';
 
 // Configuration modules
 export { appConfig, type AppConfig } from './app.config';
@@ -51,3 +56,4 @@ export { googleOAuthConfig, type GoogleOAuthConfig } from './google-oauth.config
 export { swaggerConfig, type SwaggerConfig } from './swagger.config';
 export { r2Config, type R2Config } from './r2.config';
 export { coinAdminConfig, type CoinAdminConfig } from './coin-admin.config';
+export { paymentConfig, type PaymentConfig } from './payment.config';

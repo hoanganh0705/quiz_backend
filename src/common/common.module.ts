@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { JwtGuard } from './guards/jwt.guard';
+import { SessionRevocationRegistry } from './guards/session-revocation.registry';
 import { WsJwtGuard } from './guards/ws-jwt.guard';
 import { WsThrottlerGuard } from './guards/ws-throttler.guard';
 import {
@@ -20,6 +21,7 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
 @Module({
   imports: [JwtModule.register({}), IdGeneratorModule],
   providers: [
+    SessionRevocationRegistry,
     JwtGuard,
     WsJwtGuard,
     WsThrottlerGuard,
@@ -40,6 +42,7 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
   ],
   exports: [
     JwtModule,
+    SessionRevocationRegistry,
     JwtGuard,
     WsJwtGuard,
     WsThrottlerGuard,

@@ -168,7 +168,13 @@ export class UploadController {
     @UploadedFile(
       new ParseFilePipe({
         validators: [
-          new FileTypeValidator({ fileType: /^image\/(jpeg|png|webp|gif)$/ }),
+          // Multer uses diskStorage (file.path, no file.buffer), so skip
+          // Nest's buffer-only magic-number check here; UploadApplicationService
+          // performs full magic-byte sniffing on the temp file bytes.
+          new FileTypeValidator({
+            fileType: /^image\/(jpeg|png|webp|gif)$/,
+            skipMagicNumbersValidation: true,
+          }),
           new MaxFileSizeValidator({ maxSize: MAX_BYTES }),
         ],
       }),

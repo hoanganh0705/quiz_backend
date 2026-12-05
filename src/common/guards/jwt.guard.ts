@@ -6,7 +6,7 @@ import {
   type CanActivate,
   type ExecutionContext,
 } from '@nestjs/common';
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import type { Request } from 'express';
@@ -15,6 +15,7 @@ import { jwtConfig } from '@/core/config';
 import type { JwtConfig } from '@/core/config';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { isUserRole, type UserRole } from '../types/user-role.type';
+import { SessionRevocationRegistry } from './session-revocation.registry';
 
 export type JwtPayload = {
   sub: string;
@@ -35,6 +36,8 @@ export class JwtGuard implements CanActivate {
     @Inject(jwtConfig.KEY)
     private readonly jwt: JwtConfig,
     private readonly reflector: Reflector,
+    @Optional()
+    private readonly sessionRevocationRegistry?: SessionRevocationRegistry,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -61,7 +64,16 @@ export class JwtGuard implements CanActivate {
               audience: this.jwt.audience,
             });
 
-            if (payload?.sub && isUserRole(payload.role)) {
+            const isRevoked =
+              Boolean(payload?.sessionId) &&
+              Boolean(
+                this.sessionRevocationRegistry?.isSessionRevoked(
+                  payload.sessionId!,
+                  payload.sub,
+                ),
+              );
+
+            if (payload?.sub && isUserRole(payload.role) && !isRevoked) {
               request.user = payload;
             }
           }
@@ -90,6 +102,13 @@ export class JwtGuard implements CanActivate {
 
       if (!payload?.sub || !isUserRole(payload.role)) {
         throw new UnauthorizedException('Invalid access token payload');
+      }
+
+      if (
+        payload.sessionId &&
+        this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub)
+      ) {
+        throw new UnauthorizedException('Session has been revoked');
       }
 
       request.user = payload;

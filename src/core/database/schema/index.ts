@@ -57,3 +57,7 @@ export * from './coins/schema';
 export * from './coins/relations';
 
 export * from './storage/schema';
+
+// Payment
+export * from './payment/schema';
+export * from './payment/relations';

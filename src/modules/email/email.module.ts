@@ -9,6 +9,7 @@ import { redisConfig, emailConfig } from '@/core/config';
 import type { RedisConfig, EmailConfig } from '@/core/config';
 import { VerificationEmailHandler } from './handlers/verification.handler';
 import { PasswordResetEmailHandler } from './handlers/password-reset.handler';
+import { PaymentReceiptEmailHandler } from './handlers/payment-receipt.handler';
 import { EmailResilienceRunner } from './resilience/email-resilience.runner';
 
 @Module({
@@ -50,6 +51,7 @@ import { EmailResilienceRunner } from './resilience/email-resilience.runner';
     EmailResilienceRunner,
     VerificationEmailHandler,
     PasswordResetEmailHandler,
+    PaymentReceiptEmailHandler,
     EmailService,
     EmailProcessor,
   ],
