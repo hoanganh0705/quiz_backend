@@ -125,8 +125,8 @@ export const tournamentRounds = pgTable(
       name: 'tournament_rounds_tournament_id_fkey',
     }).onDelete('cascade'),
     unique('uq_tournament_rounds_tournament_round_number').on(
-      table.roundNumber,
       table.tournamentId,
+      table.roundNumber,
     ),
     check(
       'tournament_rounds_duration_ms_positive',

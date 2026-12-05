@@ -47,10 +47,23 @@ export const uuidV7Bytes = (): Buffer => {
 };
 
 /**
+ * Case-insensitive canonical hyphenated UUID pattern (any version).
+ */
+export const UUID_PATTERN =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/**
  * RFC 9562 v7 string in canonical hyphenated form (8-4-4-4-12).
  * Lowercase to match Postgres `uuidv7()` output (`8-4-4-4-12` lowercase).
  */
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * Strict UUIDv7 source pattern (unanchored) for composing into larger regexes
+ * (e.g. `storage-public-id.util.ts`).
+ */
+export const UUID_V7_STRICT_SOURCE =
+  '[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 
 /**
  * Stricter UUIDv7 check that enforces the version-7 nibble AND the
@@ -64,8 +77,7 @@ const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
  * when generating IDs locally. `isUuidV7Strict()` is the read-side
  * counterpart for cursor parsers and other untrusted inputs.
  */
-const UUID_V7_STRICT_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const UUID_V7_STRICT_PATTERN = new RegExp(`^${UUID_V7_STRICT_SOURCE}$`);
 
 export const generateUuidV7 = (): string => {
   const bytes = uuidV7Bytes();

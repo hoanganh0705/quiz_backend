@@ -9,3 +9,4 @@ export * from './comment.seed';
 export * from './ranking.seed';
 export * from './user-badge.seed';
 export * from './notification.seed';
+export * from './quiz-stats.seed';

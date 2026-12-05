@@ -16,29 +16,34 @@
  * entry surfaces as a 500 + `error: 'unknown_error_code'` log line.
  */
 import { HttpStatus } from '@nestjs/common';
-import type { ProblemCodeInfo } from './problem-code.types';
 
-import { AuthProblemCodeMapping } from './problem-code-mappings/auth.problem-codes';
-import { QuizProblemCodeMapping } from './problem-code-mappings/quiz.problem-codes';
+import { RFC7807_TYPE_URIS } from '@/common/types/problem-detail.type';
+
+import { AchievementProblemCodeMapping } from './problem-code-mappings/achievement.problem-codes';
 import { AttemptProblemCodeMapping } from './problem-code-mappings/attempt.problem-codes';
-import { UserProblemCodeMapping } from './problem-code-mappings/user.problem-codes';
+import { AuthProblemCodeMapping } from './problem-code-mappings/auth.problem-codes';
+import { BookmarkProblemCodeMapping } from './problem-code-mappings/bookmark.problem-codes';
 import { CategoryProblemCodeMapping } from './problem-code-mappings/category.problem-codes';
+import { ChatProblemCodeMapping } from './problem-code-mappings/chat.problem-codes';
+import { CoinProblemCodeMapping } from './problem-code-mappings/coin.problem-codes';
+import { CommentProblemCodeMapping } from './problem-code-mappings/comment.problem-codes';
+import { CommonProblemCodeMapping } from './problem-code-mappings/common.problem-codes';
+import { DailyChallengeProblemCodeMapping } from './problem-code-mappings/daily-challenge.problem-codes';
+import { InstanceProblemCodeMapping } from './problem-code-mappings/instance.problem-codes';
+import { NotificationProblemCodeMapping } from './problem-code-mappings/notification.problem-codes';
+import { PaymentProblemCodeMapping } from './problem-code-mappings/payment.problem-codes';
+import { QuizProblemCodeMapping } from './problem-code-mappings/quiz.problem-codes';
+import { RankingProblemCodeMapping } from './problem-code-mappings/ranking.problem-codes';
+import { ReviewProblemCodeMapping } from './problem-code-mappings/review.problem-codes';
+import { SocialProblemCodeMapping } from './problem-code-mappings/social.problem-codes';
 import { TagProblemCodeMapping } from './problem-code-mappings/tag.problem-codes';
 import { TournamentProblemCodeMapping } from './problem-code-mappings/tournament.problem-codes';
-import { ReviewProblemCodeMapping } from './problem-code-mappings/review.problem-codes';
-import { BookmarkProblemCodeMapping } from './problem-code-mappings/bookmark.problem-codes';
-import { InstanceProblemCodeMapping } from './problem-code-mappings/instance.problem-codes';
-import { SocialProblemCodeMapping } from './problem-code-mappings/social.problem-codes';
-import { ChatProblemCodeMapping } from './problem-code-mappings/chat.problem-codes';
-import { AchievementProblemCodeMapping } from './problem-code-mappings/achievement.problem-codes';
-import { CommentProblemCodeMapping } from './problem-code-mappings/comment.problem-codes';
-import { RankingProblemCodeMapping } from './problem-code-mappings/ranking.problem-codes';
-import { NotificationProblemCodeMapping } from './problem-code-mappings/notification.problem-codes';
-import { CoinProblemCodeMapping } from './problem-code-mappings/coin.problem-codes';
-import { DailyChallengeProblemCodeMapping } from './problem-code-mappings/daily-challenge.problem-codes';
-import { PaymentProblemCodeMapping } from './problem-code-mappings/payment.problem-codes';
+import { UserProblemCodeMapping } from './problem-code-mappings/user.problem-codes';
+
+import type { ProblemCodeInfo } from './problem-code.types';
 
 export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Object.freeze({
+  ...CommonProblemCodeMapping,
   ...AuthProblemCodeMapping,
   ...QuizProblemCodeMapping,
   ...AttemptProblemCodeMapping,
@@ -60,20 +65,6 @@ export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Obj
   ...PaymentProblemCodeMapping,
 });
 
-const DEFAULT_TYPE_URIS: Readonly<Record<number, string>> = {
-  400: 'https://api.quiz.local/problems/bad-request',
-  401: 'https://api.quiz.local/problems/unauthorized',
-  403: 'https://api.quiz.local/problems/forbidden',
-  404: 'https://api.quiz.local/problems/not-found',
-  409: 'https://api.quiz.local/problems/conflict',
-  422: 'https://api.quiz.local/problems/unprocessable-entity',
-  423: 'https://api.quiz.local/problems/locked',
-  429: 'https://api.quiz.local/problems/too-many-requests',
-  500: 'https://api.quiz.local/problems/internal-server-error',
-};
-
-export { DEFAULT_TYPE_URIS };
-
 /**
  * Look up the Problem Details metadata for a domain `code`.
  *
@@ -89,6 +80,6 @@ export function resolveProblemInfo(code: string): ProblemCodeInfo {
   return {
     status: HttpStatus.INTERNAL_SERVER_ERROR,
     title: 'InternalServerError',
-    typeUri: DEFAULT_TYPE_URIS[HttpStatus.INTERNAL_SERVER_ERROR] ?? '',
+    typeUri: RFC7807_TYPE_URIS[HttpStatus.INTERNAL_SERVER_ERROR] ?? '',
   };
 }

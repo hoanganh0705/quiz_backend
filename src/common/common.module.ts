@@ -1,21 +1,20 @@
 import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
-import { APP_INTERCEPTOR } from '@nestjs/core';
+
+import { AuditLogService } from './audit/audit-log.service';
+import {
+  CommonExternalEventBus,
+  EXTERNAL_EVENT_BUS,
+  EXTERNAL_EVENT_BUS_CONSUMER_PORT,
+  EXTERNAL_EVENT_BUS_PRODUCER_PORT,
+} from './events/common-external-event-bus';
+import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
 import { JwtGuard } from './guards/jwt.guard';
 import { SessionRevocationRegistry } from './guards/session-revocation.registry';
 import { WsJwtGuard } from './guards/ws-jwt.guard';
 import { WsThrottlerGuard } from './guards/ws-throttler.guard';
-import {
-  CommonExternalEventBus,
-  EXTERNAL_EVENT_BUS,
-  EXTERNAL_EVENT_BUS_PRODUCER_PORT,
-  EXTERNAL_EVENT_BUS_CONSUMER_PORT,
-} from './events/common-external-event-bus';
-import { TransactionalContext, TRANSACTIONAL_CONTEXT } from './interceptors/transactional-context';
-import { TransactionalInterceptor } from './interceptors/transactional.interceptor';
-import { AuditLogService } from './audit/audit-log.service';
-import { ID_GENERATOR, IdGenerator, IdGeneratorModule } from './utils/id-generator';
-import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
+import { TRANSACTIONAL_CONTEXT, TransactionalContext } from './interceptors/transactional-context';
+import { IdGeneratorModule } from './utils/id-generator';
 
 @Global()
 @Module({
@@ -32,16 +31,11 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
     { provide: TRANSACTIONAL_CONTEXT, useExisting: TransactionalContext },
     TransactionalContext,
     AuditLogService,
-    IdGenerator,
-    { provide: ID_GENERATOR, useExisting: IdGenerator },
     RetryQueueDrainScheduler,
-    {
-      provide: APP_INTERCEPTOR,
-      useClass: TransactionalInterceptor,
-    },
   ],
   exports: [
     JwtModule,
+    IdGeneratorModule,
     SessionRevocationRegistry,
     JwtGuard,
     WsJwtGuard,
@@ -53,8 +47,6 @@ import { RetryQueueDrainScheduler } from './events/retry-queue-drain.scheduler';
     TRANSACTIONAL_CONTEXT,
     TransactionalContext,
     AuditLogService,
-    IdGenerator,
-    ID_GENERATOR,
     RetryQueueDrainScheduler,
   ],
 })

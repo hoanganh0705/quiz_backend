@@ -12,14 +12,16 @@
  */
 
 export { STORAGE_PORT } from './storage.port';
-export { UPLOAD_POLICY } from './domain/upload-policy';
+export { UPLOAD_POLICY, MAX_UPLOAD_BYTES, ALL_ALLOWED_UPLOAD_MIMES } from './domain/upload-policy';
 export type { UploadPolicy } from './domain/upload-policy';
+export { UPLOAD_PURPOSES, StorageProviderError } from './storage.types';
 export type {
   StoragePort,
   UploadInput,
   UploadResult,
   UploadPurpose,
   SignedUpload,
+  HeadObjectResult,
 } from './storage.types';
 
 export {
@@ -38,3 +40,8 @@ export {
   StorageApplicationService,
   StorageOwnershipBindFailedError,
 } from './application/storage.application.service';
+export {
+  StorageImageLifecycleService,
+  type ReadAvatarPublicIdFn,
+  type ReadQuizCoverPublicIdFn,
+} from './application/storage-image-lifecycle.service';

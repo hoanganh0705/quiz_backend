@@ -1,6 +1,6 @@
 /// <reference types="jest" />
 /**
- * Fix #7 regression coverage — the daily cron and `pnpm db:backfill:quiz-metrics`
+ * Fix #7 regression coverage — the daily reconciliation cron
  * must repair any drift between the inline-increment
  * `quiz_stats.total_attempts = quiz_stats.total_attempts + 1` running counter
  * (mutated inside `completeAttemptAndSideEffects`) and the source-of-truth

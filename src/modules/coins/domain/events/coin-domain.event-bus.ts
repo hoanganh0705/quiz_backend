@@ -1,4 +1,9 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import {
+  DEFAULT_RETRY_QUEUE_DLQ_KEYS,
+  retryQueueConfig,
+  type RetryQueueConfig,
+} from '@/core/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import { RetryQueue } from '@/common/events/retry-queue';
@@ -22,10 +27,13 @@ export class CoinDomainEventBus implements CoinDomainEventBusPort, OnModuleInit,
     @Inject(CACHE_PROVIDER) cache: CacheProvider,
     @InjectPinoLogger(CoinDomainEventBus.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(retryQueueConfig.KEY)
+    retryQueueCfg?: RetryQueueConfig,
   ) {
     this.retryQueue = new RetryQueue<CoinDomainEvent>(cache, logger, {
       retryQueuePrefix: 'coin:event_retry_queue',
-      deadLetterKey: 'coin:event_dead_letter',
+      deadLetterKey: retryQueueCfg?.dlqKeys.coin ?? DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin,
       retryDelaysMs: [5_000, 10_000, 20_000, 40_000, 80_000] as const,
       pollIntervalMs: 10_000,
       pollLockKey: 'coin:event_retry_poll_lock',

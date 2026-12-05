@@ -69,14 +69,51 @@ const toBindValue = (value: Scalar): string | number | boolean | null => {
   return value;
 };
 
+export type BatchSqlCast =
+  'text' | 'uuid' | 'integer' | 'bigint' | 'numeric' | 'boolean' | 'timestamptz';
+
+export interface BatchUpdateOptions<TCol extends Record<string, Scalar>> {
+  /** SQL cast applied to the join key in the VALUES table. Defaults to `'text'`. */
+  keyType?: BatchSqlCast;
+  /** Optional explicit SQL casts per column name (e.g. `{ rank: 'integer', updated_at: 'timestamptz' }`). */
+  columnTypes?: Partial<Record<keyof TCol & string, BatchSqlCast>>;
+}
+
+const VALID_SQL_CASTS = new Set<BatchSqlCast>([
+  'text',
+  'uuid',
+  'integer',
+  'bigint',
+  'numeric',
+  'boolean',
+  'timestamptz',
+]);
+
+const inferCast = (value: Scalar, explicit?: BatchSqlCast): BatchSqlCast | null => {
+  if (explicit) {
+    if (!VALID_SQL_CASTS.has(explicit)) {
+      throw new Error(`batchUpdateWithValues: unsupported SQL cast "${String(explicit)}".`);
+    }
+    return explicit;
+  }
+  if (value instanceof Date) return 'timestamptz';
+  return null;
+};
+
 export async function batchUpdateWithValues<TKey, TCol extends Record<string, Scalar>>(
   db: DrizzleDB,
   tableName: string,
   keyColumnName: string,
   rows: ReadonlyArray<BatchUpdateRow<TKey, TCol>>,
+  options?: BatchUpdateOptions<TCol>,
 ): Promise<number> {
   if (rows.length === 0) {
     return 0;
+  }
+
+  const keyType = options?.keyType ?? 'text';
+  if (!VALID_SQL_CASTS.has(keyType)) {
+    throw new Error(`batchUpdateWithValues: unsupported key SQL cast "${String(keyType)}".`);
   }
 
   const sampleColumns = rows[0].columns;
@@ -110,13 +147,17 @@ export async function batchUpdateWithValues<TKey, TCol extends Record<string, Sc
     .reduce((acc, cur) => sql`${acc}, ${cur}`);
 
   const valueListColumns = sql.raw([safeKey, ...safeColumns].join(', '));
+  const keyCastSql = sql.raw(`::${keyType}`);
 
   const tupleChunks: ReturnType<typeof sql>[] = [];
   for (const row of rows) {
-    const keyPlaceholder = sql`${String(row.key)}::text`;
-    const columnPlaceholders = columnNames.map(
-      (columnName) => sql`${toBindValue(row.columns[columnName])}`,
-    );
+    const keyPlaceholder = sql`${String(row.key)}${keyCastSql}`;
+    const columnPlaceholders = columnNames.map((columnName) => {
+      const rawValue = row.columns[columnName];
+      const cast = inferCast(rawValue, options?.columnTypes?.[columnName]);
+      const bound = toBindValue(rawValue);
+      return cast ? sql`${bound}${sql.raw(`::${cast}`)}` : sql`${bound}`;
+    });
     const tuple = sql`(${keyPlaceholder}, ${sql.join(columnPlaceholders, sql`, `)})`;
     tupleChunks.push(tuple);
   }

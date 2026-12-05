@@ -1,24 +1,31 @@
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { SeedSummary } from '../infrastructure/types';
+import {
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
 import { userBadges } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
 
 type UserBadgeSeed = {
   userBadgeId: string;
   username: string;
   badgeSlug: string;
-  earnedAt: string;
+  daysAgo: number;
   progress?: Record<string, unknown>;
   metadata?: Record<string, unknown>;
 };
 
-const USER_BADGE_SEEDS: UserBadgeSeed[] = [
+const DAY_MS = 86_400_000;
+
+const USER_BADGE_SEEDS: readonly UserBadgeSeed[] = [
   {
     userBadgeId: '51111111-1111-7111-8111-111111111111',
     username: 'learner_user',
     badgeSlug: 'first-quiz',
-    earnedAt: '2026-06-28T08:00:00.000Z',
+    daysAgo: 3,
     progress: { quizzesCompleted: 1, threshold: 1 },
     metadata: { source: 'direct_seed', note: 'Completed first quiz' },
   },
@@ -26,15 +33,15 @@ const USER_BADGE_SEEDS: UserBadgeSeed[] = [
     userBadgeId: '51111111-1111-7111-8111-111111111112',
     username: 'learner_user',
     badgeSlug: 'xp-100',
-    earnedAt: '2026-06-29T08:30:00.000Z',
-    progress: { xpTotal: 100, threshold: 100 },
+    daysAgo: 2,
+    progress: { xpTotal: 480, threshold: 100 },
     metadata: { source: 'ranking_seed' },
   },
   {
     userBadgeId: '52222222-2222-7222-8222-222222222221',
     username: 'power_user',
     badgeSlug: 'first-quiz',
-    earnedAt: '2026-06-27T10:00:00.000Z',
+    daysAgo: 5,
     progress: { quizzesCompleted: 1, threshold: 1 },
     metadata: { source: 'direct_seed' },
   },
@@ -42,8 +49,8 @@ const USER_BADGE_SEEDS: UserBadgeSeed[] = [
     userBadgeId: '52222222-2222-7222-8222-222222222222',
     username: 'power_user',
     badgeSlug: 'perfect-score',
-    earnedAt: '2026-06-30T10:00:00.000Z',
-    progress: { perfectScores: 1, threshold: 1 },
+    daysAgo: 1,
+    progress: { perfectScores: 5, threshold: 1 },
     metadata: {
       source: 'direct_seed',
       note: 'Seeded directly to exercise badge list / revoke endpoints',
@@ -53,7 +60,7 @@ const USER_BADGE_SEEDS: UserBadgeSeed[] = [
     userBadgeId: '52222222-2222-7222-8222-222222222223',
     username: 'power_user',
     badgeSlug: 'rank-1',
-    earnedAt: '2026-06-30T10:00:00.000Z',
+    daysAgo: 1,
     progress: { globalRank: 1, threshold: 1 },
     metadata: { source: 'ranking_seed', period: 'all_time' },
   },
@@ -61,17 +68,16 @@ const USER_BADGE_SEEDS: UserBadgeSeed[] = [
     userBadgeId: '53333333-3333-7333-8333-333333333331',
     username: 'content_author',
     badgeSlug: 'rank-top-100',
-    earnedAt: '2026-06-28T14:00:00.000Z',
+    daysAgo: 3,
     progress: { globalRank: 3, threshold: 100 },
     metadata: { source: 'ranking_seed', period: 'all_time' },
   },
 ];
 
-export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createUserBadgeDomain = (): SeedDomain => ({
+  domain: 'user_badges',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
+    const nowMs = new Date(ctx.nowIso).getTime();
     const lookup = new SeedLookup(tx);
     let inserted = 0;
     let skipped = 0;
@@ -84,9 +90,11 @@ export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
         logger.warn(
           `User badge seed: badge "${seed.badgeSlug}" not found for ${seed.username}, skipping`,
         );
-        skipped++;
+        skipped += 1;
         continue;
       }
+
+      const earnedAt = new Date(nowMs - seed.daysAgo * DAY_MS).toISOString();
 
       const touched = await tx
         .insert(userBadges)
@@ -94,7 +102,7 @@ export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
           userBadgeId: seed.userBadgeId,
           userId,
           badgeId,
-          earnedAt: seed.earnedAt,
+          earnedAt,
           badgeVersion: '1.0.0',
           progress: seed.progress ?? {},
           metadata: seed.metadata ?? {},
@@ -105,15 +113,13 @@ export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
         .onConflictDoNothing()
         .returning({ userBadgeId: userBadges.userBadgeId });
 
-      // Record the seeded user-badge so SEED_RECORD.md lists every award that
-      // the seed defines — even on re-runs where the row already exists.
       recorder.record({
         kind: 'User Badges',
         id: `${seed.username}:${seed.badgeSlug}`,
         fields: {
           username: seed.username,
           badgeSlug: seed.badgeSlug,
-          earnedAt: seed.earnedAt,
+          earnedAt,
         },
         details: {
           userBadgeId: seed.userBadgeId,
@@ -121,18 +127,15 @@ export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
           badgeId,
           badgeSlug: seed.badgeSlug,
           username: seed.username,
-          earnedAt: seed.earnedAt,
+          earnedAt,
           badgeVersion: '1.0.0',
           progress: seed.progress ?? {},
           metadata: seed.metadata ?? {},
-          expiresAt: null,
-          revokedAt: null,
-          revocationReason: null,
         },
       });
 
       if (touched.length === 0) {
-        skipped++;
+        skipped += 1;
         continue;
       }
 
@@ -140,8 +143,6 @@ export const runUserBadgeSeed = async (): Promise<SeedSummary[]> => {
       logger.info(`User badge seeded: ${seed.username} earned "${seed.badgeSlug}"`);
     }
 
-    summaries.push({ domain: 'user_badges', inserted, updated: 0, skipped });
-  });
-
-  return summaries;
-};
+    return [{ domain: 'user_badges', inserted, updated: 0, skipped }];
+  },
+});

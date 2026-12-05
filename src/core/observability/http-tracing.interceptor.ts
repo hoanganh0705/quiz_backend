@@ -1,5 +1,12 @@
-import { CallHandler, ExecutionContext, Inject, Injectable, NestInterceptor } from '@nestjs/common';
-import { catchError, Observable, tap } from 'rxjs';
+import {
+  CallHandler,
+  ExecutionContext,
+  HttpException,
+  Inject,
+  Injectable,
+  NestInterceptor,
+} from '@nestjs/common';
+import { catchError, finalize, Observable, tap } from 'rxjs';
 import type { Request, Response } from 'express';
 import {
   TRACING_PROVIDER,
@@ -7,6 +14,7 @@ import {
   type SpanContext,
   type TracingProvider,
 } from '@/core/observability/tracing.provider';
+import { getCorrelationId } from '@/common/interceptors/correlation-id';
 
 const TRACEPARENT_HEADER = 'traceparent';
 
@@ -18,6 +26,11 @@ const parseTraceparent = (header: string | undefined): SpanContext | null => {
   if (!/^[0-9a-f]{32}$/.test(traceId)) return null;
   if (!/^[0-9a-f]{16}$/.test(spanId)) return null;
   return { traceId, spanId };
+};
+
+const stripQueryString = (url: string): string => {
+  const idx = url.indexOf('?');
+  return idx >= 0 ? url.slice(0, idx) : url;
 };
 
 @Injectable()
@@ -40,26 +53,45 @@ export class HttpTracingInterceptor implements NestInterceptor {
 
     const routePath = (req.route?.path as string | undefined) ?? req.path ?? 'unknown';
 
+    const correlationId = getCorrelationId();
+
     const span = this.tracing.startSpan(`HTTP ${req.method ?? 'UNKNOWN'} ${routePath}`, {
       kind: 'server',
       parent: parent ?? undefined,
       attributes: {
         'http.method': String(req.method ?? 'UNKNOWN'),
         'http.route': routePath,
-        'http.url': req.originalUrl ?? req.url ?? '',
+        'http.url': stripQueryString(req.originalUrl ?? req.url ?? ''),
         'http.user_agent': String(req.headers['user-agent'] ?? ''),
+        ...(correlationId ? { 'correlation.id': correlationId } : {}),
       },
     });
 
-    return next.handle().pipe(
-      tap(() => {
-        finalizeSpan(span, this.tracing, res.statusCode);
-      }),
-      catchError((error: unknown) => {
-        finalizeSpan(span, this.tracing, res.statusCode ?? 500);
-        // Re-throw so the global exception filter handles it.
-        throw error;
-      }),
+    let settled = false;
+    const settle = (statusCode: number | undefined): void => {
+      if (settled) return;
+      settled = true;
+      finalizeSpan(span, this.tracing, statusCode);
+    };
+
+    const spanContext: SpanContext = { traceId: span.traceId, spanId: span.spanId };
+    return this.tracing.runWithSpanContext(spanContext, () =>
+      next.handle().pipe(
+        tap(() => {
+          settle(res.statusCode);
+        }),
+        catchError((error: unknown) => {
+          const statusCode = error instanceof HttpException ? error.getStatus() : 500;
+          this.tracing.recordException(span, error);
+          settle(statusCode);
+          // Re-throw so the global exception filter handles it.
+          throw error;
+        }),
+        finalize(() => {
+          // Ensure active span is always ended even if client aborts or stream completes empty.
+          settle(res.statusCode);
+        }),
+      ),
     );
   }
 }

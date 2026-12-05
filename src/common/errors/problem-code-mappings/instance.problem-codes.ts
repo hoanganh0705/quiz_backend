@@ -62,4 +62,29 @@ export const InstanceProblemCodeMapping = {
     title: 'Conflict',
     typeUri: 'https://api.quiz.local/problems/instance-countdown-already-started',
   },
+  INSTANCE_NOT_RUNNING: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/instance-not-running',
+  },
+  PLAYER_NOT_IN_INSTANCE: {
+    status: HttpStatus.NOT_FOUND,
+    title: 'NotFound',
+    typeUri: 'https://api.quiz.local/problems/player-not-in-instance',
+  },
+  PLAYER_ATTEMPT_NOT_READY: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/player-attempt-not-ready',
+  },
+  PLAYER_ILLEGAL_TRANSITION: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/player-illegal-transition',
+  },
+  PLAYER_MISSING_ATTEMPT: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/player-missing-attempt',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

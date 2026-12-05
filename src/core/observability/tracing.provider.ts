@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
@@ -26,6 +27,7 @@ export type SpanContext = {
 @Injectable()
 export class TracingProvider implements OnModuleInit, OnModuleDestroy {
   private readonly activeSpans = new Map<string, Span>();
+  private readonly spanStorage = new AsyncLocalStorage<SpanContext>();
   protected readonly completedSpans: Span[] = [];
   private flushInterval: NodeJS.Timeout | null = null;
 
@@ -41,11 +43,20 @@ export class TracingProvider implements OnModuleInit, OnModuleDestroy {
     this.flushInterval = setInterval(() => {
       this.flush();
     }, 5_000);
+    this.flushInterval.unref();
   }
 
   onModuleDestroy(): void {
     if (this.flushInterval) clearInterval(this.flushInterval);
     this.flush();
+  }
+
+  getCurrentSpanContext(): SpanContext | undefined {
+    return this.spanStorage.getStore();
+  }
+
+  runWithSpanContext<T>(context: SpanContext, fn: () => T): T {
+    return this.spanStorage.run(context, fn);
   }
 
   startSpan(
@@ -56,12 +67,13 @@ export class TracingProvider implements OnModuleInit, OnModuleDestroy {
       attributes?: Record<string, string | number | boolean>;
     } = {},
   ): Span {
-    const traceId = options.parent?.traceId ?? generateTraceId();
+    const parent = options.parent ?? this.spanStorage.getStore();
+    const traceId = parent?.traceId ?? generateTraceId();
     const spanId = generateSpanId();
     const span: Span = {
       traceId,
       spanId,
-      parentSpanId: options.parent?.spanId,
+      parentSpanId: parent?.spanId,
       name,
       kind: options.kind ?? 'internal',
       startTimeNs: process.hrtime.bigint(),
@@ -102,15 +114,18 @@ export class TracingProvider implements OnModuleInit, OnModuleDestroy {
     task: (span: Span) => Promise<T>,
   ): Promise<T> {
     const span = this.startSpan(name, options);
-    try {
-      const result = await task(span);
-      this.endSpan(span, 'ok');
-      return result;
-    } catch (error) {
-      this.recordException(span, error);
-      this.endSpan(span, 'error');
-      throw error;
-    }
+    const ctx: SpanContext = { traceId: span.traceId, spanId: span.spanId };
+    return this.spanStorage.run(ctx, async () => {
+      try {
+        const result = await task(span);
+        this.endSpan(span, 'ok');
+        return result;
+      } catch (error) {
+        this.recordException(span, error);
+        this.endSpan(span, 'error');
+        throw error;
+      }
+    });
   }
 
   getActiveSpanCount(): number {
@@ -164,7 +179,11 @@ export class TracingProvider implements OnModuleInit, OnModuleDestroy {
         status: span.status,
         durationMs: Math.round(durationMs),
         attributes: span.attributes,
-        events: span.events,
+        events: span.events.map((event) => ({
+          name: event.name,
+          timeNs: event.timeNs.toString(),
+          ...(event.attributes ? { attributes: event.attributes } : {}),
+        })),
       });
     }
   }

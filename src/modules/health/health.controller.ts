@@ -1,4 +1,5 @@
 import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import type { Response } from 'express';
 import { ApiOperation, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
@@ -18,6 +19,7 @@ import { HealthPresenter } from './health.presenter';
 import { HealthQueueProbe } from './health-queue-probe';
 
 @Public()
+@SkipThrottle()
 @ApiTags('health')
 @Controller('health')
 export class HealthController {

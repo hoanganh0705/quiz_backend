@@ -1,7 +1,10 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Controller, Get, Header, Inject, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { SkipThrottle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Public } from '@/common/decorators/public.decorator';
+import { SkipResponseEnvelope } from '@/common/decorators/skip-response-envelope.decorator';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { METRICS_REGISTRY, type MetricsRegistry } from '@/core/observability/metrics.registry';
 import { RedisService } from '@/core/redis/redis.service';
@@ -19,12 +22,9 @@ type OutboxLagRow = { lag: string };
 type OutboxLagResult = { rows: OutboxLagRow[] };
 
 const constantTimeEquals = (a: string, b: string): boolean => {
-  if (a.length !== b.length) return false;
-  let mismatch = 0;
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return mismatch === 0;
+  const hashA = createHash('sha256').update(a).digest();
+  const hashB = createHash('sha256').update(b).digest();
+  return timingSafeEqual(hashA, hashB);
 };
 
 const readPrometheusToken = (req: Request): string | undefined => {
@@ -35,6 +35,8 @@ const readPrometheusToken = (req: Request): string | undefined => {
 };
 
 @Public()
+@SkipThrottle()
+@SkipResponseEnvelope()
 @ApiExcludeController()
 @Controller('metrics')
 export class MetricsController {
@@ -52,10 +54,9 @@ export class MetricsController {
   @Get()
   @Header('Content-Type', METRICS_CONTENT_TYPE)
   async scrape(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<string> {
-    const nodeEnv = this.configService.get<string>('NODE_ENV');
     const configuredToken = this.configService.get<string | null>('PROMETHEUS_SCRAPE_TOKEN');
 
-    if (nodeEnv === 'production' && configuredToken) {
+    if (configuredToken && configuredToken.trim().length > 0) {
       const headerToken = readPrometheusToken(req);
       if (!headerToken || !constantTimeEquals(headerToken, configuredToken)) {
         throw new UnauthorizedException('Prometheus scrape token is missing or invalid');
@@ -74,11 +75,14 @@ export class MetricsController {
 
   private refreshCircuitGauge(): void {
     const m = this.redisService.getCircuitMetrics();
-    const state = m.state as 'closed' | 'open' | 'half_open';
+    const state: 'closed' | 'open' | 'half_open' =
+      typeof this.redisService.getCircuitState === 'function'
+        ? this.redisService.getCircuitState()
+        : m.state === 'half-open'
+          ? 'half_open'
+          : m.state;
     this.metrics.setRedisCircuitState(state);
-    if (m.shortCircuitedCount > 0) {
-      this.metrics.incRedisCircuitShortCircuits();
-    }
+    this.metrics.setRedisCircuitShortCircuits(m.shortCircuitedCount);
   }
 
   private async refreshQueueDepthGauge(): Promise<void> {
@@ -118,6 +122,7 @@ export class MetricsController {
           AND dlq_reason IS NOT NULL
         GROUP BY aggregate_type
       `)) as unknown as { rows: Array<{ aggregate_type: string; count: number }> };
+      this.metrics.resetOutboxDlqCounts();
       for (const row of result.rows) {
         this.metrics.setOutboxDlqCount(row.aggregate_type, row.count);
       }

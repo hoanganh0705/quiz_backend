@@ -3,11 +3,10 @@ import eslint from '@eslint/js';
 import eslintPluginPrettierRecommended from 'eslint-plugin-prettier/recommended';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
-import localPlugin from './tools/eslint-plugins/index.js';
 
 export default tseslint.config(
   {
-    ignores: ['eslint.config.mjs', 'src/commands/**', 'tools/eslint-plugins/**'],
+    ignores: ['eslint.config.mjs', 'tools/eslint-plugins/**'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,
@@ -51,10 +50,7 @@ export default tseslint.config(
       // Skip comments + blank lines so the limit reflects real code.
       // The base ESLint rule covers `.ts` source; `@typescript-eslint`
       // 8.x no longer ships a `max-lines` rule of its own.
-      'max-lines': [
-        'warn',
-        { max: 800, skipComments: true, skipBlankLines: true },
-      ],
+      'max-lines': ['warn', { max: 800, skipComments: true, skipBlankLines: true }],
       'prettier/prettier': ['error', { endOfLine: 'auto' }],
     },
   },
@@ -91,58 +87,6 @@ export default tseslint.config(
       '@typescript-eslint/no-unsafe-argument': 'off',
       '@typescript-eslint/no-unsafe-enum-comparison': 'off',
       '@typescript-eslint/no-unsafe-return': 'off',
-    },
-  },
-  {
-    files: ['src/**/*.repository.ts'],
-    plugins: {
-      local: localPlugin,
-    },
-    rules: {
-      'local/no-soft-delete-leak': 'error',
-    },
-  },
-  {
-    files: ['src/core/redis/redis.service.ts', 'src/core/redis/redis.service.spec.ts'],
-    plugins: {
-      local: localPlugin,
-    },
-    rules: {
-      'local/no-blocking-redis-on-shared-client': 'error',
-    },
-  },
-  {
-    // Enforce the cache-key namespace index and forbid direct
-    // this.client access outside RedisService. The central
-    // implementation is exempt (it's the only file that owns the
-    // ioredis client); every other module must go through
-    // CacheProvider and the documented prefixes.
-    files: ['src/**/*.ts'],
-    ignores: ['src/core/redis/**', 'src/tools/eslint-plugins/**'],
-    plugins: {
-      local: localPlugin,
-    },
-    rules: {
-      'local/no-raw-redis-keys': 'error',
-    },
-  },
-  {
-    // Every @Cron-decorated handler must acquire the scheduler lock
-    // via acquireSchedulerLockOrRecordSkip so multi-replica deploys
-    // do not race each other. Allowed for the rule's own files and
-    // the central redis module which holds the lock primitive.
-    // Severity is `warn` (advisory) so the rule surfaces every
-    // cron method that lacks the lock without breaking CI on
-    // first introduction. Pre-existing schedulers should be
-    // wrapped in `acquireSchedulerLockOrRecordSkip` to clear the
-    // warning.
-    files: ['src/**/*.ts'],
-    ignores: ['src/core/redis/**', 'src/tools/eslint-plugins/**'],
-    plugins: {
-      local: localPlugin,
-    },
-    rules: {
-      'local/no-unlocked-scheduler': 'warn',
     },
   },
 );

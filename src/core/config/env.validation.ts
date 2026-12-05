@@ -1,3 +1,6 @@
+import { parseDurationToSeconds } from '@/core/utils/duration.util';
+import { DEFAULT_RETRY_QUEUE_DLQ_KEYS } from './retry-queue.config';
+
 export type NodeEnv = 'development' | 'test' | 'production';
 
 const NODE_ENVS = ['development', 'test', 'production'] as const;
@@ -5,8 +8,6 @@ const EMAIL_PROVIDERS = ['resend'] as const;
 const PAYMENT_GATEWAY_ADAPTERS = ['payos', 'fake'] as const;
 const DATABASE_PROTOCOLS = ['postgres:', 'postgresql:'] as const;
 const REDIS_PROTOCOLS = ['redis:', 'rediss:'] as const;
-
-const TOKEN_EXPIRES_IN_PATTERN = /^(\d+)([smhd])?$/;
 
 const parseRequiredString = (env: Record<string, unknown>, key: string): string => {
   const value = env[key];
@@ -248,13 +249,8 @@ const parseEnum = <T extends string>(
  */
 const parseTokenExpiresIn = (env: Record<string, unknown>, key: string): string => {
   const rawValue = parseRequiredString(env, key).toLowerCase();
-
-  if (!TOKEN_EXPIRES_IN_PATTERN.test(rawValue)) {
-    throw new Error(
-      `${key} has invalid format. Use number or number + s/m/h/d (e.g., 60, 30s, 15m, 24h, 7d)`,
-    );
-  }
-
+  // Delegate to the single authoritative duration parser (also rejects 0 / non-positive durations).
+  parseDurationToSeconds(rawValue, key);
   return rawValue;
 };
 
@@ -368,7 +364,10 @@ export const validateEnv = (env: Record<string, unknown>) => {
   const emailCircuitFailureThreshold = parsePositiveInteger(env, 'EMAIL_CB_FAILURE_THRESHOLD', 5);
   const emailCircuitResetTimeoutMs = parsePositiveInteger(env, 'EMAIL_CB_RESET_TIMEOUT_MS', 30_000);
 
-  const storageAdapter = parseStringWithDefault(env, 'STORAGE_ADAPTER', 'r2');
+  const storageAdapter = parseStringWithDefault(env, 'STORAGE_ADAPTER', 'r2').toLowerCase();
+  if (storageAdapter !== 'r2' && storageAdapter !== 'fake') {
+    throw new Error('STORAGE_ADAPTER must be one of: r2, fake');
+  }
 
   const r2AccountId = typeof env.R2_ACCOUNT_ID === 'string' ? env.R2_ACCOUNT_ID.trim() : '';
   const r2AccessKeyId = typeof env.R2_ACCESS_KEY_ID === 'string' ? env.R2_ACCESS_KEY_ID.trim() : '';
@@ -376,18 +375,18 @@ export const validateEnv = (env: Record<string, unknown>) => {
     typeof env.R2_SECRET_ACCESS_KEY === 'string' ? env.R2_SECRET_ACCESS_KEY.trim() : '';
   const r2BucketName = parseStringWithDefault(env, 'R2_BUCKET_NAME', 'quiz-app-assets');
   const r2PublicUrl = typeof env.R2_PUBLIC_URL === 'string' ? env.R2_PUBLIC_URL.trim() : '';
-  const r2Endpoint = typeof env.R2_ENDPOINT === 'string' ? env.R2_ENDPOINT.trim() : '';
-  const r2Folder = parseStringWithDefault(env, 'R2_FOLDER', 'quiz-app');
 
   const port = parsePositiveInteger(env, 'PORT', 3000);
   const nodeEnv = parseEnum(env, 'NODE_ENV', NODE_ENVS, 'NODE_ENV');
   const isProduction = nodeEnv === 'production';
 
+  if (isProduction && storageAdapter === 'fake') {
+    throw new Error('STORAGE_ADAPTER="fake" is forbidden in production');
+  }
+
   if (isProduction && storageAdapter === 'r2') {
-    if (!r2AccountId && !r2Endpoint) {
-      throw new Error(
-        'R2_ACCOUNT_ID or R2_ENDPOINT must be defined in production when STORAGE_ADAPTER is "r2"',
-      );
+    if (!r2AccountId) {
+      throw new Error('R2_ACCOUNT_ID must be defined in production when STORAGE_ADAPTER is "r2"');
     }
     if (!r2AccessKeyId) {
       throw new Error(
@@ -439,6 +438,13 @@ export const validateEnv = (env: Record<string, unknown>) => {
     );
   }
 
+  const allowProdOutboxOperations = parseBoolean(env, 'ALLOW_PROD_OUTBOX_OPERATIONS', false);
+  if (nodeEnv === 'production' && allowProdOutboxOperations) {
+    throw new Error(
+      'ALLOW_PROD_OUTBOX_OPERATIONS must not be true in production; this is an emergency escape hatch only.',
+    );
+  }
+
   // Auth security knobs (defaulted; rejected in production when nonsensical)
   const passwordHistorySize = parsePositiveInteger(env, 'PASSWORD_HISTORY_SIZE', 5);
   const authAuditRetentionDays = parsePositiveInteger(env, 'AUTH_AUDIT_RETENTION_DAYS', 365);
@@ -469,27 +475,32 @@ export const validateEnv = (env: Record<string, unknown>) => {
   );
 
   // Runtime feature toggles
+  const authThrottleDisabled = parseBoolean(env, 'AUTH_THROTTLE_DISABLED', false);
+  if (isProduction && authThrottleDisabled) {
+    throw new Error('AUTH_THROTTLE_DISABLED="true" is forbidden in production');
+  }
+
   const disableRedisSocketAdapter = parseBoolean(env, 'DISABLE_REDIS_SOCKET_ADAPTER', false);
   const swaggerEnabled = parseBoolean(env, 'SWAGGER_ENABLED', false);
 
   // Tournament queue concurrency (BullMQ consumer pool)
   const tournamentQueueConcurrency = parsePositiveInteger(env, 'TOURNAMENT_QUEUE_CONCURRENCY', 5);
 
-  // Retry queue DLQ key prefixes (per tier)
+  // Retry queue DLQ keys (per tier) — must match event bus producers
   const retryQueueDlqAttemptKey = parseStringWithDefault(
     env,
     'RETRY_QUEUE_DLQ_ATTEMPT_KEY',
-    'tier:attempt:dlq',
+    DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt,
   );
   const retryQueueDlqCoinKey = parseStringWithDefault(
     env,
     'RETRY_QUEUE_DLQ_COIN_KEY',
-    'tier:coin:dlq',
+    DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin,
   );
   const retryQueueDlqCommentKey = parseStringWithDefault(
     env,
     'RETRY_QUEUE_DLQ_COMMENT_KEY',
-    'tier:comment:dlq',
+    DEFAULT_RETRY_QUEUE_DLQ_KEYS.comment,
   );
 
   const softDeleteRetentionDays = (() => {
@@ -651,14 +662,13 @@ export const validateEnv = (env: Record<string, unknown>) => {
     R2_SECRET_ACCESS_KEY: r2SecretAccessKey,
     R2_BUCKET_NAME: r2BucketName,
     R2_PUBLIC_URL: r2PublicUrl,
-    R2_ENDPOINT: r2Endpoint,
-    R2_FOLDER: r2Folder,
     APP_NAME: appName,
     APP_VERSION: appVersion,
     APP_DESCRIPTION: appDescription,
     APP_URL: appUrl,
     SOFT_DELETE_RETENTION_DAYS: softDeleteRetentionDays,
     ALLOW_PROD_SEED: allowProdSeed,
+    ALLOW_PROD_OUTBOX_OPERATIONS: allowProdOutboxOperations,
     PASSWORD_HISTORY_SIZE: passwordHistorySize,
     AUTH_AUDIT_RETENTION_DAYS: authAuditRetentionDays,
     AUTH_OUTBOX_MAX_RETRIES: authOutboxMaxRetries,

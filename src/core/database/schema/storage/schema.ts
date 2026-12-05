@@ -39,7 +39,7 @@ export const storageAssets = pgTable(
       .notNull(),
     /**
      * The storage `public_id`, server-generated as
-     * `${R2_FOLDER}/${purposeFolder}/${ownerId}/${uuidv7()}`.
+     * `quiz-app/${purposeFolder}/${ownerId}/${uuidv7()}`.
      * UNIQUE — a collision implies either a duplicate upload (which we
      * treat as a bug) or a forged id (which we reject at the lookup).
      */

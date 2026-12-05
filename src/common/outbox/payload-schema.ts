@@ -16,6 +16,8 @@
  * disagree.
  */
 
+import { isObjectRecord } from '@/common/utils/object.util';
+
 export interface AttemptXpOutboxPayload {
   readonly userId: string;
   readonly attemptId: string;
@@ -49,10 +51,6 @@ export class OutboxPayloadValidationError extends Error {
   }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string' || value.length === 0) {
     throw new OutboxPayloadValidationError(field, `expected non-empty string, got ${typeof value}`);
@@ -80,15 +78,9 @@ function optionalString(value: unknown, field: string): string | undefined {
 
 /**
  * Validate the shape of an `attempt.xp_to_publish` outbox payload.
- *
- * Producers must supply `userId`, `attemptId`, `amount`,
- * `idempotencyKey`, and `timestamp`; `correlationId` is optional
- * but must be a string when present. The returned value is the same
- * payload, narrowed to the canonical interface so callers can rely
- * on field presence without further checks.
  */
 export function parseAttemptXpOutboxPayload(value: unknown): AttemptXpOutboxPayload {
-  if (!isPlainObject(value)) {
+  if (!isObjectRecord(value)) {
     throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
   }
   const userId = requireString(value['userId'], 'userId');
@@ -106,7 +98,7 @@ export function parseAttemptXpOutboxPayload(value: unknown): AttemptXpOutboxPayl
  * `challengeId` substituted for `attemptId`.
  */
 export function parseDailyChallengeXpOutboxPayload(value: unknown): DailyChallengeXpOutboxPayload {
-  if (!isPlainObject(value)) {
+  if (!isObjectRecord(value)) {
     throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
   }
   const userId = requireString(value['userId'], 'userId');

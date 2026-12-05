@@ -1,13 +1,19 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { DEFAULT_RETRY_QUEUE_DLQ_KEYS } from '@/core/config';
 import { Cron } from '@nestjs/schedule';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import { deadLetterEvents } from '@/core/database/schema/dead-letter/schema';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
-import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import { RetryQueueMetrics } from '@/core/redis/retry-queue.metrics';
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+
 import type { DrizzleDB } from '@/core/database/database.module';
 
 const DLQ_DRAIN_LOCK_KEY = 'common:cron:retry_queue_dlq_drain';
@@ -60,16 +66,24 @@ export class RetryQueueDrainScheduler {
     private readonly metrics: MetricsRegistry | undefined,
     @InjectPinoLogger(RetryQueueDrainScheduler.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    configService?: ConfigService,
   ) {
+    const readKey = (envKey: string, fallback: string): string =>
+      configService?.get<string>(envKey) ?? process.env[envKey] ?? fallback;
+
     this.tiers = [
       {
         tier: 'attempt',
-        deadLetterKey: process.env.RETRY_QUEUE_DLQ_ATTEMPT_KEY ?? 'tier:attempt:dlq',
+        deadLetterKey: readKey('RETRY_QUEUE_DLQ_ATTEMPT_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt),
       },
-      { tier: 'coin', deadLetterKey: process.env.RETRY_QUEUE_DLQ_COIN_KEY ?? 'tier:coin:dlq' },
+      {
+        tier: 'coin',
+        deadLetterKey: readKey('RETRY_QUEUE_DLQ_COIN_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin),
+      },
       {
         tier: 'comment',
-        deadLetterKey: process.env.RETRY_QUEUE_DLQ_COMMENT_KEY ?? 'tier:comment:dlq',
+        deadLetterKey: readKey('RETRY_QUEUE_DLQ_COMMENT_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.comment),
       },
     ];
   }
@@ -132,9 +146,9 @@ export class RetryQueueDrainScheduler {
     while (drained < DLQ_DRAIN_BATCH) {
       const raw = await this.cache.lpopJson<DeadLetterEnvelope>(deadLetterKey);
       if (raw === null) break;
-      drained += 1;
       try {
         await this.persistEnvelope(tier, deadLetterKey, raw);
+        drained += 1;
       } catch (error) {
         this.logger.error({
           event: 'retry_queue_dlq_drain_persist_failed',
@@ -142,6 +156,20 @@ export class RetryQueueDrainScheduler {
           deadLetterKey,
           error: error instanceof Error ? error.message : String(error),
         });
+        // Re-enqueue back onto the DLQ list so DB hiccups never drop dead-lettered events.
+        try {
+          if (typeof this.cache.rpushJson === 'function') {
+            await this.cache.rpushJson(deadLetterKey, raw);
+          }
+        } catch (requeueError) {
+          this.logger.error({
+            event: 'retry_queue_dlq_drain_requeue_failed',
+            tier,
+            deadLetterKey,
+            error: requeueError instanceof Error ? requeueError.message : String(requeueError),
+          });
+        }
+        break;
       }
     }
     if (drained > 0) {

@@ -1,7 +1,7 @@
 import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { decodeInstanceCursor } from '@/common/utils/cursor.util';
+import { decodeInstanceCursor } from '../transport/utils/instance-cursor.util';
 import { QUIZ_INSTANCE_REPOSITORY_PORT } from './ports';
 import type { QuizInstanceRepositoryPort, InstanceCursorPayload } from './ports';
 import { INSTANCE_DOMAIN_EVENT_BUS } from './events';
@@ -618,7 +618,7 @@ export class InstanceService {
       await this.attemptCommandService.completeAttempt(player.attemptId, {
         sub: player.userId,
         role: 'user',
-      } as JwtPayload);
+      });
     } catch (error) {
       this.logger.warn({
         event: 'instance_auto_complete_attempt_failed',
@@ -647,7 +647,7 @@ export class InstanceService {
           await this.attemptCommandService!.completeAttempt(p.attemptId!, {
             sub: p.userId,
             role: 'user',
-          } as JwtPayload);
+          });
         }),
     );
   }

@@ -16,6 +16,8 @@
  * treat "no referent" as a structural absence, not as a typed
  * reference of `kind: null | id: null`.
  */
+import { BaseDomainException } from '@/common/errors/base-domain.exception';
+
 export type ReferencedEntity =
   | { kind: 'attempt'; id: string }
   | { kind: 'daily_challenge'; id: string }
@@ -64,12 +66,12 @@ export type QuizAttemptContextReference = Extract<ReferencedEntity, { kind: 'tou
  * errors (which surface later as 23503) so the user sees a clean
  * domain error instead of a raw database constraint failure.
  */
-export class ReferencedEntityNotFoundError extends Error {
+export class ReferencedEntityNotFoundError extends BaseDomainException {
+  readonly code = 'REFERENCED_ENTITY_NOT_FOUND';
   public readonly entity: ReferencedEntity;
 
   constructor(entity: ReferencedEntity) {
     super(`Referenced entity not found: kind=${entity.kind} id=${entity.id}`);
-    this.name = 'ReferencedEntityNotFoundError';
     this.entity = entity;
   }
 }
@@ -80,7 +82,8 @@ export class ReferencedEntityNotFoundError extends Error {
  * the existence check so that "obviously bad" inputs fail fast
  * with a domain error rather than triggering a DB query.
  */
-export class ReferencedEntityInvalidError extends Error {
+export class ReferencedEntityInvalidError extends BaseDomainException {
+  readonly code = 'REFERENCED_ENTITY_INVALID';
   public readonly entity:
     ReferencedEntity | { kind: ReferencedEntity['kind']; id: '' | null | undefined };
 
@@ -89,7 +92,6 @@ export class ReferencedEntityInvalidError extends Error {
     reason: string,
   ) {
     super(`Referenced entity invalid: ${reason} (kind=${entity.kind} id=${String(entity.id)})`);
-    this.name = 'ReferencedEntityInvalidError';
     this.entity = entity;
   }
 }

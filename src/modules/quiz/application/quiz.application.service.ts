@@ -39,8 +39,7 @@ import {
   QUIZ_REPOSITORY_PORT,
   type QuizRepositoryPort,
 } from '../domain/ports/quiz-repository.port';
-import { StorageApplicationService } from '@/core/storage/application/storage.application.service';
-import { StorageImageLifecycleService } from '@/core/storage/application/storage-image-lifecycle.service';
+import { StorageImageLifecycleService } from '@/core/storage';
 import { QuizCacheService } from './quiz-cache.service';
 import { QuizStatsHistoryService } from './quiz-stats-history.service';
 import { QuizAssetOwnershipGuard } from './quiz-asset-ownership.guard';
@@ -55,7 +54,6 @@ export class QuizApplicationService implements QuizListingPort {
     private readonly userDomainService: UserDomainService,
     @Inject(QUIZ_REPOSITORY_PORT)
     private readonly quizRepository: QuizRepositoryPort,
-    private readonly storageOwnership: StorageApplicationService,
     private readonly storageLifecycle: StorageImageLifecycleService,
     private readonly quizCache: QuizCacheService,
     private readonly quizStatsHistory: QuizStatsHistoryService,
@@ -534,6 +532,10 @@ export class QuizApplicationService implements QuizListingPort {
   async updateQuiz(quizId: string, user: JwtPayload, dto: UpdateQuizDto): Promise<QuizResponseDto> {
     await this.assetOwnership.assertCallerOwnsQuizImage(dto.imagePublicId, user);
 
+    // Snapshot the previous cover publicId BEFORE persisting the update so
+    // the lifecycle service can delete the replaced object from storage.
+    const previousCoverPublicId = await this.quizRepository.findQuizCoverPublicIdById(quizId);
+
     const command: UpdateQuizCommand = {
       title: dto.title,
       description: dto.description,
@@ -547,8 +549,8 @@ export class QuizApplicationService implements QuizListingPort {
     const { row, tags } = await this.quizCommandService.updateQuiz(quizId, user, command);
     const newPublicId = dto.imagePublicId !== undefined ? dto.imagePublicId : row.imagePublicId;
     try {
-      await this.storageLifecycle.replaceQuizCover(quizId, newPublicId, (id) =>
-        this.quizRepository.findQuizCoverPublicIdById(id),
+      await this.storageLifecycle.replaceQuizCover(quizId, newPublicId, () =>
+        Promise.resolve(previousCoverPublicId),
       );
     } catch (err) {
       this.logger.warn({

@@ -16,7 +16,7 @@ interface QueueLike {
   getJobCounts: (
     ...statuses: Array<'waiting' | 'active' | 'delayed' | 'failed' | 'stalled'>
   ) => Promise<Record<string, number>>;
-  client?: BullmqClientLike;
+  client?: BullmqClientLike | Promise<BullmqClientLike>;
 }
 
 const EMPTY_QUEUE_PROBE: QueueProbeDto = Object.freeze({
@@ -61,7 +61,7 @@ export class HealthQueueProbe {
       const failed = Number(counts.failed ?? 0);
       const stalled = Number(counts.stalled ?? 0);
 
-      const client = queue.client;
+      const client = await Promise.resolve(queue.client);
       const workerConnected = client !== undefined && client.status === 'ready';
 
       return {

@@ -105,6 +105,15 @@ export class RedisService
     private readonly tracingWrapper?: RedisTracingWrapper,
   ) {
     const rawClient = new Redis(this.redisUrl, this.redisOptionsWithPrefix);
+    rawClient.on('error', (err: Error) => {
+      this.logger.error(
+        {
+          event: 'redis.client.error',
+          message: err.message,
+        },
+        'Redis client error',
+      );
+    });
     this.client = this.tracingWrapper ? this.tracingWrapper.wrap(rawClient) : rawClient;
   }
 
@@ -122,12 +131,7 @@ export class RedisService
     maxRetriesPerRequest: 3,
     enableReadyCheck: true,
     lazyConnect: false,
-    retryStrategy: (times: number) => {
-      if (times > 3) {
-        return null;
-      }
-      return Math.min(times * 200, 1000);
-    },
+    retryStrategy: (times: number) => Math.min(times * 200, 5_000),
   };
 
   private get redisOptionsWithPrefix(): RedisOptions {
@@ -260,6 +264,9 @@ export class RedisService
       throw new Error('batchSize must be a positive integer');
     }
 
+    const prefix = this.redisConfig.keyPrefix ?? '';
+    const scanPattern = prefix && !pattern.startsWith(prefix) ? `${prefix}${pattern}` : pattern;
+
     return this.circuitBreaker.exec(0, async () => {
       let cursor = '0';
       let deleted = 0;
@@ -268,13 +275,19 @@ export class RedisService
         const [nextCursor, batch] = await this.client.scan(
           cursor,
           'MATCH',
-          pattern,
+          scanPattern,
           'COUNT',
           batchSize,
         );
 
         if (batch.length > 0) {
-          const removed = await this.client.unlink(...batch);
+          // ioredis does not prefix SCAN MATCH patterns, but it DOES apply
+          // keyPrefix to UNLINK key arguments. Strip keyPrefix from keys
+          // returned by SCAN so UNLINK does not double-prefix them.
+          const keysToUnlink = prefix
+            ? batch.map((k) => (k.startsWith(prefix) ? k.slice(prefix.length) : k))
+            : batch;
+          const removed = await this.client.unlink(...keysToUnlink);
           deleted += Number(removed) || 0;
         }
 
@@ -286,23 +299,31 @@ export class RedisService
   }
 
   async getOrSet<T>(key: string, ttlMs: number, fetcher: () => Promise<T>): Promise<T> {
-    return this.circuitBreaker.exec(undefined as unknown as T, async () => {
-      const cached = await this.get(key);
-      if (cached !== null) {
-        try {
-          return JSON.parse(cached) as T;
-        } catch {
-          this.logger.warn({
-            event: 'redis_cache_parse_failed',
-            key,
-          });
-        }
-      }
+    let cached: string | null = null;
+    try {
+      cached = await this.get(key);
+    } catch {
+      // Pre-open Redis error — fall through to fetcher so cache failures never break reads.
+    }
 
-      const value = await fetcher();
+    if (cached !== null) {
+      try {
+        return JSON.parse(cached) as T;
+      } catch {
+        this.logger.warn({
+          event: 'redis_cache_parse_failed',
+          key,
+        });
+      }
+    }
+
+    const value = await fetcher();
+    try {
       await this.set(key, JSON.stringify(value), ttlMs);
-      return value;
-    });
+    } catch {
+      // Best-effort cache fill.
+    }
+    return value;
   }
 
   /**
@@ -321,8 +342,14 @@ export class RedisService
     retryDelayMs = 50,
     maxRetries = 10,
   ): Promise<T> {
-    // First, try to get from cache
-    const cached = await this.get(key);
+    // First, try to get from cache (degrade gracefully on Redis errors)
+    let cached: string | null;
+    try {
+      cached = await this.get(key);
+    } catch {
+      return fetcher();
+    }
+
     if (cached !== null) {
       try {
         return JSON.parse(cached) as T;
@@ -334,19 +361,36 @@ export class RedisService
       }
     }
 
-    // Cache miss - try to acquire the computing lock
-    const lockKey = `${key}:computing`;
-    const lockAcquired = await this.client.set(lockKey, '1', 'PX', lockTtlMs, 'NX');
+    // If the circuit is open, bypass stampede lock coordination and compute directly
+    if (this.circuitBreaker.getMetrics().state === 'open') {
+      return fetcher();
+    }
 
-    if (lockAcquired) {
+    // Cache miss - try to acquire an owned advisory lock under the circuit breaker
+    const lockKey = `${key}:computing`;
+    let lockToken: string | null;
+    try {
+      lockToken = await this.acquireAdvisoryLock(lockKey, lockTtlMs);
+    } catch {
+      return fetcher();
+    }
+
+    if (lockToken) {
       // We got the lock - we're responsible for computing and caching
       try {
         const value = await fetcher();
-        await this.set(key, JSON.stringify(value), ttlMs);
+        try {
+          await this.set(key, JSON.stringify(value), ttlMs);
+        } catch {
+          // Best-effort cache fill
+        }
         return value;
       } finally {
-        // Release the lock
-        await this.client.del(lockKey);
+        try {
+          await this.releaseAdvisoryLock(lockKey, lockToken);
+        } catch {
+          // Lock will auto-expire after lockTtlMs
+        }
       }
     }
 
@@ -354,7 +398,13 @@ export class RedisService
     for (let i = 0; i < maxRetries; i++) {
       await this.sleep(retryDelayMs);
 
-      const retryCached = await this.get(key);
+      let retryCached: string | null;
+      try {
+        retryCached = await this.get(key);
+      } catch {
+        break;
+      }
+
       if (retryCached !== null) {
         try {
           return JSON.parse(retryCached) as T;
@@ -376,7 +426,11 @@ export class RedisService
     });
 
     const value = await fetcher();
-    await this.set(key, JSON.stringify(value), ttlMs);
+    try {
+      await this.set(key, JSON.stringify(value), ttlMs);
+    } catch {
+      // Best-effort cache fill
+    }
     return value;
   }
 
@@ -518,6 +572,9 @@ export class RedisService
    * {@link releaseAdvisoryLock} to safely release the lock.
    */
   async acquireAdvisoryLock(key: string, ttlMs: number): Promise<string | null> {
+    if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
+      throw new Error('ttlMs must be a positive integer');
+    }
     const token = crypto.randomUUID();
     return this.circuitBreaker.exec(null, async () => {
       const result = await this.client.set(key, token, 'PX', ttlMs, 'NX');
@@ -551,6 +608,9 @@ export class RedisService
   }
 
   async renewAdvisoryLock(key: string, token: string, ttlMs: number): Promise<boolean> {
+    if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
+      throw new Error('ttlMs must be a positive integer');
+    }
     const script = `
       if redis.call("GET", KEYS[1]) == ARGV[1] then
         return redis.call("PEXPIRE", KEYS[1], ARGV[2])

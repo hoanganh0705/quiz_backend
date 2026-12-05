@@ -34,10 +34,6 @@ export const userProfiles = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_user_profiles_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
     foreignKey({
       columns: [table.userId],
       foreignColumns: [users.userId],
@@ -72,10 +68,6 @@ export const userProfileSettings = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_user_profile_settings_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
     foreignKey({
       columns: [table.userId],
       foreignColumns: [users.userId],
@@ -93,7 +85,7 @@ export const userActivityEvents = pgTable(
       .notNull(),
     userId: uuid('user_id').notNull(),
     eventType: activityEventType().notNull(),
-    metadata: jsonb('metadata').default({}).notNull(),
+    metadata: jsonb('metadata').notNull(),
     visibility: activityVisibility('visibility').default('public').notNull(),
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'string' })
       .defaultNow()

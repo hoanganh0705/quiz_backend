@@ -1,15 +1,21 @@
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { SeedSummary } from '../infrastructure/types';
+import {
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
 import { quizReviews } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
 
 const REVIEW_SEEDS = [
   {
     userUsername: 'learner_user',
     quizSlug: 'javascript-fundamentals',
     rating: 5,
-    comment: 'Excellent quiz! Great questions that really test your understanding of JavaScript basics.',
+    comment:
+      'Excellent quiz! Great questions that really test your understanding of JavaScript basics.',
   },
   {
     userUsername: 'power_user',
@@ -21,15 +27,14 @@ const REVIEW_SEEDS = [
     userUsername: 'power_user',
     quizSlug: 'system-design-v2',
     rating: 5,
-    comment: 'Challenging but fair. The questions cover real-world scenarios you would encounter in system design interviews.',
+    comment:
+      'Challenging but fair. The questions cover real-world scenarios you would encounter in system design interviews.',
   },
-];
+] as const;
 
-export const runReviewSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createReviewDomain = (): SeedDomain => ({
+  domain: 'reviews',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const lookup = new SeedLookup(tx);
     let inserted = 0;
     let skipped = 0;
@@ -40,7 +45,7 @@ export const runReviewSeed = async (): Promise<SeedSummary[]> => {
 
       if (!quizId) {
         logger.warn(`Review seed: quiz "${review.quizSlug}" not found, skipping`);
-        skipped++;
+        skipped += 1;
         continue;
       }
 
@@ -64,36 +69,35 @@ export const runReviewSeed = async (): Promise<SeedSummary[]> => {
           updatedAt: quizReviews.updatedAt,
         });
 
-      inserted++;
-
-      logger.info(`Review: ${review.userUsername} rated "${review.quizSlug}" ${review.rating}/5`);
-
       if (touched) {
-        recorder.record({
-          kind: 'Quiz Reviews',
-          id: `${review.userUsername}:${review.quizSlug}`,
-          fields: {
-            username: review.userUsername,
-            quizSlug: review.quizSlug,
-            rating: String(review.rating),
-            comment: review.comment,
-          },
-          details: {
-            quizId: touched.quizId,
-            quizSlug: review.quizSlug,
-            userId: touched.userId,
-            username: review.userUsername,
-            rating: touched.rating,
-            comment: touched.comment,
-            createdAt: touched.createdAt,
-            updatedAt: touched.updatedAt,
-          },
-        });
+        inserted += 1;
+        logger.info(`Review: ${review.userUsername} rated "${review.quizSlug}" ${review.rating}/5`);
+      } else {
+        skipped += 1;
       }
+
+      recorder.record({
+        kind: 'Quiz Reviews',
+        id: `${review.userUsername}:${review.quizSlug}`,
+        fields: {
+          username: review.userUsername,
+          quizSlug: review.quizSlug,
+          rating: String(review.rating),
+          comment: review.comment,
+        },
+        details: {
+          quizId,
+          quizSlug: review.quizSlug,
+          userId,
+          username: review.userUsername,
+          rating: review.rating,
+          comment: review.comment,
+          createdAt: touched?.createdAt ?? null,
+          updatedAt: touched?.updatedAt ?? null,
+        },
+      });
     }
 
-    summaries.push({ domain: 'reviews', inserted, updated: 0, skipped });
-  });
-
-  return summaries;
-};
+    return [{ domain: 'reviews', inserted, updated: 0, skipped }];
+  },
+});

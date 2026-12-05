@@ -16,34 +16,41 @@
  */
 
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type Redis from 'ioredis';
-import type { PubSubProvider } from '@/common/ports/pubsub.provider';
-import { PUBSUB_PROVIDER } from '@/common/ports/pubsub.provider';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
 import { correlationIdStorage } from '@/common/interceptors/correlation-id';
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+import {
+  PUBSUB_PROVIDER,
+  type PubSubProvider,
+  type PubSubSubscriber,
+} from '@/common/ports/pubsub.provider';
 
 export const EXTERNAL_EVENT_BUS = Symbol('EXTERNAL_EVENT_BUS');
 
 const DEFAULT_REPLAY_WINDOW_SECONDS = 60;
 const DEFAULT_REPLAY_BUCKET_SECONDS = 1;
 
-function resolveReplayConfig(): {
+function resolveReplayConfig(configService?: ConfigService): {
   prefix: string;
   bucketSeconds: number;
   windowSeconds: number;
   bucketCount: number;
 } {
-  const parsePositiveInt = (value: string | undefined, fallback: number): number => {
+  const parsePositiveInt = (value: string | number | undefined, fallback: number): number => {
     const parsed = value === undefined ? NaN : Number(value);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
   };
   const windowSeconds = parsePositiveInt(
-    process.env['EXTERNAL_EVENT_BUS_REPLAY_TTL_SECONDS'],
+    configService?.get<string | number>('EXTERNAL_EVENT_BUS_REPLAY_TTL_SECONDS') ??
+      process.env['EXTERNAL_EVENT_BUS_REPLAY_TTL_SECONDS'],
     DEFAULT_REPLAY_WINDOW_SECONDS,
   );
   const bucketSeconds = parsePositiveInt(
-    process.env['EXTERNAL_EVENT_BUS_REPLAY_BUCKET_SECONDS'],
+    configService?.get<string | number>('EXTERNAL_EVENT_BUS_REPLAY_BUCKET_SECONDS') ??
+      process.env['EXTERNAL_EVENT_BUS_REPLAY_BUCKET_SECONDS'],
     DEFAULT_REPLAY_BUCKET_SECONDS,
   );
   return {
@@ -55,10 +62,6 @@ function resolveReplayConfig(): {
 }
 
 const REDIS_CHANNEL = 'external:events';
-const REPLAY_BUCKET_PREFIX = resolveReplayConfig().prefix;
-const REPLAY_BUCKET_SECONDS = resolveReplayConfig().bucketSeconds;
-const REPLAY_WINDOW_SECONDS = resolveReplayConfig().windowSeconds;
-const REPLAY_BUCKET_COUNT = resolveReplayConfig().bucketCount;
 
 /**
  * Port interface for the external event bus.
@@ -157,10 +160,12 @@ interface SerializedExternalEvent {
 @Injectable()
 export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleInit, OnModuleDestroy {
   private readonly handlers: Map<string, Set<ExternalEventHandler>> = new Map();
-  private subscriber: Redis | null = null;
+  private subscriber: PubSubSubscriber | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
+
+  private readonly replayConfig: ReturnType<typeof resolveReplayConfig>;
 
   constructor(
     @Inject(PUBSUB_PROVIDER)
@@ -170,7 +175,11 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
     private readonly cache: CacheProvider | undefined,
     @InjectPinoLogger(CommonExternalEventBus.name)
     private readonly logger: PinoLogger,
-  ) {}
+    @Optional()
+    configService?: ConfigService,
+  ) {
+    this.replayConfig = resolveReplayConfig(configService);
+  }
 
   // ---------------------------------------------------------------------------
   // Lifecycle
@@ -203,6 +212,17 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
 
   private async connect(): Promise<void> {
     if (this.stopped) return;
+
+    if (this.subscriber) {
+      const previous = this.subscriber;
+      this.subscriber = null;
+      previous.removeAllListeners?.();
+      try {
+        await previous.quit();
+      } catch {
+        // best-effort cleanup of stale subscriber before reconnecting
+      }
+    }
 
     try {
       const subscriber = this.pubSub.createSubscriber();
@@ -335,6 +355,13 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
       });
       throw new Error(`Failed to publish external event: ${message}`, { cause: error });
     }
+
+    this.appendToReplayWindow(payload, event.timestamp).catch((error: unknown) => {
+      this.logger.warn({
+        event: 'external_event_replay_write_failed',
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -348,27 +375,24 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
     const event = this.parseExternalXpEarnedEvent(parsed);
     if (event === null) return;
 
-    this.appendToReplayWindow(event).catch((error: unknown) => {
-      this.logger.warn({
-        event: 'external_event_replay_write_failed',
-        message: error instanceof Error ? error.message : 'unknown',
-      });
-    });
-
     this.invokeHandlers(event);
   }
 
-  private async appendToReplayWindow(event: ExternalEvent): Promise<void> {
+  private async appendToReplayWindow(
+    payload: SerializedExternalEvent,
+    timestamp: Date,
+  ): Promise<void> {
     if (!this.cache) return;
-    const bucketKey = this.buildReplayBucketKey(event.timestamp);
-    await this.cache.rpushJson(bucketKey, event);
-    await this.cache.expire(bucketKey, REPLAY_WINDOW_SECONDS);
+    const bucketKey = this.buildReplayBucketKey(timestamp);
+    await this.cache.rpushJson(bucketKey, payload);
+    await this.cache.expire(bucketKey, this.replayConfig.windowSeconds);
   }
 
   private buildReplayBucketKey(timestamp: Date): string {
     const bucket =
-      Math.floor(timestamp.getTime() / 1000 / REPLAY_BUCKET_SECONDS) * REPLAY_BUCKET_SECONDS;
-    return `${REPLAY_BUCKET_PREFIX}:${bucket}`;
+      Math.floor(timestamp.getTime() / 1000 / this.replayConfig.bucketSeconds) *
+      this.replayConfig.bucketSeconds;
+    return `${this.replayConfig.prefix}:${bucket}`;
   }
 
   /**
@@ -385,27 +409,35 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
   async replayAndDispatch(): Promise<void> {
     if (!this.cache) return;
 
-    const now = Math.floor(Date.now() / 1000 / REPLAY_BUCKET_SECONDS);
-    const oldest = now - REPLAY_BUCKET_COUNT + 1;
+    const now = Math.floor(Date.now() / 1000 / this.replayConfig.bucketSeconds);
+    const oldest = now - this.replayConfig.bucketCount + 1;
 
     const bucketKeys = Array.from(
-      { length: REPLAY_BUCKET_COUNT },
-      (_, i) => `${REPLAY_BUCKET_PREFIX}:${(oldest + i) * REPLAY_BUCKET_SECONDS}`,
+      { length: this.replayConfig.bucketCount },
+      (_, i) => `${this.replayConfig.prefix}:${(oldest + i) * this.replayConfig.bucketSeconds}`,
     );
 
     const bucketsResults = await Promise.allSettled(
-      bucketKeys.map((bucketKey) => this.cache!.lrangeJson<ExternalEvent>(bucketKey, 0, -1)),
+      bucketKeys.map((bucketKey) => this.cache!.lrangeJson<unknown>(bucketKey, 0, -1)),
     );
 
-    const eventsByBucket = bucketsResults
-      .map((result) => (result.status === 'fulfilled' ? result.value : []))
-      .flat();
+    const eventsByBucket: ExternalEvent[] = [];
+    for (const result of bucketsResults) {
+      if (result.status !== 'fulfilled') continue;
+      for (const rawItem of result.value) {
+        if (!this.isSerializedExternalEvent(rawItem)) continue;
+        const parsed = this.parseExternalXpEarnedEvent(rawItem);
+        if (parsed !== null) {
+          eventsByBucket.push(parsed);
+        }
+      }
+    }
 
     const errorsByBucket = bucketsResults
       .map((result, i) =>
         result.status === 'rejected' ? { bucketKey: bucketKeys[i], error: result.reason } : null,
       )
-      .filter((e): e is NonNullable<typeof e> => e !== null);
+      .filter((e) => e !== null);
 
     for (const { bucketKey, error } of errorsByBucket) {
       this.logger.warn({
@@ -415,7 +447,6 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
       });
     }
 
-    const _eventsWithBoundedConcurrency: ExternalEvent[] = [];
     const DISPATCH_BATCH_SIZE = 100;
     for (let i = 0; i < eventsByBucket.length; i += DISPATCH_BATCH_SIZE) {
       const batch = eventsByBucket.slice(i, i + DISPATCH_BATCH_SIZE);
@@ -423,11 +454,32 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
     }
   }
 
-  private invokeHandlersAsync(event: ExternalEvent): Promise<void> {
-    return new Promise((resolve) => {
-      this.invokeHandlers(event);
-      resolve();
-    });
+  private async invokeHandlersAsync(event: ExternalEvent): Promise<void> {
+    const typeHandlers = this.handlers.get(event.eventType);
+    if (!typeHandlers || typeHandlers.size === 0) return;
+
+    const dispatchAll = async (): Promise<void> => {
+      await Promise.all(
+        Array.from(typeHandlers).map(async (handler) => {
+          try {
+            await handler(event);
+          } catch (error) {
+            this.logger.error({
+              event: 'external_event_handler_error',
+              eventType: event.eventType,
+              correlationId: event.correlationId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
+        }),
+      );
+    };
+
+    if (event.correlationId) {
+      await correlationIdStorage.run({ correlationId: event.correlationId }, dispatchAll);
+    } else {
+      await dispatchAll();
+    }
   }
 
   private parseRawMessage(raw: string): SerializedExternalEvent | null {
@@ -499,6 +551,8 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
       tournamentId: parsed.tournamentId,
       categoryId: parsed.categoryId,
       rank: parsed.rank,
+      achievementId: parsed.achievementId,
+      bonusId: parsed.bonusId,
       timestamp,
       correlationId: parsed.correlationId,
       idempotencyKey: parsed.idempotencyKey ?? '',

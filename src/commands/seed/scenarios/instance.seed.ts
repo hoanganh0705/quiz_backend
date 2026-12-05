@@ -1,11 +1,17 @@
 import { and, eq } from 'drizzle-orm';
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { InstanceSeed, SeedSummary } from '../infrastructure/types';
+import {
+  logger,
+  recorder,
+  type InstanceSeed,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
-import { quizInstances, quizInstancePlayers } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
+import { quizInstancePlayers, quizInstances } from '@/core/database/schema';
 
-const INSTANCE_SEEDS: InstanceSeed[] = [
+const INSTANCE_SEEDS: readonly InstanceSeed[] = [
   {
     quizSlug: 'javascript-fundamentals',
     versionNumber: 1,
@@ -24,12 +30,11 @@ const INSTANCE_SEEDS: InstanceSeed[] = [
 
 export { INSTANCE_SEEDS };
 
-export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createInstanceDomain = (): SeedDomain => ({
+  domain: 'quiz_instances',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const lookup = new SeedLookup(tx);
+    const summaries: SeedSummary[] = [];
 
     for (const instance of INSTANCE_SEEDS) {
       const hostUserId = await lookup.userIdByUsername(instance.hostUsername);
@@ -41,16 +46,20 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
       const domainKey = `instance:${instance.quizSlug}:v${instance.versionNumber}`;
 
       if (!quizVersionId) {
-        logger.warn(`Instance seed: quiz version not found for "${instance.quizSlug}" v${instance.versionNumber}`);
+        logger.warn(
+          `Instance seed: quiz version not found for "${instance.quizSlug}" v${instance.versionNumber}`,
+        );
         summaries.push({ domain: domainKey, inserted: 0, updated: 0, skipped: 1 });
         continue;
       }
 
-      // Idempotency: skip if an instance for this (quizVersion, host, status) already
-      // exists. quiz_instances has no natural unique key, so we check explicitly
-      // rather than relying on onConflictDoNothing.
       const [existing] = await tx
-        .select({ instanceId: quizInstances.instanceId })
+        .select({
+          instanceId: quizInstances.instanceId,
+          startedAt: quizInstances.startedAt,
+          createdAt: quizInstances.createdAt,
+          updatedAt: quizInstances.updatedAt,
+        })
         .from(quizInstances)
         .where(
           and(
@@ -66,8 +75,6 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
           `Skipped existing instance for "${instance.quizSlug}" v${instance.versionNumber} hosted by ${instance.hostUsername}`,
         );
 
-        // Still record the existing instance so SEED_RECORD.md reflects
-        // what's actually in the database on a re-run.
         recorder.record({
           kind: 'Quiz Instances',
           id: `${instance.quizSlug}:v${instance.versionNumber}`,
@@ -86,13 +93,16 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
             hostUsername: instance.hostUsername,
             maxPlayers: instance.maxPlayers,
             status: instance.status,
-            createdAt: ctx.nowIso,
-            updatedAt: ctx.nowIso,
+            startedAt: existing.startedAt,
+            createdAt: existing.createdAt,
+            updatedAt: existing.updatedAt,
           },
         });
         summaries.push({ domain: domainKey, inserted: 0, updated: 0, skipped: 1 });
         continue;
       }
+
+      const startedAt = instance.status === 'running' ? ctx.nowIso : null;
 
       const [created] = await tx
         .insert(quizInstances)
@@ -101,6 +111,7 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
           hostUserId,
           maxPlayers: instance.maxPlayers,
           status: instance.status,
+          startedAt,
           createdAt: ctx.nowIso,
           updatedAt: ctx.nowIso,
         })
@@ -109,31 +120,42 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
           quizVersionId: quizInstances.quizVersionId,
           hostUserId: quizInstances.hostUserId,
           status: quizInstances.status,
+          startedAt: quizInstances.startedAt,
           createdAt: quizInstances.createdAt,
           updatedAt: quizInstances.updatedAt,
         });
 
-      logger.info(`Created instance for "${instance.quizSlug}" v${instance.versionNumber} (${instance.status}) hosted by ${instance.hostUsername}`);
+      logger.info(
+        `Created instance for "${instance.quizSlug}" v${instance.versionNumber} (${instance.status}) hosted by ${instance.hostUsername}`,
+      );
 
-      if (instance.status === 'open') {
+      if (instance.status === 'open' || instance.status === 'running') {
         const learnerUserId = await lookup.userIdByUsername('learner_user');
         const powerUserId = await lookup.userIdByUsername('power_user');
+        const playerStatus =
+          instance.status === 'running' ? ('playing' as const) : ('joined' as const);
 
         const playersToSeed = [
-          { userId: hostUserId, status: 'joined' as const },
-          { userId: learnerUserId, status: 'joined' as const },
-          { userId: powerUserId, status: 'joined' as const },
+          { userId: hostUserId, status: playerStatus },
+          { userId: learnerUserId, status: playerStatus },
+          { userId: powerUserId, status: playerStatus },
         ];
 
-        for (const p of playersToSeed) {
-          await tx.insert(quizInstancePlayers).values({
-            instanceId: created.instanceId,
-            userId: p.userId,
-            status: p.status,
-            joinedAt: ctx.nowIso,
-          });
-        }
-        logger.info(`Added 3 lobby players to instance "${created.instanceId}"`);
+        await tx
+          .insert(quizInstancePlayers)
+          .values(
+            playersToSeed.map((p) => ({
+              instanceId: created.instanceId,
+              userId: p.userId,
+              status: p.status,
+              joinedAt: ctx.nowIso,
+            })),
+          )
+          .onConflictDoNothing();
+
+        logger.info(
+          `Added ${playersToSeed.length} ${playerStatus} players to instance "${created.instanceId}"`,
+        );
       }
 
       recorder.record({
@@ -154,13 +176,14 @@ export const runInstanceSeed = async (): Promise<SeedSummary[]> => {
           hostUsername: instance.hostUsername,
           maxPlayers: instance.maxPlayers,
           status: created.status,
+          startedAt: created.startedAt,
           createdAt: created.createdAt,
           updatedAt: created.updatedAt,
         },
       });
       summaries.push({ domain: domainKey, inserted: 1, updated: 0, skipped: 0 });
     }
-  });
 
-  return summaries;
-};
+    return summaries;
+  },
+});

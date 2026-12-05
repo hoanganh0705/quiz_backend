@@ -31,9 +31,7 @@ describe('StoragePort contract (via R2StorageAdapter)', () => {
         accessKeyId: 'test-key',
         secretAccessKey: 'test-secret',
         bucketName: 'quiz-app-assets',
-        endpoint: 'https://test-acc.r2.cloudflarestorage.com',
         publicUrl: 'https://images.example.com',
-        folder: 'quiz-app',
       },
       {
         info: jest.fn(),
@@ -66,15 +64,13 @@ describe('StoragePort contract (via R2StorageAdapter)', () => {
       expect(result.publicId.startsWith('quiz-app/quizzes/')).toBe(true);
     });
 
-    it('returns UploadResult shape (publicId, url, bytes, format, width, height)', async () => {
+    it('returns UploadResult shape (publicId, url, bytes, format)', async () => {
       const result = await port.upload(makeInput(OWNER_A, 'avatar'));
       expect(result).toMatchObject({
         publicId: expect.any(String),
         url: expect.any(String),
         bytes: expect.any(Number),
         format: expect.any(String),
-        width: expect.any(Number),
-        height: expect.any(Number),
       });
     });
 

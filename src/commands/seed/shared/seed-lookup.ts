@@ -1,13 +1,6 @@
-import { eq, isNull, sql } from 'drizzle-orm';
-import type { SeedTx } from '@/commands/seed/infrastructure';
-import {
-  badges,
-  categories,
-  quizzes,
-  quizVersions, 
-  tags,
-  users,
-} from '@/core/database/schema';
+import { and, eq } from 'drizzle-orm';
+import type { SeedTx } from '../infrastructure';
+import { badges, categories, quizzes, quizVersions, tags, users } from '@/core/database/schema';
 
 export class SeedLookup {
   constructor(private readonly tx: SeedTx) {}
@@ -68,21 +61,7 @@ export class SeedLookup {
       .select({ quizVersionId: quizVersions.quizVersionId })
       .from(quizVersions)
       .innerJoin(quizzes, eq(quizVersions.quizId, quizzes.quizId))
-      .where(
-        sql`${quizzes.slug} = ${slug} AND ${quizVersions.versionNumber} = ${versionNumber}`,
-      )
-      .limit(1);
-
-    return row?.quizVersionId ?? null;
-  }
-
-  async latestVersionIdByQuizSlug(slug: string): Promise<string | null> {
-    const [row] = await this.tx
-      .select({ quizVersionId: quizVersions.quizVersionId })
-      .from(quizVersions)
-      .innerJoin(quizzes, eq(quizVersions.quizId, quizzes.quizId))
-      .where(eq(quizzes.slug, slug))
-      .orderBy(sql`${quizVersions.versionNumber} DESC`)
+      .where(and(eq(quizzes.slug, slug), eq(quizVersions.versionNumber, versionNumber)))
       .limit(1);
 
     return row?.quizVersionId ?? null;

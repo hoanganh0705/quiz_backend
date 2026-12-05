@@ -124,7 +124,7 @@ export const dailyChallengeAttempt = pgTable(
     userId: uuid('user_id').notNull(),
     /**
      * Per-question answer log: `optionId` per `questionIndex`. Stored
-     * as `jsonb` so we can record partial submissions (the `POST
+     * as `text[]` so we can record partial submissions (the `POST
      * /daily-challenge/answer` endpoint is stateful). Final score
      * is computed by re-evaluating the log against the published
      * version; we do not maintain a denormalised `score_percent` here

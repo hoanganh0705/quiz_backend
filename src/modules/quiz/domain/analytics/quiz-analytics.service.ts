@@ -304,36 +304,6 @@ export class QuizAnalyticsService implements QuizAnalyticsPort {
     return { quizzesEvaluated: quizIds.length, quizzesRefreshed, errorCount };
   }
 
-  async refreshAllBookmarkMetrics(): Promise<{
-    quizzesEvaluated: number;
-    quizzesRefreshed: number;
-    errorCount: number;
-  }> {
-    const quizIds = await this.analyticsRepository.getAllActiveQuizIds();
-    let quizzesRefreshed = 0;
-    let errorCount = 0;
-
-    for (const quizId of quizIds) {
-      try {
-        await this.refreshBookmarkMetrics(quizId);
-        quizzesRefreshed += 1;
-      } catch (error) {
-        errorCount += 1;
-        this.logger.error({
-          event: 'bookmark_metrics_backfill_quiz_failed',
-          quizId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    return {
-      quizzesEvaluated: quizIds.length,
-      quizzesRefreshed,
-      errorCount,
-    };
-  }
-
   async refreshTrendingScore(quizId: string): Promise<void> {
     const nowIso = new Date().toISOString();
 

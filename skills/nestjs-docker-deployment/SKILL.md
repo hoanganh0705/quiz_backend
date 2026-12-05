@@ -64,7 +64,7 @@ Maintain the 4-stage pipeline defined in [Dockerfile](file:///home/anhnguyen/Wor
   RUN --mount=type=cache,target=/root/.local/share/pnpm/store/v3 \
       pnpm install --prod --no-optional --frozen-lockfile
   ```
-- **Avoid Optional Peer Dependencies:** The `--no-optional` flag is required during `prod-deps` to prevent heavy optional peer dependencies (notably the `typescript` compiler pulled by `@nestjs/swagger` and `@nestjs/graphql`) from polluting production `node_modules`, saving ~24 MB.
+- **Avoid Optional Peer Dependencies:** The `--no-optional` flag is required during `prod-deps` to prevent heavy optional peer dependencies (notably the `typescript` compiler pulled by `@nestjs/swagger`) from polluting production `node_modules`, saving ~24 MB.
 - **Dockerignore:** Ensure [.dockerignore](file:///home/anhnguyen/Workspace/projects/WebProjects/quiz/quiz_backend/.dockerignore) excludes `.git`, `node_modules`, `dist`, `.agents`, `benchmarks`, `SEED_RECORD.md`, `.pnpm-store`, and local environment files (`.env*`).
 
 ---

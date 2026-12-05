@@ -52,4 +52,24 @@ export const CoinProblemCodeMapping = {
     title: 'UnprocessableEntity',
     typeUri: 'https://api.quiz.local/problems/coin-admin-daily-cap-exceeded',
   },
+  COIN_SPEND_INVALID: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/coin-spend-invalid',
+  },
+  COIN_EVENT_INVALID: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/coin-event-invalid',
+  },
+  INSUFFICIENT_COINS_DEFERRED: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/insufficient-coins-deferred',
+  },
+  COIN_TRANSACTION_NOT_FOUND: {
+    status: HttpStatus.NOT_FOUND,
+    title: 'NotFound',
+    typeUri: 'https://api.quiz.local/problems/coin-transaction-not-found',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

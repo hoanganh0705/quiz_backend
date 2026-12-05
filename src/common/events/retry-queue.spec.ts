@@ -1,5 +1,5 @@
 import type { PinoLogger } from 'nestjs-pino';
-import { RetryQueue } from './retry-queue';
+import { RetryQueue, type RetryQueueConfig } from './retry-queue';
 import type { CacheProvider } from '@/common/ports/cache.provider';
 
 interface FakeIndexEntry {
@@ -167,7 +167,7 @@ function makeCache(): CacheProvider & {
   return cache as unknown as ReturnType<typeof makeCache>;
 }
 
-function makeConfig(overrides: Partial<Parameters<typeof RetryQueue.prototype.start>[0]> = {}) {
+function makeConfig(overrides: Partial<RetryQueueConfig> = {}): RetryQueueConfig {
   return {
     retryQueuePrefix: 'test:retry',
     deadLetterKey: 'test:dead-letter',

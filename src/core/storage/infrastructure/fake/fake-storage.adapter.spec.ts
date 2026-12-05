@@ -28,9 +28,7 @@ describe('FakeStorageAdapter', () => {
       expect(result.publicId.startsWith(`${UPLOAD_POLICY.avatar.folder}/${OWNER}/`)).toBe(true);
       expect(result.url).toContain(result.publicId);
       expect(result.bytes).toBe(1024);
-      expect(result.format).toBe('webp');
-      expect(result.width).toBeGreaterThan(0);
-      expect(result.height).toBeGreaterThan(0);
+      expect(result.format).toBe('png');
     });
 
     it('uses the quiz folder for a quiz upload', async () => {
@@ -74,18 +72,13 @@ describe('FakeStorageAdapter', () => {
       expect(urlA).toEqual(urlB);
     });
 
-    it('embeds the avatar transformation parameters', () => {
-      const url = adapter.deriveUrl('quiz-app/avatars/owner/id', 'avatar');
-      // Width 512 / height 512 / crop fill are the documented avatar transform.
-      expect(url).toContain('width_512');
-      expect(url).toContain('height_512');
-      expect(url).toContain('crop_fill');
-    });
-
-    it('embeds the quiz transformation parameters', () => {
-      const url = adapter.deriveUrl('quiz-app/quizzes/owner/id', 'quiz');
-      expect(url).toContain('width_1600');
-      expect(url).toContain('height_900');
+    it('derives clean storage.fake.local URLs without legacy Cloudinary transformations', () => {
+      expect(adapter.deriveUrl('quiz-app/avatars/owner/id', 'avatar')).toBe(
+        'https://storage.fake.local/quiz-app/avatars/owner/id',
+      );
+      expect(adapter.deriveUrl('quiz-app/quizzes/owner/id', 'quiz')).toBe(
+        'https://storage.fake.local/quiz-app/quizzes/owner/id',
+      );
     });
   });
 

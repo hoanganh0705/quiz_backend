@@ -1,32 +1,34 @@
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { SeedSummary } from '../infrastructure/types';
+import { sql } from 'drizzle-orm';
+import {
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
 import {
+  notificationChannel,
   notificationPreferences,
+  notificationType,
   notifications,
 } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
+
+type NotificationTypeValue = (typeof notificationType.enumValues)[number];
+type NotificationChannelValue = (typeof notificationChannel.enumValues)[number];
 
 type NotificationSeed = {
   notificationId: string;
   username: string;
-  type:
-    | 'achievement_earned'
-    | 'badge_unlocked'
-    | 'rank_achievement'
-    | 'rank_improvement'
-    | 'comment_reply'
-    | 'comment_created'
-    | 'quiz_review_received'
-    | 'weekly_summary'
-    | 'system_announcement';
+  type: NotificationTypeValue;
   title: string;
   message: string;
-  channel: 'in_app' | 'email' | 'push';
+  channel: NotificationChannelValue;
   isRead: boolean;
-  createdAt: string;
-  readAt?: string | null;
-  expiresAt?: string | null;
+  createdHoursAgo: number;
+  readHoursAgo?: number;
+  expiresInDays?: number;
   metadata?: Record<string, unknown>;
 };
 
@@ -47,7 +49,10 @@ type NotificationPreferenceSeed = {
   quietHoursEnd: string | null;
 };
 
-const NOTIFICATION_SEEDS: NotificationSeed[] = [
+const HOUR_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+
+const NOTIFICATION_SEEDS: readonly NotificationSeed[] = [
   {
     notificationId: '61111111-1111-7111-8111-111111111111',
     username: 'power_user',
@@ -56,7 +61,7 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     message: 'You climbed to rank #1 on the global leaderboard. Keep the momentum going.',
     channel: 'in_app',
     isRead: false,
-    createdAt: '2026-06-30T10:05:00.000Z',
+    createdHoursAgo: 4,
     metadata: { period: 'all_time', rank: 1 },
   },
   {
@@ -67,21 +72,21 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     message: 'You unlocked the "Champion" badge for reaching rank #1 globally.',
     channel: 'in_app',
     isRead: true,
-    createdAt: '2026-06-30T10:06:00.000Z',
-    readAt: '2026-06-30T10:10:00.000Z',
+    createdHoursAgo: 4,
+    readHoursAgo: 3,
     metadata: { badgeSlug: 'rank-1', badgeName: 'Champion' },
   },
   {
     notificationId: '62222222-2222-7222-8222-222222222221',
     username: 'learner_user',
     type: 'comment_reply',
-    title: 'New Reply On Your Thread',
+    title: 'New Reply On Your Comment',
     message: 'Someone replied to your comment on `typeof null`.',
     channel: 'in_app',
     isRead: false,
-    createdAt: '2026-06-30T09:00:00.000Z',
+    createdHoursAgo: 6,
     metadata: {
-      threadId: '11111111-1111-7111-8111-111111111111',
+      quizSlug: 'javascript-fundamentals',
       commentId: '11111111-1111-7111-8111-111111111112',
     },
   },
@@ -93,9 +98,9 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     message: 'You earned the "Point Collector" badge for reaching 100 XP.',
     channel: 'in_app',
     isRead: true,
-    createdAt: '2026-06-29T08:35:00.000Z',
-    readAt: '2026-06-29T09:00:00.000Z',
-    metadata: { badgeSlug: 'xp-100', xpTotal: 100 },
+    createdHoursAgo: 24,
+    readHoursAgo: 23,
+    metadata: { badgeSlug: 'xp-100', xpTotal: 480 },
   },
   {
     notificationId: '63333333-3333-7333-8333-333333333331',
@@ -105,7 +110,7 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     message: 'A learner left a 5-star review on "JavaScript Fundamentals".',
     channel: 'in_app',
     isRead: false,
-    createdAt: '2026-06-29T12:00:00.000Z',
+    createdHoursAgo: 18,
     metadata: { quizSlug: 'javascript-fundamentals', rating: 5 },
   },
   {
@@ -113,11 +118,12 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     username: 'content_author',
     type: 'weekly_summary',
     title: 'Weekly Summary Ready',
-    message: 'Your weekly creator summary is ready with new quiz attempts, reviews, and comment activity.',
+    message:
+      'Your weekly creator summary is ready with new quiz attempts, reviews, and comment activity.',
     channel: 'email',
     isRead: false,
-    createdAt: '2026-06-30T07:00:00.000Z',
-    expiresAt: '2026-07-07T07:00:00.000Z',
+    createdHoursAgo: 8,
+    expiresInDays: 7,
     metadata: { summaryType: 'creator', window: 'weekly' },
   },
   {
@@ -128,13 +134,13 @@ const NOTIFICATION_SEEDS: NotificationSeed[] = [
     message: 'Development seed data has been prepared successfully for demos and QA flows.',
     channel: 'in_app',
     isRead: false,
-    createdAt: '2026-07-01T00:00:00.000Z',
-    expiresAt: '2026-07-08T00:00:00.000Z',
+    createdHoursAgo: 1,
+    expiresInDays: 7,
     metadata: { environment: 'development' },
   },
 ];
 
-const NOTIFICATION_PREFERENCE_SEEDS: NotificationPreferenceSeed[] = [
+const NOTIFICATION_PREFERENCE_SEEDS: readonly NotificationPreferenceSeed[] = [
   {
     username: 'power_user',
     inAppEnabled: true,
@@ -201,20 +207,20 @@ const NOTIFICATION_PREFERENCE_SEEDS: NotificationPreferenceSeed[] = [
   },
 ];
 
-export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createNotificationDomain = (): SeedDomain => ({
+  domain: 'notifications',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
+    const nowMs = new Date(ctx.nowIso).getTime();
     const lookup = new SeedLookup(tx);
-    let preferencesTouched = 0;
+    let prefsInserted = 0;
+    let prefsUpdated = 0;
     let notificationsInserted = 0;
-    let skipped = 0;
+    let notificationsSkipped = 0;
 
     for (const seed of NOTIFICATION_PREFERENCE_SEEDS) {
       const userId = await lookup.userIdByUsername(seed.username);
 
-      await tx
+      const [touched] = await tx
         .insert(notificationPreferences)
         .values({
           userId,
@@ -252,7 +258,14 @@ export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
             quietHoursEnd: seed.quietHoursEnd,
             updatedAt: ctx.nowIso,
           },
-        });
+        })
+        .returning({ inserted: sql<boolean>`xmax = 0` });
+
+      if (touched?.inserted) {
+        prefsInserted += 1;
+      } else {
+        prefsUpdated += 1;
+      }
 
       recorder.record({
         kind: 'Notification Preferences',
@@ -262,41 +275,26 @@ export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
           inAppEnabled: String(seed.inAppEnabled),
           emailEnabled: String(seed.emailEnabled),
           pushEnabled: String(seed.pushEnabled),
-          achievementEnabled: String(seed.achievementEnabled),
-          tournamentEnabled: String(seed.tournamentEnabled),
-          rankEnabled: String(seed.rankEnabled),
-          friendEnabled: String(seed.friendEnabled),
-          commentEnabled: String(seed.commentEnabled),
-          summaryEnabled: String(seed.summaryEnabled),
-          marketingEnabled: String(seed.marketingEnabled),
           rankImprovementThreshold: String(seed.rankImprovementThreshold),
         },
         details: {
           userId,
-          username: seed.username,
-          inAppEnabled: seed.inAppEnabled,
-          emailEnabled: seed.emailEnabled,
-          pushEnabled: seed.pushEnabled,
-          achievementEnabled: seed.achievementEnabled,
-          tournamentEnabled: seed.tournamentEnabled,
-          rankEnabled: seed.rankEnabled,
-          friendEnabled: seed.friendEnabled,
-          commentEnabled: seed.commentEnabled,
-          summaryEnabled: seed.summaryEnabled,
-          marketingEnabled: seed.marketingEnabled,
-          rankImprovementThreshold: seed.rankImprovementThreshold,
-          quietHoursStart: seed.quietHoursStart,
-          quietHoursEnd: seed.quietHoursEnd,
-          createdAt: ctx.nowIso,
-          updatedAt: ctx.nowIso,
+          ...seed,
         },
       });
-
-      preferencesTouched++;
     }
 
     for (const seed of NOTIFICATION_SEEDS) {
       const userId = await lookup.userIdByUsername(seed.username);
+      const createdAt = new Date(nowMs - seed.createdHoursAgo * HOUR_MS).toISOString();
+      const readAt = seed.isRead
+        ? new Date(nowMs - (seed.readHoursAgo ?? seed.createdHoursAgo) * HOUR_MS).toISOString()
+        : null;
+      const expiresAt =
+        seed.expiresInDays !== undefined
+          ? new Date(nowMs + seed.expiresInDays * DAY_MS).toISOString()
+          : null;
+
       const inserted = await tx
         .insert(notifications)
         .values({
@@ -308,16 +306,14 @@ export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
           metadata: seed.metadata ?? {},
           channel: seed.channel,
           isRead: seed.isRead,
-          readAt: seed.isRead ? seed.readAt ?? seed.createdAt : null,
-          expiresAt: seed.expiresAt ?? null,
-          createdAt: seed.createdAt,
+          readAt,
+          expiresAt,
+          createdAt,
           deletedAt: null,
         })
         .onConflictDoNothing()
         .returning({ notificationId: notifications.notificationId });
 
-      // Record the seeded notification so SEED_RECORD.md lists every entry
-      // that the seed defines — even on re-runs where the row already exists.
       recorder.record({
         kind: 'Notifications',
         id: seed.notificationId,
@@ -339,15 +335,14 @@ export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
           metadata: seed.metadata ?? {},
           channel: seed.channel,
           isRead: seed.isRead,
-          readAt: seed.isRead ? seed.readAt ?? seed.createdAt : null,
-          expiresAt: seed.expiresAt ?? null,
-          createdAt: seed.createdAt,
-          deletedAt: null,
+          readAt,
+          expiresAt,
+          createdAt,
         },
       });
 
       if (inserted.length === 0) {
-        skipped++;
+        notificationsSkipped += 1;
         continue;
       }
 
@@ -355,13 +350,19 @@ export const runNotificationSeed = async (): Promise<SeedSummary[]> => {
       logger.info(`Notification seeded: ${seed.type} for ${seed.username}`);
     }
 
-    summaries.push({
-      domain: 'notifications',
-      inserted: preferencesTouched + notificationsInserted,
-      updated: 0,
-      skipped,
-    });
-  });
-
-  return summaries;
-};
+    return [
+      {
+        domain: 'notification_preferences',
+        inserted: prefsInserted,
+        updated: prefsUpdated,
+        skipped: 0,
+      },
+      {
+        domain: 'notifications',
+        inserted: notificationsInserted,
+        updated: 0,
+        skipped: notificationsSkipped,
+      },
+    ];
+  },
+});

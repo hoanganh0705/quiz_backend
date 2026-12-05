@@ -14,7 +14,7 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
 import { WsThrottle } from '@/common/decorators/ws-throttle.decorator';
-import { WS_RATE_LIMITS } from '@/common/ws/ws-rate-limits';
+import { INSTANCE_WS_RATE_LIMITS as WS_RATE_LIMITS } from './instance-ws-rate-limits';
 import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { WsExceptionFilter } from '../filters/ws-exception.filter';

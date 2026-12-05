@@ -1,8 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 
 import { QuizApplicationService } from './quiz.application.service';
-import type { StorageApplicationService } from '@/core/storage/application/storage.application.service';
-import type { StorageImageLifecycleService } from '@/core/storage/application/storage-image-lifecycle.service';
+import type { StorageImageLifecycleService } from '@/core/storage';
 import type { CreateQuizDto } from '../dto/request/create-quiz.dto';
 import type { UpdateQuizDto } from '../dto/request/update-quiz.dto';
 import type { QuizQueryService } from '../domain/quiz/quiz-query.service';
@@ -122,7 +121,6 @@ function makeService() {
       getAggregatesForQuizzes: async () => new Map(),
       getQuestionCountsForVersionIds: async () => new Map(),
     } as unknown as QuizRepositoryPort,
-    ownership as unknown as StorageApplicationService,
     lifecycle as unknown as StorageImageLifecycleService,
     {
       getOrSetList: <T>(_key: string, fetcher: () => Promise<T>) => fetcher(),

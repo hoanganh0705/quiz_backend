@@ -26,10 +26,15 @@ export class StorageImageLifecycleService {
       return;
     }
 
-    await this.tryDeleteWithRetry(currentPublicId, 2);
+    const deleted = await this.tryDeleteWithRetry(currentPublicId, 2);
+    if (!deleted) {
+      // Keep the ownership row intact when storage deletion fails so an
+      // orphan-reconciliation sweep can still locate and clean up the object.
+      return;
+    }
     // Swallow unbinding errors: the asset row may already be missing
     // (e.g. earlier delete cascade), and that must not surface as an
-    // unhandled rejection after the cover-image deletion has succeeded.
+    // unhandled rejection after the object deletion has succeeded.
     try {
       await this.storageApplication.unbindAsset(currentPublicId);
     } catch {

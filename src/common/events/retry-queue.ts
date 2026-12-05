@@ -24,12 +24,15 @@
  * TTL refreshed on every push — neither of which can grow unbounded.
  */
 
+import { PinoLogger } from 'nestjs-pino';
+
 import {
   correlationIdStorage,
   createCorrelationId,
   getCorrelationId,
 } from '@/common/interceptors/correlation-id';
-import { PinoLogger } from 'nestjs-pino';
+import { generateUuidV7 } from '@/common/utils/id-generator';
+
 import { CacheProvider } from '../ports/cache.provider';
 
 export interface RetryableHandler<T> {
@@ -100,11 +103,16 @@ export class RetryQueue<T> {
   }
 
   dispatch(event: T): void {
+    const correlationId = getCorrelationId();
     for (const handler of this.handlers) {
       try {
-        handler(event);
+        const result = handler(event);
+        if (result instanceof Promise) {
+          result.catch((error: unknown) => {
+            this.scheduleRetry(event, 1, error, correlationId);
+          });
+        }
       } catch (error) {
-        const correlationId = getCorrelationId();
         this.scheduleRetry(event, 1, error, correlationId);
       }
     }
@@ -166,7 +174,7 @@ export class RetryQueue<T> {
   }
 
   private tierKey(attempt: number, nextRetryAt: number): string {
-    return `${this.config.retryQueuePrefix}:tier-${attempt}${this.tierSeparator}${nextRetryAt}`;
+    return `${this.config.retryQueuePrefix}:tier-${attempt}${this.tierSeparator}${nextRetryAt}${this.tierSeparator}${generateUuidV7()}`;
   }
 
   private indexKey(): string {
@@ -251,15 +259,19 @@ export class RetryQueue<T> {
       }
 
       if (queued.nextRetryAt > now) {
-        await this.cache.zaddByScore(this.indexKey(), queued.nextRetryAt, tierKey);
+        const remainingMs = Math.max(1, queued.nextRetryAt - now);
+        await this.cache.multiExec([
+          ['set', tierKey, raw, 'PX', remainingMs + RetryQueue.QUEUE_TTL_PADDING_MS],
+          ['zadd', this.indexKey(), queued.nextRetryAt.toString(), tierKey],
+        ]);
         return;
       }
 
       const correlationId = queued.correlationId ?? createCorrelationId();
-      correlationIdStorage.run({ correlationId }, () => {
+      await correlationIdStorage.run({ correlationId }, async () => {
         for (const handler of this.handlers) {
           try {
-            handler(queued.event);
+            await handler(queued.event);
           } catch (error) {
             this.scheduleRetry(queued.event, queued.attempt + 1, error, correlationId);
             break;

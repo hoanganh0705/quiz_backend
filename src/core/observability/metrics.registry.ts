@@ -10,7 +10,7 @@ export type Metric = {
   readonly labelKeys: ReadonlyArray<string>;
   values: Map<string, number>;
   buckets?: ReadonlyArray<number>;
-  sum?: number;
+  sums?: Map<string, number>;
 };
 
 export type HttpHistogramLabels = {
@@ -34,7 +34,7 @@ export class MetricsRegistry implements OnModuleInit {
     labelKeys: ['route', 'method', 'status'],
     values: new Map(),
     buckets: HTTP_BUCKETS_SECONDS,
-    sum: 0,
+    sums: new Map(),
   };
   readonly dbDuration: Metric = {
     name: 'quiz_db_query_duration_seconds',
@@ -43,7 +43,7 @@ export class MetricsRegistry implements OnModuleInit {
     labelKeys: ['operation'],
     values: new Map(),
     buckets: DB_BUCKETS_SECONDS,
-    sum: 0,
+    sums: new Map(),
   };
   readonly redisCircuitState: Metric = {
     name: 'quiz_redis_circuit_state',
@@ -220,7 +220,7 @@ export class MetricsRegistry implements OnModuleInit {
     labelKeys: ['provider', 'operation', 'outcome'],
     values: new Map(),
     buckets: PAYMENT_GATEWAY_BUCKETS_SECONDS,
-    sum: 0,
+    sums: new Map(),
   };
 
   private readonly allMetrics: Metric[];
@@ -290,6 +290,10 @@ export class MetricsRegistry implements OnModuleInit {
     );
   }
 
+  setRedisCircuitShortCircuits(total: number): void {
+    this.redisCircuitShortCircuits.values.set('total=short_circuited', total);
+  }
+
   setOutboxLag(seconds: number): void {
     this.outboxLag.values.set('series=lag', seconds);
   }
@@ -309,6 +313,12 @@ export class MetricsRegistry implements OnModuleInit {
    */
   setOutboxDlqCount(aggregateType: string, count: number): void {
     this.outboxDlqCount.values.set(`aggregate_type=${aggregateType}`, count);
+  }
+
+  resetOutboxDlqCounts(): void {
+    for (const key of this.outboxDlqCount.values.keys()) {
+      this.outboxDlqCount.values.set(key, 0);
+    }
   }
 
   incOutboxHandlerFailed(aggregateType: string): void {
@@ -397,7 +407,7 @@ export class MetricsRegistry implements OnModuleInit {
   }
 
   incWsThrottlerRejected(namespace: string, handler: string): void {
-    const labelKey = `namespace=${namespace},handler=${handler}`;
+    const labelKey = labelsKey({ namespace, handler });
     this.wsThrottlerRejections.values.set(
       labelKey,
       (this.wsThrottlerRejections.values.get(labelKey) ?? 0) + 1,
@@ -437,6 +447,9 @@ const labelsKey = (labels: Record<string, string>): string =>
     .map(([k, v]) => `${k}=${v}`)
     .join('|');
 
+const escapeLabelValue = (value: string): string =>
+  value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
+
 const formatMetricLine = (name: string, labelKey: string, value: number): string => {
   if (!labelKey) return `${name} ${value}`;
   const labels = labelKey
@@ -444,7 +457,7 @@ const formatMetricLine = (name: string, labelKey: string, value: number): string
     .map((p) => {
       const eq = p.indexOf('=');
       if (eq < 0) return p;
-      return `${p.slice(0, eq)}="${p.slice(eq + 1)}"`;
+      return `${p.slice(0, eq)}="${escapeLabelValue(p.slice(eq + 1))}"`;
     })
     .join(',');
   return `${name}{${labels}} ${value}`;
@@ -454,14 +467,15 @@ const incrementHistogram = (metric: Metric, labelKey: string, observation: numbe
   const buckets = metric.buckets ?? [];
   for (const upper of buckets) {
     const bucketKey = `${labelKey}|le=${upper}`;
-    if (observation <= upper) {
-      metric.values.set(bucketKey, (metric.values.get(bucketKey) ?? 0) + 1);
-    }
+    const prev = metric.values.get(bucketKey) ?? 0;
+    metric.values.set(bucketKey, observation <= upper ? prev + 1 : prev);
   }
   const infKey = `${labelKey}|le=+Inf`;
   metric.values.set(infKey, (metric.values.get(infKey) ?? 0) + 1);
-  metric.sum = (metric.sum ?? 0) + observation;
-  void observation;
+  if (!metric.sums) {
+    metric.sums = new Map();
+  }
+  metric.sums.set(labelKey, (metric.sums.get(labelKey) ?? 0) + observation);
 };
 
 const renderHistogram = (metric: Metric): string[] => {
@@ -483,7 +497,7 @@ const renderHistogram = (metric: Metric): string[] => {
       const allLabels = { ...labels, le: leLabel };
       const renderedLabels = Object.entries(allLabels)
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => `${k}="${v}"`)
+        .map(([k, v]) => `${k}="${escapeLabelValue(v)}"`)
         .join(',');
       lines.push(`${metric.name}_bucket{${renderedLabels}} ${bucket.count}`);
     }
@@ -492,18 +506,19 @@ const renderHistogram = (metric: Metric): string[] => {
 
     const countLabels = Object.entries(labels)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([k, v]) => `${k}="${v}"`)
+      .map(([k, v]) => `${k}="${escapeLabelValue(v)}"`)
       .join(',');
     if (countLabels) {
       lines.push(`${metric.name}_count{${countLabels}} ${totalCount}`);
     } else {
       lines.push(`${metric.name}_count ${totalCount}`);
     }
-    if (metric.sum !== undefined) {
+    const seriesSum = metric.sums?.get(baseKey);
+    if (seriesSum !== undefined) {
       if (countLabels) {
-        lines.push(`${metric.name}_sum{${countLabels}} ${metric.sum}`);
+        lines.push(`${metric.name}_sum{${countLabels}} ${seriesSum}`);
       } else {
-        lines.push(`${metric.name}_sum ${metric.sum}`);
+        lines.push(`${metric.name}_sum ${seriesSum}`);
       }
     }
   }

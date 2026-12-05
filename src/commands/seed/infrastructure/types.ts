@@ -1,9 +1,28 @@
-import type { db } from './db-client';
+import type {
+  badgeCategory,
+  badgeRuleType,
+  badgeType,
+  paymentProductType,
+  quizDifficulty,
+  quizInstanceStatus,
+  quizVersionStatus,
+  tournamentStatus,
+  userRole,
+} from '@/core/database/schema';
+import type { CliDb, CliTx } from '../../shared/cli-db';
 
-export type SeedDb = typeof db;
-export type SeedTx = Parameters<Parameters<SeedDb['transaction']>[0]>[0];
+export type SeedDb = CliDb;
+export type SeedTx = CliTx;
 
-export type UserRole = 'admin' | 'moderator' | 'user';
+export type UserRole = (typeof userRole.enumValues)[number];
+export type BadgeType = (typeof badgeType.enumValues)[number];
+export type BadgeCategory = (typeof badgeCategory.enumValues)[number];
+export type BadgeRuleType = (typeof badgeRuleType.enumValues)[number];
+export type QuizVersionStatus = (typeof quizVersionStatus.enumValues)[number];
+export type QuizDifficulty = (typeof quizDifficulty.enumValues)[number];
+export type TournamentStatus = (typeof tournamentStatus.enumValues)[number];
+export type QuizInstanceStatus = (typeof quizInstanceStatus.enumValues)[number];
+export type PaymentProductType = (typeof paymentProductType.enumValues)[number];
 
 export type SeedSummary = {
   domain: string;
@@ -16,32 +35,24 @@ export type SeedContext = {
   nowIso: string;
 };
 
-export type SeedCommand = {
-  name: string;
-  description: string;
-  run: (ctx: SeedContext) => Promise<SeedSummary[]>;
-};
-
 export type SeedDomain = {
   domain: string;
-  run: (tx: SeedTx, ctx: SeedContext) => Promise<SeedSummary>;
+  run: (tx: SeedTx, ctx: SeedContext) => Promise<SeedSummary[]>;
 };
 
-export type SeedGroup = {
-  name: string;
-  description: string;
-  commands: SeedCommand[];
-};
-
-export type RawUserSeed = {
+export type UserSeedProfile = {
   email: string;
   username: string;
-  password: string;
+  passwordEnvVar: 'SEED_ADMIN_PASSWORD' | 'SEED_MODERATOR_PASSWORD' | 'SEED_USER_PASSWORD';
   role: UserRole;
   displayName: string;
   bio: string;
   avatarUrl: string;
   settings?: Record<string, unknown>;
+};
+
+export type RawUserSeed = Omit<UserSeedProfile, 'passwordEnvVar'> & {
+  password: string;
 };
 
 export type NormalizedUserSeed = {
@@ -79,9 +90,18 @@ export type NormalizedTagSeed = {
   slug: string;
 };
 
+export type BadgeRuleSeed = {
+  ruleId: string;
+  ruleType: BadgeRuleType;
+  priority?: number;
+  config: Record<string, unknown>;
+  isActive?: boolean;
+};
+
 export type RawBadgeSeed = {
   slug: string;
-  type: 'diamond' | 'platinum' | 'gold' | 'silver' | 'bronze';
+  category: BadgeCategory;
+  type: BadgeType;
   name: string;
   description: string;
   iconUrl?: string;
@@ -89,18 +109,16 @@ export type RawBadgeSeed = {
   rules: BadgeRuleSeed[];
 };
 
-export type BadgeRuleSeed = {
-  ruleType:
-    | 'count'
-    | 'rank'
-    | 'rank_period'
-    | 'streak'
-    | 'tournament_win'
-    | 'perfect_score'
-    | 'xp_total';
-  priority?: number;
-  config: Record<string, unknown>;
-  isActive?: boolean;
+export type PaymentProductSeed = {
+  sku: string;
+  productType: PaymentProductType;
+  name: string;
+  description: string;
+  currency: string;
+  amountMinor: number;
+  grantConfig: Record<string, unknown>;
+  isActive: boolean;
+  sortOrder: number;
 };
 
 export type QuizSeed = {
@@ -110,7 +128,7 @@ export type QuizSeed = {
   creatorUsername: string;
   isFeatured: boolean;
   isHidden: boolean;
-  /** Optional: slug of the category to assign to this quiz via the join table. */
+  /** Optional: slug of the category to assign to this quiz. */
   categorySlug?: string;
   /** Optional: tag slugs to assign to this quiz via the join table. */
   tagSlugs?: string[];
@@ -119,8 +137,8 @@ export type QuizSeed = {
 
 export type QuizVersionSeed = {
   versionNumber: number;
-  status: 'draft' | 'published' | 'archived';
-  difficulty: 'easy' | 'medium' | 'hard';
+  status: QuizVersionStatus;
+  difficulty: QuizDifficulty;
   durationMs: number;
   passingScorePercent: number;
   rewardXp: number;
@@ -143,8 +161,8 @@ export type QuizAnswerOptionSeed = {
 export type TournamentSeed = {
   title: string;
   description: string | null;
-  difficulty: 'easy' | 'medium' | 'hard';
-  status: 'upcoming' | 'registration' | 'ongoing' | 'finished' | 'cancelled';
+  difficulty: QuizDifficulty;
+  status: TournamentStatus;
   prize: string | null;
   startAt: string;
   endAt: string;
@@ -157,6 +175,6 @@ export type InstanceSeed = {
   quizSlug: string;
   versionNumber: number;
   hostUsername: string;
-  status: 'open' | 'running' | 'closed' | 'finished';
+  status: QuizInstanceStatus;
   maxPlayers: number | null;
 };

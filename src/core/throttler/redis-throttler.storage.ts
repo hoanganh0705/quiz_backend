@@ -47,12 +47,17 @@ export interface IncrementWithPttlResult {
  */
 export const THROTTLER_INCREMENT_LUA = `
   local current = redis.call("INCR", KEYS[1])
-  if current == 1 then
-    redis.call("PEXPIRE", KEYS[1], ARGV[1])
-  end
   local pttl = redis.call("PTTL", KEYS[1])
+  if current == 1 or pttl == -1 then
+    redis.call("PEXPIRE", KEYS[1], ARGV[1])
+    pttl = tonumber(ARGV[1])
+  end
   return { current, pttl }
 `;
+
+const THROTTLER_KEY_PREFIX = 'throttler:';
+
+const toRemainingSeconds = (ms: number): number => Math.max(1, Math.ceil(ms / 1000));
 
 /**
  * Redis-backed implementation of the NestJS `ThrottlerStorage`
@@ -65,12 +70,6 @@ export const THROTTLER_INCREMENT_LUA = `
  * circuit is open — it returns a fail-open record so the API
  * stays available instead of leaking an exception from the
  * storage layer; the upstream `ThrottlerGuard` rejects nothing.
- *
- * The `throttlerName` and `blockDuration` arguments are part of
- * the upstream contract; this implementation does not yet support
- * per-route blocking windows and intentionally ignores them
- * (matches the existing configuration: every throttler uses
- * `0` for `blockDuration`).
  */
 export class RedisThrottlerStorage implements ThrottlerStorageLike {
   private readonly cache: import('@/common/ports/throttler-cache.port').ThrottlerCachePort;
@@ -82,33 +81,39 @@ export class RedisThrottlerStorage implements ThrottlerStorageLike {
   async increment(
     key: string,
     ttl: number,
-    _limit: number,
-    _blockDuration: number,
+    limit: number,
+    blockDuration: number,
     _throttlerName: string,
   ): Promise<ThrottlerStorageRecordShape> {
     if (!Number.isInteger(ttl) || ttl <= 0) {
       throw new Error('RedisThrottlerStorage: ttl must be a positive integer');
     }
 
+    const storageKey = key.startsWith(THROTTLER_KEY_PREFIX) ? key : `${THROTTLER_KEY_PREFIX}${key}`;
+
     let record: IncrementWithPttlResult;
     try {
-      record = await this.cache.incrementWindowCounterWithPttl(key, ttl);
+      record = await this.cache.incrementWindowCounterWithPttl(storageKey, ttl);
     } catch {
       return {
         totalHits: 0,
-        timeToExpire: ttl,
+        timeToExpire: toRemainingSeconds(ttl),
         isBlocked: false,
         timeToBlockExpire: 0,
       };
     }
 
-    const remaining = record.pttlMs > 0 ? record.pttlMs : ttl;
+    const remainingMs = record.pttlMs > 0 ? record.pttlMs : ttl;
+    const timeToExpire = toRemainingSeconds(remainingMs);
+    const isBlocked = limit > 0 && record.count > limit;
+    const blockMs = blockDuration > 0 ? blockDuration : remainingMs;
+    const timeToBlockExpire = isBlocked ? toRemainingSeconds(blockMs) : 0;
 
     return {
       totalHits: record.count,
-      timeToExpire: remaining,
-      isBlocked: false,
-      timeToBlockExpire: 0,
+      timeToExpire,
+      isBlocked,
+      timeToBlockExpire,
     };
   }
 }

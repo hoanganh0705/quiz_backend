@@ -1,21 +1,26 @@
 import { and, inArray, isNull, or, sql } from 'drizzle-orm';
-import { db, type SeedTx, type SeedContext, requireEnv, recorder } from '../infrastructure';
 import {
   assertUniqueBy,
-  formatSummary,
   hashPassword,
   normalizeEmail,
   normalizeUsername,
   normalizeUserSeeds,
-} from '../infrastructure/utils';
-import type { NormalizedUserSeed, RawUserSeed, SeedDomain, SeedSummary } from '../infrastructure/types';
+  recorder,
+  requireEnv,
+  type RawUserSeed,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+  type UserSeedProfile,
+} from '../infrastructure';
 import { users } from '@/core/database/schema';
 
-const USER_SEEDS: readonly RawUserSeed[] = [
+export const USER_SEED_PROFILES: readonly UserSeedProfile[] = [
   {
     email: 'admin@quiz.local',
     username: 'admin_master',
-    password: requireEnv('SEED_ADMIN_PASSWORD'),
+    passwordEnvVar: 'SEED_ADMIN_PASSWORD',
     role: 'admin',
     displayName: 'Quiz Admin',
     bio: 'Platform administrator account for managing users and content.',
@@ -24,7 +29,7 @@ const USER_SEEDS: readonly RawUserSeed[] = [
   {
     email: 'moderator@quiz.local',
     username: 'community_moderator',
-    password: requireEnv('SEED_MODERATOR_PASSWORD'),
+    passwordEnvVar: 'SEED_MODERATOR_PASSWORD',
     role: 'moderator',
     displayName: 'Quiz Moderator',
     bio: 'Moderator account for reviewing reports and moderating content.',
@@ -33,7 +38,7 @@ const USER_SEEDS: readonly RawUserSeed[] = [
   {
     email: 'author@quiz.local',
     username: 'content_author',
-    password: requireEnv('SEED_USER_PASSWORD'),
+    passwordEnvVar: 'SEED_USER_PASSWORD',
     role: 'user',
     displayName: 'Quiz Author',
     bio: 'Author account for drafting and publishing own quiz content.',
@@ -42,7 +47,7 @@ const USER_SEEDS: readonly RawUserSeed[] = [
   {
     email: 'user@quiz.local',
     username: 'learner_user',
-    password: requireEnv('SEED_USER_PASSWORD'),
+    passwordEnvVar: 'SEED_USER_PASSWORD',
     role: 'user',
     displayName: 'Learner User',
     bio: 'Standard learner account for attempting quizzes.',
@@ -51,7 +56,7 @@ const USER_SEEDS: readonly RawUserSeed[] = [
   {
     email: 'power_user@quiz.local',
     username: 'power_user',
-    password: requireEnv('SEED_USER_PASSWORD'),
+    passwordEnvVar: 'SEED_USER_PASSWORD',
     role: 'user',
     displayName: 'Power User',
     bio: 'Active learner who completes many quizzes and earns achievements.',
@@ -59,24 +64,16 @@ const USER_SEEDS: readonly RawUserSeed[] = [
   },
 ];
 
-export { USER_SEEDS };
-
-const normalizeUserSeeds_ = (input: readonly RawUserSeed[]): NormalizedUserSeed[] =>
-  input.map((seed) => ({
-    email: normalizeEmail(seed.email),
-    username: normalizeUsername(seed.username),
-    password: seed.password,
-    role: seed.role,
-    displayName: seed.displayName.trim(),
-    bio: seed.bio.trim(),
-    avatarUrl: seed.avatarUrl.trim(),
-    settings: seed.settings ?? {},
+const resolveUserSeeds = (): RawUserSeed[] =>
+  USER_SEED_PROFILES.map(({ passwordEnvVar, ...profile }) => ({
+    ...profile,
+    password: requireEnv(passwordEnvVar, 'seeds'),
   }));
 
 export const createUsersDomain = (): SeedDomain => ({
   domain: 'users',
-  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary> => {
-    const seeds = normalizeUserSeeds_(USER_SEEDS);
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
+    const seeds = normalizeUserSeeds(resolveUserSeeds());
     assertUniqueBy(seeds, (seed) => seed.email, 'email');
     assertUniqueBy(seeds, (seed) => seed.username, 'username');
 
@@ -99,7 +96,9 @@ export const createUsersDomain = (): SeedDomain => ({
       );
 
     const existingByEmail = new Map(existingUsers.map((row) => [normalizeEmail(row.email), row]));
-    const existingByUsername = new Map(existingUsers.map((row) => [normalizeUsername(row.username), row]));
+    const existingByUsername = new Map(
+      existingUsers.map((row) => [normalizeUsername(row.username), row]),
+    );
 
     const upsertValues = await Promise.all(
       seeds.map(async (seed) => {
@@ -134,9 +133,8 @@ export const createUsersDomain = (): SeedDomain => ({
       }),
     );
 
-    // Always return rows to populate the SEED_RECORD with IDs and timestamps.
-    // Using COALESCE in the setWhere means "no update needed" rows are still
-    // returned (the condition evaluates to true via COALESCE).
+    // `setWhere: sql\`true\`` ensures RETURNING includes both inserted and
+    // updated rows so SEED_RECORD.md receives complete IDs and timestamps.
     const touchedRows = await tx
       .insert(users)
       .values(upsertValues)
@@ -152,9 +150,6 @@ export const createUsersDomain = (): SeedDomain => ({
           emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, excluded.email_verified_at)`,
           updatedAt: ctx.nowIso,
         },
-        // Always evaluate to true so RETURNING includes all rows (inserted and updated).
-        // PostgreSQL's ON CONFLICT DO UPDATE requires setWhere to evaluate to true
-        // for RETURNING to include the row. Using a simple 'true' ensures this.
         setWhere: sql`true`,
       })
       .returning({
@@ -177,16 +172,6 @@ export const createUsersDomain = (): SeedDomain => ({
     const updated = touchedRows.length - inserted;
     const skipped = seeds.length - touchedRows.length;
 
-    // Emit one record per seed user so SEED_RECORD.md lists every login.
-    // We deliberately read the password from the seed payload (not the
-    // persisted row) because the password is only available pre-hash.
-    // The richer `details` block carries every other field — UUIDs,
-    // timestamps, streak counters, settings JSON — so the report is a
-    // complete reference even though the headline table only carries
-    // the most useful identifiers.
-    // `xp_total` was dropped in migration 0010; we report 0 here because
-    // foundation seed users have no `user_ranking` row, and the
-    // profile endpoint treats the absence of a ranking row as 0 XP.
     const rowByUsername = new Map(
       touchedRows.map((row) => [normalizeUsername(row.username), row] as const),
     );
@@ -203,7 +188,6 @@ export const createUsersDomain = (): SeedDomain => ({
           displayName: seed.displayName,
           userId: row?.userId ?? '',
           isVerified: row ? String(row.isVerified) : '',
-          xpTotal: '0',
         },
         details: {
           userId: row?.userId ?? null,
@@ -213,7 +197,6 @@ export const createUsersDomain = (): SeedDomain => ({
           isVerified: row?.isVerified ?? null,
           emailVerifiedAt: row?.emailVerifiedAt ?? null,
           passwordChangedAt: row?.passwordChangedAt ?? null,
-          xpTotal: 0,
           currentStreak: row?.currentStreak ?? 0,
           longestStreak: row?.longestStreak ?? 0,
           profile: {
@@ -228,11 +211,6 @@ export const createUsersDomain = (): SeedDomain => ({
       });
     }
 
-    return { domain: 'users', inserted, updated, skipped };
+    return [{ domain: 'users', inserted, updated, skipped }];
   },
 });
-
-export const runUsersSeed = async (): Promise<SeedSummary> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  return db.transaction(async (tx) => createUsersDomain().run(tx, ctx));
-};

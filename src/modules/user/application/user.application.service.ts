@@ -71,6 +71,10 @@ export class UserApplicationService {
       }
     }
 
+    // Snapshot the previous avatar publicId BEFORE persisting the update so
+    // the lifecycle service can delete the replaced object from storage.
+    const previousAvatarPublicId = await this.userRepository.findAvatarPublicIdByUserId(userId);
+
     const command: UpdateProfileCommand = {
       displayName: dto.displayName,
       bio: dto.bio,
@@ -90,8 +94,8 @@ export class UserApplicationService {
     // effort — surface failures as a warn log rather than failing the
     // whole PATCH. See issue `user_profile_update_lifecycle_fail_open`.
     try {
-      await this.storageLifecycle.replaceAvatar(userId, newPublicId, (id) =>
-        this.userRepository.findAvatarPublicIdByUserId(id),
+      await this.storageLifecycle.replaceAvatar(userId, newPublicId, () =>
+        Promise.resolve(previousAvatarPublicId),
       );
     } catch (err) {
       this.logger.warn({

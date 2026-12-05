@@ -1,29 +1,28 @@
 import {
-  applyDecorators,
+  Inject,
   Injectable,
+  Optional,
   UnauthorizedException,
-  UseGuards,
   type CanActivate,
   type ExecutionContext,
 } from '@nestjs/common';
-import { Inject, Optional } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import type { Request } from 'express';
-import type { Socket } from 'socket.io';
+
 import { jwtConfig } from '@/core/config';
-import type { JwtConfig } from '@/core/config';
+
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { isUserRole, type UserRole } from '../types/user-role.type';
 import { SessionRevocationRegistry } from './session-revocation.registry';
+
+import type { Request } from 'express';
+import type { JwtConfig } from '@/core/config';
 
 export type JwtPayload = {
   sub: string;
   role: UserRole;
   sessionId?: string;
 };
-
-export type AuthenticatedSocket = Socket & { user?: JwtPayload };
 
 type AuthenticatedRequest = Request & {
   user?: JwtPayload;
@@ -41,7 +40,7 @@ export class JwtGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    if (context.getType() === 'ws' || (context.getType() as string) === 'graphql') {
+    if (context.getType() !== 'http') {
       return true;
     }
 
@@ -56,26 +55,9 @@ export class JwtGuard implements CanActivate {
     if (isPublic) {
       if (authHeader) {
         try {
-          const [scheme, token] = authHeader.trim().split(/\s+/);
-          if (scheme === 'Bearer' && token) {
-            const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
-              secret: this.jwt.accessSecret,
-              issuer: this.jwt.issuer,
-              audience: this.jwt.audience,
-            });
-
-            const isRevoked =
-              Boolean(payload?.sessionId) &&
-              Boolean(
-                this.sessionRevocationRegistry?.isSessionRevoked(
-                  payload.sessionId!,
-                  payload.sub,
-                ),
-              );
-
-            if (payload?.sub && isUserRole(payload.role) && !isRevoked) {
-              request.user = payload;
-            }
+          const payload = await this.verifyBearerHeader(authHeader);
+          if (payload) {
+            request.user = payload;
           }
         } catch {
           // Public endpoint: proceed without authenticated user on token error
@@ -88,35 +70,38 @@ export class JwtGuard implements CanActivate {
       throw new UnauthorizedException('Authorization header is missing');
     }
 
+    request.user = await this.verifyBearerHeader(authHeader);
+    return true;
+  }
+
+  private async verifyBearerHeader(authHeader: string): Promise<JwtPayload> {
     const [scheme, token] = authHeader.trim().split(/\s+/);
     if (scheme !== 'Bearer' || !token) {
       throw new UnauthorizedException('Invalid authorization header format');
     }
 
+    let payload: JwtPayload;
     try {
-      const payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
+      payload = await this.jwtService.verifyAsync<JwtPayload>(token, {
         secret: this.jwt.accessSecret,
         issuer: this.jwt.issuer,
         audience: this.jwt.audience,
       });
-
-      if (!payload?.sub || !isUserRole(payload.role)) {
-        throw new UnauthorizedException('Invalid access token payload');
-      }
-
-      if (
-        payload.sessionId &&
-        this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub)
-      ) {
-        throw new UnauthorizedException('Session has been revoked');
-      }
-
-      request.user = payload;
-      return true;
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
+
+    if (!payload?.sub || !isUserRole(payload.role)) {
+      throw new UnauthorizedException('Invalid access token payload');
+    }
+
+    if (
+      payload.sessionId &&
+      this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub)
+    ) {
+      throw new UnauthorizedException('Session has been revoked');
+    }
+
+    return payload;
   }
 }
-
-export const RequireAuth = () => applyDecorators(UseGuards(JwtGuard));

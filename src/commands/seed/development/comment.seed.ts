@@ -1,21 +1,35 @@
 import { eq } from 'drizzle-orm';
-import { db, type SeedContext, recorder } from '../infrastructure';
-import type { SeedSummary } from '../infrastructure/types';
+import {
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+} from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
-import { commentRows, commentVotes, commentReports } from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
+import {
+  commentReportStatus,
+  commentReports,
+  commentRows,
+  commentVoteValue,
+  commentVotes,
+} from '@/core/database/schema';
+
+type CommentVoteValue = (typeof commentVoteValue.enumValues)[number];
+type CommentReportStatus = (typeof commentReportStatus.enumValues)[number];
 
 type CommentVoteSeed = {
   userUsername: string;
   commentId: string;
-  value: 'upvote' | 'downvote';
+  value: CommentVoteValue;
 };
 
 type CommentReportSeed = {
   reporterUsername: string;
   commentId: string;
   reason: string;
-  status?: 'open' | 'dismissed' | 'actioned';
+  status?: CommentReportStatus;
   reviewedByUsername?: string;
 };
 
@@ -34,7 +48,7 @@ type CommentSeed = {
   reports: CommentReportSeed[];
 };
 
-const COMMENT_SEEDS: CommentSeed[] = [
+const COMMENT_SEEDS: readonly CommentSeed[] = [
   {
     commentId: '11111111-1111-7111-8111-111111111112',
     quizSlug: 'javascript-fundamentals',
@@ -96,16 +110,16 @@ const COMMENT_SEEDS: CommentSeed[] = [
   },
 ];
 
-export const runCommentSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createCommentDomain = (): SeedDomain => ({
+  domain: 'comments',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     const lookup = new SeedLookup(tx);
     let commentsInserted = 0;
+    let commentsSkipped = 0;
     let votesInserted = 0;
+    let votesSkipped = 0;
     let reportsInserted = 0;
-    let skipped = 0;
+    let reportsSkipped = 0;
 
     for (const seed of COMMENT_SEEDS) {
       const quizId = await lookup.quizIdBySlug(seed.quizSlug);
@@ -113,7 +127,7 @@ export const runCommentSeed = async (): Promise<SeedSummary[]> => {
         logger.warn(
           `Comment seed: quiz "${seed.quizSlug}" not found, skipping comment "${seed.commentId}"`,
         );
-        skipped++;
+        commentsSkipped += 1;
         continue;
       }
 
@@ -126,25 +140,27 @@ export const runCommentSeed = async (): Promise<SeedSummary[]> => {
         .limit(1);
 
       if (existing) {
-        skipped++;
-        continue;
+        commentsSkipped += 1;
+      } else {
+        await tx.insert(commentRows).values({
+          commentId: seed.commentId,
+          quizId,
+          authorId,
+          parentCommentId: seed.parentCommentId,
+          body: seed.body,
+          isHidden: seed.isHidden ?? false,
+          repliesCount: seed.repliesCount,
+          votesCount: seed.votesCount,
+          upvotesCount: seed.upvotesCount,
+          downvotesCount: seed.downvotesCount,
+          createdAt: ctx.nowIso,
+          updatedAt: ctx.nowIso,
+        });
+        commentsInserted += 1;
+        logger.info(
+          `Comment seeded: "${seed.commentId.slice(0, 8)}…" on quiz "${seed.quizSlug}" (author=${seed.authorUsername})`,
+        );
       }
-
-      await tx.insert(commentRows).values({
-        commentId: seed.commentId,
-        quizId,
-        authorId,
-        parentCommentId: seed.parentCommentId,
-        body: seed.body,
-        isHidden: seed.isHidden ?? false,
-        repliesCount: seed.repliesCount,
-        votesCount: seed.votesCount,
-        upvotesCount: seed.upvotesCount,
-        downvotesCount: seed.downvotesCount,
-        createdAt: ctx.nowIso,
-        updatedAt: ctx.nowIso,
-      });
-      commentsInserted++;
 
       recorder.record({
         kind: 'Comments',
@@ -170,14 +186,11 @@ export const runCommentSeed = async (): Promise<SeedSummary[]> => {
           upvotesCount: seed.upvotesCount,
           downvotesCount: seed.downvotesCount,
           isHidden: seed.isHidden ?? false,
-          createdAt: ctx.nowIso,
-          updatedAt: ctx.nowIso,
         },
       });
 
       for (const vote of seed.votes) {
         const userId = await lookup.userIdByUsername(vote.userUsername);
-
         const inserted = await tx
           .insert(commentVotes)
           .values({
@@ -190,27 +203,10 @@ export const runCommentSeed = async (): Promise<SeedSummary[]> => {
           .onConflictDoNothing()
           .returning({ voteId: commentVotes.voteId });
 
-        votesInserted += inserted.length;
-
         if (inserted.length > 0) {
-          recorder.record({
-            kind: 'Comment Votes',
-            id: inserted[0].voteId,
-            fields: {
-              voteId: inserted[0].voteId,
-              username: vote.userUsername,
-              commentId: vote.commentId,
-              value: vote.value,
-            },
-            details: {
-              voteId: inserted[0].voteId,
-              userId,
-              commentId: vote.commentId,
-              value: vote.value,
-              createdAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
+          votesInserted += inserted.length;
+        } else {
+          votesSkipped += 1;
         }
       }
 
@@ -236,47 +232,18 @@ export const runCommentSeed = async (): Promise<SeedSummary[]> => {
           .onConflictDoNothing()
           .returning({ reportId: commentReports.reportId });
 
-        reportsInserted += inserted.length;
-
         if (inserted.length > 0) {
-          recorder.record({
-            kind: 'Comment Reports',
-            id: inserted[0].reportId,
-            fields: {
-              reportId: inserted[0].reportId,
-              reporter: report.reporterUsername,
-              commentId: report.commentId,
-              reason: report.reason,
-              status: report.status ?? 'open',
-            },
-            details: {
-              reportId: inserted[0].reportId,
-              reporterId,
-              commentId: report.commentId,
-              reason: report.reason,
-              status: report.status ?? 'open',
-              reviewedByUserId,
-              reviewedAt: report.status && report.status !== 'open' ? ctx.nowIso : null,
-              actionTaken: report.status === 'actioned',
-              createdAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
+          reportsInserted += inserted.length;
+        } else {
+          reportsSkipped += 1;
         }
       }
-
-      logger.info(
-        `Comment seeded: "${seed.commentId.slice(0, 8)}…" on quiz "${seed.quizSlug}" (author=${seed.authorUsername})`,
-      );
     }
 
-    summaries.push({
-      domain: 'comments',
-      inserted: commentsInserted + votesInserted + reportsInserted,
-      updated: 0,
-      skipped,
-    });
-  });
-
-  return summaries;
-};
+    return [
+      { domain: 'comments', inserted: commentsInserted, updated: 0, skipped: commentsSkipped },
+      { domain: 'comment_votes', inserted: votesInserted, updated: 0, skipped: votesSkipped },
+      { domain: 'comment_reports', inserted: reportsInserted, updated: 0, skipped: reportsSkipped },
+    ];
+  },
+});

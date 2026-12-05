@@ -1,116 +1,96 @@
 import { and, eq, sql } from 'drizzle-orm';
-import { db, type SeedContext, type SeedTx, recorder } from '../infrastructure';
-import type { TournamentSeed, SeedSummary } from '../infrastructure/types';
-import { SeedLookup } from '../shared/seed-lookup';
 import {
-  tournaments,
-  tournamentRounds,
-  tournamentParticipants,
-  quizVersions,
-} from '@/core/database/schema';
-import { logger } from '../infrastructure/seed-logger';
+  logger,
+  recorder,
+  type SeedContext,
+  type SeedDomain,
+  type SeedSummary,
+  type SeedTx,
+  type TournamentSeed,
+} from '../infrastructure';
+import { SeedLookup } from '../shared/seed-lookup';
+import { tournamentParticipants, tournamentRounds, tournaments } from '@/core/database/schema';
 
-const TOURNAMENT_SEEDS: TournamentSeed[] = [
-  // ── Upcoming tournament (registration open) ────────────────────────────────
+const DAY_MS = 86_400_000;
+
+export const buildTournamentSeeds = (nowMs: number): TournamentSeed[] => [
   {
     title: 'Weekly Challenge: Algorithms',
     description: 'Test your algorithmic thinking with our weekly challenge.',
     difficulty: 'hard',
     status: 'registration',
     prize: '500 XP + Champion Badge',
-    startAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(), // 1 week from now
-    endAt: new Date(Date.now() + 8 * 24 * 60 * 60 * 1000).toISOString(), // 1 week + 1 day
+    startAt: new Date(nowMs + 7 * DAY_MS).toISOString(),
+    endAt: new Date(nowMs + 8 * DAY_MS).toISOString(),
     maxParticipants: 50,
     categorySlug: 'technology',
     quizSlugs: ['algorithms-advanced'],
   },
-
-  // ── Ongoing tournament ──────────────────────────────────────────────────────
   {
     title: 'Monthly JavaScript Showdown',
     description: 'Monthly competition for JavaScript enthusiasts.',
     difficulty: 'medium',
     status: 'ongoing',
     prize: '1000 XP + Expert Badge',
-    startAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString(), // 5 days ago
-    endAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(), // 2 days from now
+    startAt: new Date(nowMs - 5 * DAY_MS).toISOString(),
+    endAt: new Date(nowMs + 2 * DAY_MS).toISOString(),
     maxParticipants: 100,
     categorySlug: 'technology',
     quizSlugs: ['javascript-fundamentals'],
   },
-
-  // ── Finished tournament with leaderboard ────────────────────────────────────
   {
     title: 'April System Design Cup',
     description: 'The inaugural system design tournament.',
     difficulty: 'medium',
     status: 'finished',
     prize: '2000 XP + Champion Badge',
-    startAt: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(), // 30 days ago
-    endAt: new Date(Date.now() - 23 * 24 * 60 * 60 * 1000).toISOString(), // 23 days ago
+    startAt: new Date(nowMs - 30 * DAY_MS).toISOString(),
+    endAt: new Date(nowMs - 23 * DAY_MS).toISOString(),
     maxParticipants: 200,
     categorySlug: 'technology',
     quizSlugs: ['system-design-v2'],
   },
 ];
 
-export { TOURNAMENT_SEEDS };
-
-export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
-  const ctx: SeedContext = { nowIso: new Date().toISOString() };
-  const summaries: SeedSummary[] = [];
-
-  await db.transaction(async (tx) => {
+export const createTournamentDomain = (): SeedDomain => ({
+  domain: 'tournaments',
+  run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
+    const nowMs = new Date(ctx.nowIso).getTime();
+    const tournamentSeeds = buildTournamentSeeds(nowMs);
     const lookup = new SeedLookup(tx);
+    const summaries: SeedSummary[] = [];
 
-    for (const tournament of TOURNAMENT_SEEDS) {
+    for (const tournament of tournamentSeeds) {
+      let inserted = 0;
+      let skipped = 0;
+
       await logger.group(`Tournament: ${tournament.title}`, async () => {
-        let categoryId: string | null = null;
-        if (tournament.categorySlug) {
-          categoryId = await lookup.categoryIdBySlug(tournament.categorySlug);
-        }
+        const categoryId = tournament.categorySlug
+          ? await lookup.categoryIdBySlug(tournament.categorySlug)
+          : null;
 
-        // Create or find tournament by title (unique-ish identifier in schema)
         const [existing] = await tx
-          .select({ tournamentId: tournaments.tournamentId })
+          .select({
+            tournamentId: tournaments.tournamentId,
+            startAt: tournaments.startAt,
+            endAt: tournaments.endAt,
+            categoryId: tournaments.categoryId,
+          })
           .from(tournaments)
           .where(eq(tournaments.title, tournament.title))
           .limit(1);
 
         let tournamentId: string;
+        let persistedStartAt: string;
+        let persistedEndAt: string;
+        let persistedCategoryId: string | null;
 
         if (existing) {
           tournamentId = existing.tournamentId;
-
-          recorder.record({
-            kind: 'Tournaments',
-            id: tournament.title,
-            fields: {
-              title: tournament.title,
-              status: tournament.status,
-              difficulty: tournament.difficulty,
-              startAt: tournament.startAt,
-              endAt: tournament.endAt,
-              rounds: String(tournament.quizSlugs.length),
-              quizzes: tournament.quizSlugs.join(', '),
-              category: tournament.categorySlug ?? '',
-            },
-            details: {
-              tournamentId: existing.tournamentId,
-              title: tournament.title,
-              description: tournament.description,
-              difficulty: tournament.difficulty,
-              status: tournament.status,
-              prize: tournament.prize,
-              startAt: tournament.startAt,
-              endAt: tournament.endAt,
-              maxParticipants: tournament.maxParticipants,
-              categoryId: categoryId ?? existing.tournamentId.slice(0, 8),
-              categorySlug: tournament.categorySlug,
-              createdAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
+          persistedStartAt = existing.startAt;
+          persistedEndAt = existing.endAt;
+          persistedCategoryId = existing.categoryId;
+          skipped = 1;
         } else {
           const ownerUserId = await lookup.userIdByUsername('admin_master');
 
@@ -130,44 +110,49 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
               createdAt: ctx.nowIso,
               updatedAt: ctx.nowIso,
             })
-            .returning({ tournamentId: tournaments.tournamentId });
+            .returning({
+              tournamentId: tournaments.tournamentId,
+              startAt: tournaments.startAt,
+              endAt: tournaments.endAt,
+              categoryId: tournaments.categoryId,
+            });
 
           tournamentId = created.tournamentId;
+          persistedStartAt = created.startAt;
+          persistedEndAt = created.endAt;
+          persistedCategoryId = created.categoryId;
+          inserted = 1;
           logger.info(`Created tournament: ${tournament.title}`);
-
-          recorder.record({
-            kind: 'Tournaments',
-            id: tournament.title,
-            fields: {
-              title: tournament.title,
-              status: tournament.status,
-              difficulty: tournament.difficulty,
-              startAt: tournament.startAt,
-              endAt: tournament.endAt,
-              rounds: String(tournament.quizSlugs.length),
-              quizzes: tournament.quizSlugs.join(', '),
-              category: tournament.categorySlug ?? '',
-            },
-            details: {
-              tournamentId: created.tournamentId,
-              title: tournament.title,
-              description: tournament.description,
-              difficulty: tournament.difficulty,
-              status: tournament.status,
-              prize: tournament.prize,
-              startAt: tournament.startAt,
-              endAt: tournament.endAt,
-              maxParticipants: tournament.maxParticipants,
-              categoryId,
-              categorySlug: tournament.categorySlug,
-              createdAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
-            },
-          });
         }
 
-        // Create rounds for each quiz version used in this tournament
-        const createdRoundIds: string[] = [];
+        recorder.record({
+          kind: 'Tournaments',
+          id: tournament.title,
+          fields: {
+            title: tournament.title,
+            status: tournament.status,
+            difficulty: tournament.difficulty,
+            startAt: persistedStartAt,
+            endAt: persistedEndAt,
+            rounds: String(tournament.quizSlugs.length),
+            quizzes: tournament.quizSlugs.join(', '),
+            category: tournament.categorySlug ?? '',
+          },
+          details: {
+            tournamentId,
+            title: tournament.title,
+            description: tournament.description,
+            difficulty: tournament.difficulty,
+            status: tournament.status,
+            prize: tournament.prize,
+            startAt: persistedStartAt,
+            endAt: persistedEndAt,
+            maxParticipants: tournament.maxParticipants,
+            categoryId: persistedCategoryId,
+            categorySlug: tournament.categorySlug,
+          },
+        });
+
         let roundNumber = 1;
         for (const quizSlug of tournament.quizSlugs) {
           const quizVersionId = await lookup.publishedVersionIdByQuizSlug(quizSlug);
@@ -176,11 +161,21 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
             continue;
           }
 
+          const roundStatus =
+            tournament.status === 'finished'
+              ? ('finished' as const)
+              : tournament.status === 'ongoing'
+                ? ('open' as const)
+                : ('pending' as const);
+
           const [existingRound] = await tx
             .select({ roundId: tournamentRounds.roundId })
             .from(tournamentRounds)
             .where(
-              sql`${tournamentRounds.tournamentId} = ${tournamentId} AND ${tournamentRounds.roundNumber} = ${roundNumber}`,
+              and(
+                eq(tournamentRounds.tournamentId, tournamentId),
+                eq(tournamentRounds.roundNumber, roundNumber),
+              ),
             )
             .limit(1);
 
@@ -194,12 +189,7 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
                 name: `Round ${roundNumber}: ${quizSlug}`,
                 description: `Quiz: ${quizSlug}`,
                 quizVersionId,
-                status:
-                  tournament.status === 'finished'
-                    ? 'finished'
-                    : tournament.status === 'ongoing'
-                      ? 'open'
-                      : 'pending',
+                status: roundStatus,
                 isElimination: false,
                 participantLimit: null,
                 createdAt: ctx.nowIso,
@@ -207,11 +197,9 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
               })
               .returning({ roundId: tournamentRounds.roundId });
             roundId = createdRound.roundId;
-            createdRoundIds.push(roundId);
             logger.info(`Created round ${roundNumber} using ${quizSlug} (published version)`);
           } else {
             roundId = existingRound.roundId;
-            createdRoundIds.push(roundId);
           }
 
           recorder.record({
@@ -222,89 +210,59 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
               round: String(roundNumber),
               name: `Round ${roundNumber}: ${quizSlug}`,
               quizSlug,
-              status:
-                tournament.status === 'finished'
-                  ? 'finished'
-                  : tournament.status === 'ongoing'
-                    ? 'open'
-                    : 'pending',
+              status: roundStatus,
             },
             details: {
               roundId,
               tournamentId,
               roundNumber,
-              name: `Round ${roundNumber}: ${quizSlug}`,
-              description: `Quiz: ${quizSlug}`,
               quizVersionId,
-              status:
-                tournament.status === 'finished'
-                  ? 'finished'
-                  : tournament.status === 'ongoing'
-                    ? 'open'
-                    : 'pending',
-              isElimination: false,
-              participantLimit: null,
-              createdAt: ctx.nowIso,
-              updatedAt: ctx.nowIso,
+              status: roundStatus,
             },
           });
 
-          roundNumber++;
+          roundNumber += 1;
         }
 
-        // Seed leaderboard data for the finished tournament
         if (tournament.status === 'finished') {
           const leaderboardData = [
             { username: 'power_user', score: 250, timeMs: 540_000 },
             { username: 'learner_user', score: 200, timeMs: 610_000 },
           ];
 
-          for (const entry of leaderboardData) {
+          for (let idx = 0; idx < leaderboardData.length; idx += 1) {
+            const entry = leaderboardData[idx];
+            const rankFinal = idx + 1;
             const userId = await lookup.userIdByUsername(entry.username);
 
-            const [existingParticipant] = await tx
-              .select({ participantId: tournamentParticipants.participantId })
-              .from(tournamentParticipants)
-              .where(
-                and(
-                  eq(tournamentParticipants.tournamentId, tournamentId),
-                  eq(tournamentParticipants.userId, userId),
-                ),
-              )
-              .limit(1);
-
-            let participantId: string;
-            if (existingParticipant) {
-              await tx
-                .update(tournamentParticipants)
-                .set({
+            const [participant] = await tx
+              .insert(tournamentParticipants)
+              .values({
+                tournamentId,
+                userId,
+                registeredAt: persistedStartAt,
+                totalScore: entry.score,
+                totalTimeMs: entry.timeMs,
+                rankFinal,
+                status: 'completed',
+                updatedAt: ctx.nowIso,
+              })
+              .onConflictDoUpdate({
+                target: [tournamentParticipants.tournamentId, tournamentParticipants.userId],
+                set: {
                   totalScore: entry.score,
                   totalTimeMs: entry.timeMs,
-                  rankFinal: leaderboardData.indexOf(entry) + 1,
+                  rankFinal,
+                  status: 'completed',
                   updatedAt: ctx.nowIso,
-                })
-                .where(eq(tournamentParticipants.participantId, existingParticipant.participantId));
-              participantId = existingParticipant.participantId;
-            } else {
-              const [createdParticipant] = await tx
-                .insert(tournamentParticipants)
-                .values({
-                  tournamentId,
-                  userId,
-                  registeredAt: tournament.startAt,
-                  totalScore: entry.score,
-                  totalTimeMs: entry.timeMs,
-                  rankFinal: leaderboardData.indexOf(entry) + 1,
-                  status: 'active',
-                  updatedAt: ctx.nowIso,
-                })
-                .returning({ participantId: tournamentParticipants.participantId });
-              participantId = createdParticipant.participantId;
-            }
+                },
+              })
+              .returning({
+                participantId: tournamentParticipants.participantId,
+                inserted: sql<boolean>`xmax = 0`,
+              });
 
-            logger.info(
-              `Leaderboard: ${entry.username} score=${entry.score} rank=${leaderboardData.indexOf(entry) + 1}`,
-            );
+            logger.info(`Leaderboard: ${entry.username} score=${entry.score} rank=${rankFinal}`);
 
             recorder.record({
               kind: 'Tournament Participants',
@@ -314,20 +272,19 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
                 username: entry.username,
                 score: String(entry.score),
                 timeMs: String(entry.timeMs),
-                rank: String(leaderboardData.indexOf(entry) + 1),
-                status: 'active',
+                rank: String(rankFinal),
+                status: 'completed',
               },
               details: {
-                participantId,
+                participantId: participant.participantId,
                 tournamentId,
                 userId,
                 username: entry.username,
-                registeredAt: tournament.startAt,
+                registeredAt: persistedStartAt,
                 totalScore: entry.score,
                 totalTimeMs: entry.timeMs,
-                rankFinal: leaderboardData.indexOf(entry) + 1,
-                status: 'active',
-                updatedAt: ctx.nowIso,
+                rankFinal,
+                status: 'completed',
               },
             });
           }
@@ -336,12 +293,12 @@ export const runTournamentSeed = async (): Promise<SeedSummary[]> => {
 
       summaries.push({
         domain: `tournament:${tournament.title}`,
-        inserted: 1,
+        inserted,
         updated: 0,
-        skipped: 0,
+        skipped,
       });
     }
-  });
 
-  return summaries;
-};
+    return summaries;
+  },
+});

@@ -198,7 +198,7 @@ export const badgeRules = pgTable(
     badgeId: uuid('badge_id').notNull(),
     ruleType: badgeRuleType('rule_type').notNull(),
     priority: integer('priority').default(0).notNull(),
-    config: jsonb().notNull().default({}).notNull(),
+    config: jsonb().default({}).notNull(),
     isActive: boolean('is_active').default(true).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()

@@ -1,5 +1,5 @@
-import pino, { type Logger as PinoLogger, type DestinationStream } from 'pino';
-import { REDACT_PATHS } from '@/core/logger/pino.config';
+import pino, { type DestinationStream, type Logger as PinoLogger } from 'pino';
+import { CLI_REDACT_PATHS } from '../../shared/cli-redaction';
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
@@ -9,7 +9,7 @@ export interface LogEntry {
   meta?: Record<string, unknown>;
 }
 
-export const SEED_REDACT_PATHS = REDACT_PATHS;
+export const SEED_REDACT_PATHS = CLI_REDACT_PATHS;
 
 export const buildSeedPinoLogger = (destination?: DestinationStream): PinoLogger =>
   pino(
@@ -59,19 +59,18 @@ export class SeedLogger {
     }
   }
 
-  group(label: string, fn: () => Promise<void>): Promise<void> {
+  async group(label: string, fn: () => Promise<void>): Promise<void> {
     if (this.sink) {
       this.sink.info(`━━━ ${label} ━━━`);
     } else {
       console.log(`\n━━━ ${label} ━━━`);
     }
-    return fn().then(() => {
-      if (this.sink) {
-        this.sink.info(`━━━ ${label} done ━━━`);
-      } else {
-        console.log(`━━━ ${label} done ━━━\n`);
-      }
-    });
+    await fn();
+    if (this.sink) {
+      this.sink.info(`━━━ ${label} done ━━━`);
+    } else {
+      console.log(`━━━ ${label} done ━━━\n`);
+    }
   }
 
   getLogs(): LogEntry[] {

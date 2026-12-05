@@ -15,11 +15,15 @@ export interface StorageModuleOptions {
 }
 
 function defaultAdapterFromEnv(): StorageAdapterKind {
-  if (process.env.NODE_ENV === 'test') {
+  const nodeEnv = (process.env.NODE_ENV ?? '').trim().toLowerCase();
+  if (nodeEnv === 'test') {
     return 'fake';
   }
   const configured = (process.env.STORAGE_ADAPTER ?? '').trim().toLowerCase();
   if (configured === 'fake') {
+    if (nodeEnv === 'production') {
+      throw new Error('STORAGE_ADAPTER="fake" is forbidden in production');
+    }
     return 'fake';
   }
   return 'r2';
@@ -31,6 +35,7 @@ export class StorageModule {
     const adapter: StorageAdapterKind = options.adapter ?? defaultAdapterFromEnv();
 
     const sharedProviders: Provider[] = [
+      StorageAssetsRepository,
       { provide: STORAGE_ASSETS_REPOSITORY, useExisting: StorageAssetsRepository },
       StorageApplicationService,
       StorageImageLifecycleService,
@@ -51,6 +56,7 @@ export class StorageModule {
           FakeStorageAdapter,
           StorageApplicationService,
           StorageImageLifecycleService,
+          StorageAssetsRepository,
           STORAGE_ASSETS_REPOSITORY,
         ],
       };
@@ -58,7 +64,6 @@ export class StorageModule {
 
     const providers: Provider[] = [
       ...sharedProviders,
-      R2StorageAdapter,
       { provide: STORAGE_PORT, useExisting: R2StorageAdapter },
     ];
     return {
@@ -68,9 +73,10 @@ export class StorageModule {
       providers,
       exports: [
         STORAGE_PORT,
-        R2StorageAdapter,
+        R2StorageModule,
         StorageApplicationService,
         StorageImageLifecycleService,
+        StorageAssetsRepository,
         STORAGE_ASSETS_REPOSITORY,
       ],
     };

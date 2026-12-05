@@ -1,6 +1,7 @@
 import { ConfigType, registerAs } from '@nestjs/config';
 
-const isDisabled = process.env.AUTH_THROTTLE_DISABLED === 'true';
+const isProduction = (process.env.NODE_ENV ?? '').trim().toLowerCase() === 'production';
+const isDisabled = !isProduction && process.env.AUTH_THROTTLE_DISABLED === 'true';
 
 export const AUTH_THROTTLE_VALUES = {
   register: { limit: isDisabled ? 100_000_000 : 5, ttl: 60_000 },

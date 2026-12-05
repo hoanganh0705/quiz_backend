@@ -195,7 +195,7 @@ export const quizQuestions = pgTable(
       foreignColumns: [(quizVersions as { quizVersionId: AnyPgColumn }).quizVersionId],
       name: 'quiz_questions_quiz_version_id_fkey',
     }).onDelete('cascade'),
-    unique('uq_quiz_questions_version_position').on(table.position, table.quizVersionId),
+    unique('uq_quiz_questions_version_position').on(table.quizVersionId, table.position),
     check('quiz_questions_position_positive', sql`"position" > 0`),
     check('quiz_questions_text_nonblank', sql`length(btrim(question_text)) > 0`),
   ],
@@ -229,7 +229,7 @@ export const quizAnswerOptions = pgTable(
       foreignColumns: [quizQuestions.questionId],
       name: 'quiz_answer_options_question_id_fkey',
     }).onDelete('cascade'),
-    unique('uq_quiz_answer_options_question_position').on(table.position, table.questionId),
+    unique('uq_quiz_answer_options_question_position').on(table.questionId, table.position),
     check('quiz_answer_options_position_positive', sql`"position" > 0`),
     check('quiz_answer_options_value_nonblank', sql`length(btrim(value)) > 0`),
   ],
@@ -596,7 +596,9 @@ export const quizReviews = pgTable(
       foreignColumns: [users.userId],
       name: 'quiz_reviews_user_id_fkey',
     }).onDelete('restrict'),
-    unique('uq_quiz_reviews_quiz_user').on(table.quizId, table.userId),
+    uniqueIndex('uq_quiz_reviews_quiz_user')
+      .using('btree', table.quizId.asc(), table.userId.asc())
+      .where(sql`${table.deletedAt} IS NULL`),
     check('quiz_reviews_rating_range', sql`(rating >= 1) AND (rating <= 5)`),
     check('quiz_reviews_helpful_count_nonneg', sql`helpful_count >= 0`),
     check('quiz_reviews_comment_length', sql`comment IS NULL OR length(comment) <= 1000`),
@@ -636,7 +638,7 @@ export const bookmarkCollections = pgTable(
       foreignColumns: [users.userId],
       name: 'bookmark_collections_user_id_fkey',
     }).onDelete('cascade'),
-    unique('uq_bookmark_collections_user_name').on(table.name, table.userId),
+    unique('uq_bookmark_collections_user_name').on(table.userId, table.name),
     check('bookmark_collections_name_nonblank', sql`length(btrim(name)) > 0`),
   ],
 );

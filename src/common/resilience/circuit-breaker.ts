@@ -101,6 +101,7 @@ export class CircuitBreaker {
   private state: CircuitState = 'closed';
   private consecutiveFailures = 0;
   private openedAt: number | null = null;
+  private halfOpenInFlight = false;
   private readonly failureThreshold: number;
   private readonly resetTimeoutMs: number;
   private readonly now: () => number;
@@ -170,6 +171,8 @@ export class CircuitBreaker {
    *   `open` and start a new cool-down.
    */
   async exec<T>(task: () => Promise<T>): Promise<T> {
+    let acquiredHalfOpenProbe = false;
+
     if (this.state === 'open') {
       const elapsed = this.openedAt !== null ? this.now() - this.openedAt : 0;
       if (elapsed < this.resetTimeoutMs) {
@@ -179,6 +182,17 @@ export class CircuitBreaker {
         );
       }
       this.transition('open', 'half-open');
+      this.halfOpenInFlight = true;
+      acquiredHalfOpenProbe = true;
+    } else if (this.state === 'half-open') {
+      if (this.halfOpenInFlight) {
+        throw new CircuitOpenError(
+          'Circuit breaker is half-open (probe already in flight)',
+          this.state,
+        );
+      }
+      this.halfOpenInFlight = true;
+      acquiredHalfOpenProbe = true;
     }
 
     try {
@@ -188,6 +202,10 @@ export class CircuitBreaker {
     } catch (error) {
       this.onFailure();
       throw error;
+    } finally {
+      if (acquiredHalfOpenProbe) {
+        this.halfOpenInFlight = false;
+      }
     }
   }
 

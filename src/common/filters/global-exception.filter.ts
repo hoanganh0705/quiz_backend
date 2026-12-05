@@ -32,7 +32,9 @@ const STATUS_TO_GLOBAL_CODE: Readonly<Record<number, string>> = {
   [HttpStatus.NOT_FOUND]: 'GLOBAL_NOT_FOUND',
   [HttpStatus.CONFLICT]: 'GLOBAL_CONFLICT',
   [HttpStatus.METHOD_NOT_ALLOWED]: 'GLOBAL_METHOD_NOT_ALLOWED',
+  [HttpStatus.PAYLOAD_TOO_LARGE]: 'GLOBAL_PAYLOAD_TOO_LARGE',
   [HttpStatus.UNPROCESSABLE_ENTITY]: 'GLOBAL_UNPROCESSABLE',
+  [HttpStatus.LOCKED]: 'GLOBAL_LOCKED',
   [HttpStatus.TOO_MANY_REQUESTS]: 'GLOBAL_RATE_LIMITED',
 };
 
@@ -57,6 +59,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   ) {}
 
   catch(exception: unknown, host: ArgumentsHost): void {
+    if (typeof host.getType === 'function' && host.getType() !== 'http') {
+      throw exception;
+    }
+
     const isProduction = this.server.nodeEnv === 'production';
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -199,6 +205,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         });
       }
     } else {
+      domainCode = 'GLOBAL_INTERNAL_ERROR';
       requestLogger.error({
         event: 'unhandled_non_error_exception',
         method: request.method,

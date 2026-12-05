@@ -1,4 +1,15 @@
 import * as bcrypt from 'bcrypt';
+import type {
+  NormalizedCategorySeed,
+  NormalizedTagSeed,
+  NormalizedUserSeed,
+  RawCategorySeed,
+  RawTagSeed,
+  RawUserSeed,
+} from './types';
+
+export const resolveBcryptRounds = (env: NodeJS.ProcessEnv = process.env): number =>
+  Number(env.BCRYPT_ROUNDS) || 12;
 
 export const trimText = (value: string): string => value.trim();
 
@@ -40,32 +51,12 @@ export const assertUniqueBy = <T>(
   }
 };
 
-export const hashPassword = (password: string): Promise<string> => bcrypt.hash(password, 12);
+export const hashPassword = (
+  password: string,
+  rounds: number = resolveBcryptRounds(),
+): Promise<string> => bcrypt.hash(password, rounds);
 
-export const formatSummary = (domain: string, inserted: number, updated: number, skipped: number): string =>
-  `${domain}: inserted=${inserted}, updated=${updated}, skipped=${skipped}`;
-
-export type NormalizedUserSeed = {
-  email: string;
-  username: string;
-  password: string;
-  role: 'admin' | 'moderator' | 'user';
-  displayName: string;
-  bio: string;
-  avatarUrl: string;
-  settings: Record<string, unknown>;
-};
-
-export const normalizeUserSeeds = (input: readonly {
-  email: string;
-  username: string;
-  password: string;
-  role: 'admin' | 'moderator' | 'user';
-  displayName: string;
-  bio: string;
-  avatarUrl: string;
-  settings?: Record<string, unknown>;
-}[]): NormalizedUserSeed[] =>
+export const normalizeUserSeeds = (input: readonly RawUserSeed[]): NormalizedUserSeed[] =>
   input.map((seed) => ({
     email: normalizeEmail(seed.email),
     username: normalizeUsername(seed.username),
@@ -77,20 +68,8 @@ export const normalizeUserSeeds = (input: readonly {
     settings: seed.settings ?? {},
   }));
 
-export type NormalizedCategorySeed = {
-  name: string;
-  slug: string;
-  description: string;
-  imageUrl: string;
-};
-
 export const normalizeCategorySeeds = (
-  input: readonly {
-    name: string;
-    slug: string;
-    description: string;
-    imageUrl: string;
-  }[],
+  input: readonly RawCategorySeed[],
 ): NormalizedCategorySeed[] =>
   input.map((seed) => ({
     name: trimText(seed.name),
@@ -99,17 +78,7 @@ export const normalizeCategorySeeds = (
     imageUrl: trimText(seed.imageUrl),
   }));
 
-export type NormalizedTagSeed = {
-  name: string;
-  slug: string;
-};
-
-export const normalizeTagSeeds = (
-  input: readonly {
-    name: string;
-    slug: string;
-  }[],
-): NormalizedTagSeed[] =>
+export const normalizeTagSeeds = (input: readonly RawTagSeed[]): NormalizedTagSeed[] =>
   input.map((seed) => ({
     name: trimText(seed.name),
     slug: normalizeSlug(seed.slug || seed.name),

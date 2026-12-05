@@ -60,7 +60,7 @@ const TRACED_COMMANDS = new Set<string>([
   'smembers',
   'zadd',
   'zrange',
-  'zrangeByScore',
+  'zrangebyscore',
   'publish',
   'subscribe',
 ]);

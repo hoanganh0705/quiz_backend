@@ -41,7 +41,7 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   createIOServer(port: number, options?: ServerOptions): Server {
-    const server = super.createIOServer(port, options) as Server;
+    const server = super.createIOServer(port, options);
 
     const { pubClient, subClient } = this.ensureRedisClients();
     server.adapter(
@@ -94,10 +94,7 @@ export class RedisIoAdapter extends IoAdapter {
       maxRetriesPerRequest: 3,
       enableReadyCheck: true,
       lazyConnect: false,
-      retryStrategy: (times: number) => {
-        if (times > 3) return null;
-        return Math.min(times * 200, 1000);
-      },
+      retryStrategy: (times: number) => Math.min(times * 200, 5_000),
       ...this.adapterOptions.redisOptions,
     };
 

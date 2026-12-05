@@ -1,4 +1,6 @@
 import {
+  createBullMqConnectionOptions,
+  createBullMqPrefix,
   DEFAULT_BULLMQ_JOB_OPTIONS,
   DEFAULT_REMOVAL_POLICY,
   DEFAULT_RETRY_POLICY,
@@ -22,5 +24,18 @@ describe('bullmq.config (shared producer defaults)', () => {
       DEFAULT_REMOVAL_POLICY.removeOnComplete,
     );
     expect(DEFAULT_BULLMQ_JOB_OPTIONS.removeOnFail).toEqual(DEFAULT_REMOVAL_POLICY.removeOnFail);
+  });
+
+  it('creates BullMQ connection options without ioredis keyPrefix', () => {
+    const conn = createBullMqConnectionOptions({ url: 'redis://localhost:6379' });
+    expect(conn).toEqual({ url: 'redis://localhost:6379', maxRetriesPerRequest: null });
+    expect(conn).not.toHaveProperty('keyPrefix');
+    expect(() => createBullMqConnectionOptions({ url: '' })).toThrow(/REDIS_URL/);
+  });
+
+  it('derives BullMQ native prefix from redis keyPrefix', () => {
+    expect(createBullMqPrefix({ keyPrefix: 'dev:' })).toBe('dev:bull');
+    expect(createBullMqPrefix({ keyPrefix: 'prod::' })).toBe('prod:bull');
+    expect(createBullMqPrefix({ keyPrefix: '' })).toBe('bull');
   });
 });

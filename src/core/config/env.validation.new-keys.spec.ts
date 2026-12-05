@@ -47,6 +47,32 @@ describe('validateEnv — newly-added keys', () => {
     });
   });
 
+  describe('ALLOW_PROD_OUTBOX_OPERATIONS', () => {
+    it('defaults to false', () => {
+      const env = baseEnv();
+      delete env.ALLOW_PROD_OUTBOX_OPERATIONS;
+      const result = validateEnv(env);
+      expect(result.ALLOW_PROD_OUTBOX_OPERATIONS).toBe(false);
+    });
+
+    it('rejects true in production', () => {
+      const env = { ...baseEnv(), ALLOW_PROD_OUTBOX_OPERATIONS: 'true' };
+      expect(() => validateEnv(env)).toThrow(
+        /ALLOW_PROD_OUTBOX_OPERATIONS must not be true in production/,
+      );
+    });
+
+    it('accepts true in development', () => {
+      const env = {
+        ...baseEnv(),
+        NODE_ENV: 'development',
+        ALLOW_PROD_OUTBOX_OPERATIONS: 'true',
+      };
+      const result = validateEnv(env);
+      expect(result.ALLOW_PROD_OUTBOX_OPERATIONS).toBe(true);
+    });
+  });
+
   describe('PASSWORD_HISTORY_SIZE', () => {
     it('defaults to 5', () => {
       const env = baseEnv();
@@ -180,19 +206,19 @@ describe('validateEnv — newly-added keys', () => {
     it('defaults attempt DLQ key', () => {
       const env = baseEnv();
       delete env.RETRY_QUEUE_DLQ_ATTEMPT_KEY;
-      expect(validateEnv(env).RETRY_QUEUE_DLQ_ATTEMPT_KEY).toBe('tier:attempt:dlq');
+      expect(validateEnv(env).RETRY_QUEUE_DLQ_ATTEMPT_KEY).toBe('attempt:event_dead_letter');
     });
 
     it('defaults coin DLQ key', () => {
       const env = baseEnv();
       delete env.RETRY_QUEUE_DLQ_COIN_KEY;
-      expect(validateEnv(env).RETRY_QUEUE_DLQ_COIN_KEY).toBe('tier:coin:dlq');
+      expect(validateEnv(env).RETRY_QUEUE_DLQ_COIN_KEY).toBe('coin:event_dead_letter');
     });
 
     it('defaults comment DLQ key', () => {
       const env = baseEnv();
       delete env.RETRY_QUEUE_DLQ_COMMENT_KEY;
-      expect(validateEnv(env).RETRY_QUEUE_DLQ_COMMENT_KEY).toBe('tier:comment:dlq');
+      expect(validateEnv(env).RETRY_QUEUE_DLQ_COMMENT_KEY).toBe('comment:event_dead_letter');
     });
 
     it('accepts custom DLQ keys', () => {

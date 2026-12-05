@@ -57,4 +57,9 @@ export const SocialProblemCodeMapping = {
     title: 'NotFound',
     typeUri: 'https://api.quiz.local/problems/social-follow-not-found',
   },
+  SOCIAL_CONSISTENCY_CONFLICT: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/social-consistency-conflict',
+  },
 } as const satisfies Readonly<Record<string, ProblemCodeInfo>>;

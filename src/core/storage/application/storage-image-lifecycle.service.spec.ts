@@ -42,6 +42,10 @@ class InMemoryStorage implements StoragePort {
     await Promise.resolve();
   }
 
+  headObject(): Promise<{ exists: boolean }> {
+    return Promise.resolve({ exists: true });
+  }
+
   deriveUrl(publicId: string): string {
     return `https://cdn.test/${publicId}`;
   }
@@ -53,19 +57,19 @@ class InMemoryStorage implements StoragePort {
   createSignedUpload(input: {
     ownerId: string;
     purpose: UploadPurpose;
+    contentType: string;
+    contentLength: number;
     expiresInSeconds: number;
   }): Promise<SignedUpload> {
-    const timestamp = Math.floor(Date.now() / 1000) + input.expiresInSeconds;
     return Promise.resolve({
       uploadUrl: 'https://fake.storage.local/upload',
       publicId: `quiz-app/${input.purpose === 'avatar' ? 'avatars' : 'quizzes'}/${
         input.ownerId
       }/signed-fake`,
-      expiresAt: new Date(timestamp * 1000).toISOString(),
-      apiKey: 'fake-key',
-      signature: 'fake-signature',
-      timestamp,
+      expiresAt: new Date(Date.now() + input.expiresInSeconds * 1000).toISOString(),
       folder: input.purpose === 'avatar' ? 'quiz-app/avatars' : 'quiz-app/quizzes',
+      contentType: input.contentType,
+      contentLength: input.contentLength,
     });
   }
 }
@@ -270,7 +274,7 @@ describe('StorageImageLifecycleService', () => {
       expect(assets.rows.map((r) => r.publicId)).toEqual([]);
     });
 
-    it('unbinds even when delete fails permanently', async () => {
+    it('preserves the ownership row when delete fails permanently so orphan sweep can recover it', async () => {
       // Two failures means the retry also fails — total attempts = 2.
       storage.failures.push(
         { publicId: 'quiz-app/avatars/u1/old', error: new Error('1') },
@@ -286,7 +290,7 @@ describe('StorageImageLifecycleService', () => {
       await service.replaceAvatar('u1', 'quiz-app/avatars/u1/new', readCurrent);
 
       expect(storage.deleted).toEqual([]);
-      expect(assets.rows.map((r) => r.publicId)).toEqual([]);
+      expect(assets.rows.map((r) => r.publicId)).toEqual(['quiz-app/avatars/u1/old']);
     });
 
     it('does not throw when unbind fails', async () => {

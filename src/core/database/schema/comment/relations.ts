@@ -1,22 +1,17 @@
 import { relations } from 'drizzle-orm';
 import { commentRows, commentVotes, commentReports } from './schema';
-
-// =============================================================================
-// Comment domain — relations
-//
-// `commentRowsRelations` declares the parent/reply tree on the comment table
-// itself (self-referential FK on `comments.parent_comment_id`) plus the
-// relations to votes and reports tables.
-//
-// The reverse relations (author → comments, hiddenBy → comments, reporter →
-// reports, reviewer → reports) are declared in auth/relations.ts via
-// `usersRelations` so that auth does not import from the comment domain.
-// =============================================================================
+import { users } from '../auth/schema';
+import { quizzes } from '../quiz/schema';
 
 export const commentRowsRelations = relations(commentRows, ({ one, many }) => ({
-  // Author and moderator (hiddenBy) are declared in auth/relations.ts as
-  // reverse relations; Drizzle infers them from the column names.
-
+  author: one(users, {
+    fields: [commentRows.authorId],
+    references: [users.userId],
+  }),
+  quiz: one(quizzes, {
+    fields: [commentRows.quizId],
+    references: [quizzes.quizId],
+  }),
   // Self-referential parent/reply tree.
   parentComment: one(commentRows, {
     fields: [commentRows.parentCommentId],
@@ -27,24 +22,30 @@ export const commentRowsRelations = relations(commentRows, ({ one, many }) => ({
     relationName: 'commentParent',
   }),
 
-  votes: many(commentVotes),
-  reports: many(commentReports),
+  votes: many(commentVotes, { relationName: 'commentVotes' }),
+  reports: many(commentReports, { relationName: 'commentReports' }),
 }));
 
 export const commentVotesRelations = relations(commentVotes, ({ one }) => ({
-  // Voter is declared in auth/relations.ts as a reverse relation.
+  user: one(users, {
+    fields: [commentVotes.userId],
+    references: [users.userId],
+  }),
   comment: one(commentRows, {
     fields: [commentVotes.commentId],
     references: [commentRows.commentId],
-    relationName: 'comment',
+    relationName: 'commentVotes',
   }),
 }));
 
 export const commentReportsRelations = relations(commentReports, ({ one }) => ({
-  // Reporter and reviewer are declared in auth/relations.ts as reverse relations.
+  reporter: one(users, {
+    fields: [commentReports.reporterId],
+    references: [users.userId],
+  }),
   comment: one(commentRows, {
     fields: [commentReports.commentId],
     references: [commentRows.commentId],
-    relationName: 'comment',
+    relationName: 'commentReports',
   }),
 }));

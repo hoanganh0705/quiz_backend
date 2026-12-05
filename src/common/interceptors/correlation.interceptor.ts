@@ -9,11 +9,15 @@
  * when the interceptor assigns it via `pino.assign()`.
  */
 
-import { Injectable, NestInterceptor, ExecutionContext, CallHandler } from '@nestjs/common';
-import { Observable } from 'rxjs';
+import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from '@nestjs/common';
+
 import { PinoLogger } from 'nestjs-pino';
+import { Observable } from 'rxjs';
+
 import { correlationIdStorage, getCorrelationId } from './correlation-id';
 import { CORRELATION_ID_HEADER, sanitizeCorrelationId } from './correlation-id-validator';
+
+import type { Request, Response } from 'express';
 
 @Injectable()
 export class CorrelationInterceptor implements NestInterceptor {
@@ -21,24 +25,28 @@ export class CorrelationInterceptor implements NestInterceptor {
 
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'http') {
-      const client = context.getType() === 'ws' ? context.switchToWs().getClient() : undefined;
-      const incoming = client?.handshake?.headers?.[CORRELATION_ID_HEADER] as string | undefined;
+      const client =
+        context.getType() === 'ws'
+          ? context.switchToWs().getClient<{ handshake?: { headers?: Record<string, unknown> } }>()
+          : undefined;
+      const rawHeader = client?.handshake?.headers?.[CORRELATION_ID_HEADER];
+      const incoming = typeof rawHeader === 'string' ? rawHeader : undefined;
       const correlationId = sanitizeCorrelationId(incoming);
-      return correlationIdStorage.run({ correlationId }, () => next.handle());
+      return this.runInCorrelationScope(correlationId, next);
     }
 
-    const request = context.switchToHttp().getRequest<Request>();
-    if (!request || !request.headers) {
-      const correlationId = sanitizeCorrelationId(undefined);
-      return correlationIdStorage.run({ correlationId }, () => next.handle());
+    // If CorrelationMiddleware already established an HTTP correlation scope, reuse it.
+    const existing = getCorrelationId();
+    if (existing) {
+      return next.handle();
     }
 
-    const incoming = request.headers[CORRELATION_ID_HEADER] as string | undefined;
+    const request = context.switchToHttp().getRequest<Request | undefined>();
+    const rawHeader = request?.headers?.[CORRELATION_ID_HEADER];
+    const incoming = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     const correlationId = sanitizeCorrelationId(incoming);
 
-    const response = context
-      .switchToHttp()
-      .getResponse<Response & { setHeader(name: string, value: string): void }>();
+    const response = context.switchToHttp().getResponse<Response | undefined>();
     if (response && typeof response.setHeader === 'function') {
       response.setHeader(CORRELATION_ID_HEADER, correlationId);
     }
@@ -49,7 +57,24 @@ export class CorrelationInterceptor implements NestInterceptor {
       // Out of request scope
     }
 
-    return correlationIdStorage.run({ correlationId }, () => next.handle());
+    return this.runInCorrelationScope(correlationId, next);
+  }
+
+  /**
+   * Wrap subscription inside `correlationIdStorage.run` so downstream `defer()`
+   * interceptors (such as `TransactionalInterceptor`) and async handlers retain
+   * the correlation ID for the full Observable lifecycle.
+   */
+  private runInCorrelationScope(correlationId: string, next: CallHandler): Observable<unknown> {
+    return new Observable((subscriber) => {
+      let innerSub: { unsubscribe(): void } | undefined;
+      correlationIdStorage.run({ correlationId }, () => {
+        innerSub = next.handle().subscribe(subscriber);
+      });
+      return () => {
+        innerSub?.unsubscribe();
+      };
+    });
   }
 }
 

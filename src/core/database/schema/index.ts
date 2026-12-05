@@ -9,6 +9,7 @@ export * from './auth/relations';
 // Quiz (includes review tables: reviewHelpfulVotes, reviewReports)
 export * from './quiz/schema';
 export * from './quiz/relations';
+export * from './review/relations';
 
 // Taxonomy
 export * from './taxonomy/schema';

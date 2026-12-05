@@ -1,140 +1,144 @@
 import 'dotenv/config';
-import { closePool } from './infrastructure';
-import { logger } from './infrastructure/seed-logger';
-import { recorder, writeSeedRecord } from './infrastructure/seed-recorder';
-import type { SeedSummary } from './infrastructure/types';
-
+import { createCliDbClient } from '../shared/cli-db';
 import {
-  runUsersSeed,
-  runUserProfilesSeed,
-  runCategoriesSeed,
-  runTagsSeed,
-  runBadgesSeed,
-  runPaymentProductsSeed,
+  logger,
+  recorder,
+  writeSeedRecord,
+  type SeedContext,
+  type SeedDb,
+  type SeedDomain,
+  type SeedSummary,
+} from './infrastructure';
+import {
+  createBadgesDomain,
+  createCategoriesDomain,
+  createPaymentProductsDomain,
+  createTagsDomain,
+  createUserProfilesDomain,
+  createUsersDomain,
 } from './foundation';
-
 import {
-  runQuizSeed,
-  runAttemptSeed,
-  runWalletSeed,
-  runSocialSeed,
-  runDailyChallengeSeed,
-  runBookmarkSeed,
-  runReviewSeed,
-  runCommentSeed,
-  runRankingSeed,
-  runUserBadgeSeed,
-  runNotificationSeed,
+  createAttemptDomain,
+  createBookmarkDomain,
+  createCommentDomain,
+  createDailyChallengeDomain,
+  createNotificationDomain,
+  createQuizDomain,
+  createQuizStatsReconcileDomain,
+  createRankingDomain,
+  createReviewDomain,
+  createSocialDomain,
+  createUserBadgeDomain,
+  createWalletDomain,
 } from './development';
+import { createInstanceDomain, createTournamentDomain } from './scenarios';
 
-import { runTournamentSeed, runInstanceSeed } from './scenarios';
+export type SeedTarget = 'foundation' | 'development' | 'scenarios' | 'all';
 
-type SeedTarget = 'foundation' | 'development' | 'scenarios' | 'all';
+export const ALLOW_PROD_SEED_ENV_VAR = 'ALLOW_PROD_SEED';
 
-const parseTarget = (): SeedTarget => {
-  const arg = process.argv[2];
-  if (arg === 'foundation') return 'foundation';
-  if (arg === 'development') return 'development';
-  if (arg === 'scenarios') return 'scenarios';
-  return 'all';
+export const parseSeedTarget = (arg: string | undefined): SeedTarget => {
+  if (arg === undefined || arg === 'all') return 'all';
+  if (arg === 'foundation' || arg === 'development' || arg === 'scenarios') return arg;
+  throw new Error(
+    `Unknown seed target "${arg}". Expected one of: foundation | development | scenarios | all`,
+  );
 };
 
-const runFoundation = async (): Promise<void> => {
-  let summaries: SeedSummary[] = [];
-  await logger.group('Foundation seeds', async () => {
-    const results: SeedSummary[] = [];
-    // Order: badges (no FK deps) → users (needed by quiz/attempt seeds) → user profiles → categories/tags
-    results.push(await runBadgesSeed());
-    results.push(await runUsersSeed());
-    results.push(await runUserProfilesSeed());
-    results.push(await runCategoriesSeed());
-    results.push(await runTagsSeed());
-    results.push(await runPaymentProductsSeed());
-    summaries = results;
+const runStage = async (
+  db: SeedDb,
+  label: string,
+  domains: readonly SeedDomain[],
+  ctx: SeedContext,
+): Promise<SeedSummary[]> => {
+  const summaries: SeedSummary[] = [];
+
+  await logger.group(label, async () => {
+    for (const seedDomain of domains) {
+      const domainSummaries = await db.transaction((tx) => seedDomain.run(tx, ctx));
+      summaries.push(...domainSummaries);
+    }
   });
-  console.log('\nFoundation summary:');
+
   for (const s of summaries) {
-    console.log(
-      `  ${s.domain}: inserted=${s.inserted}, updated=${s.updated}, skipped=${s.skipped}`,
-    );
+    logger.info(`${label} summary`, {
+      domain: s.domain,
+      inserted: s.inserted,
+      updated: s.updated,
+      skipped: s.skipped,
+    });
   }
+
+  return summaries;
 };
 
-const runDevelopment = async (): Promise<void> => {
-  let summaries: SeedSummary[] = [];
-  await logger.group('Development seeds', async () => {
-    const results: SeedSummary[] = [];
-    // Order: quizzes (base) → attempts → wallets → social → daily challenge → ranking → earned badges → notifications → reviews/comments/bookmarks
-    results.push(...(await runQuizSeed()));
-    results.push(...(await runAttemptSeed()));
-    results.push(...(await runWalletSeed()));
-    results.push(...(await runSocialSeed()));
-    results.push(...(await runDailyChallengeSeed()));
-    results.push(...(await runRankingSeed()));
-    results.push(...(await runUserBadgeSeed()));
-    results.push(...(await runNotificationSeed()));
-    results.push(...(await runReviewSeed()));
-    results.push(...(await runCommentSeed()));
-    results.push(...(await runBookmarkSeed()));
-    summaries = results;
-  });
-  console.log('\nDevelopment summary:');
-  for (const s of summaries) {
-    console.log(
-      `  ${s.domain}: inserted=${s.inserted}, updated=${s.updated}, skipped=${s.skipped}`,
-    );
-  }
-};
+const FOUNDATION_DOMAINS: readonly SeedDomain[] = [
+  createBadgesDomain(),
+  createUsersDomain(),
+  createUserProfilesDomain(),
+  createCategoriesDomain(),
+  createTagsDomain(),
+  createPaymentProductsDomain(),
+];
 
-const runScenarios = async (): Promise<void> => {
-  let summaries: SeedSummary[] = [];
-  await logger.group('Scenario seeds', async () => {
-    const results: SeedSummary[] = [];
-    results.push(...(await runTournamentSeed()));
-    results.push(...(await runInstanceSeed()));
-    summaries = results;
-  });
-  console.log('\nScenario summary:');
-  for (const s of summaries) {
-    console.log(
-      `  ${s.domain}: inserted=${s.inserted}, updated=${s.updated}, skipped=${s.skipped}`,
-    );
-  }
-};
+const DEVELOPMENT_DOMAINS: readonly SeedDomain[] = [
+  createQuizDomain(),
+  createAttemptDomain(),
+  createWalletDomain(),
+  createSocialDomain(),
+  createDailyChallengeDomain(),
+  createRankingDomain(),
+  createUserBadgeDomain(),
+  createNotificationDomain(),
+  createReviewDomain(),
+  createCommentDomain(),
+  createBookmarkDomain(),
+  createQuizStatsReconcileDomain(),
+];
+
+const SCENARIO_DOMAINS: readonly SeedDomain[] = [createTournamentDomain(), createInstanceDomain()];
 
 const main = async (): Promise<void> => {
-  const target = parseTarget();
+  const target = parseSeedTarget(process.argv[2]);
+  const client = createCliDbClient({
+    operationName: 'seeds',
+    allowProdEnvVar: ALLOW_PROD_SEED_ENV_VAR,
+  });
 
-  logger.info(`Starting seed target: ${target}`);
+  try {
+    const ctx: SeedContext = { nowIso: new Date().toISOString() };
+    logger.info(`Starting seed target: ${target}`);
 
-  if (target === 'foundation' || target === 'all') {
-    await runFoundation();
+    if (target === 'foundation' || target === 'all') {
+      await runStage(client.db, 'Foundation seeds', FOUNDATION_DOMAINS, ctx);
+    }
+
+    if (target === 'development' || target === 'all') {
+      await runStage(client.db, 'Development seeds', DEVELOPMENT_DOMAINS, ctx);
+    }
+
+    if (target === 'scenarios' || target === 'all') {
+      await runStage(client.db, 'Scenario seeds', SCENARIO_DOMAINS, ctx);
+    }
+
+    logger.info('Seed completed successfully.');
+
+    if (process.env.WRITE_SEED_RECORD !== 'false') {
+      writeSeedRecord(process.cwd(), {
+        redactCredentials: process.env.NODE_ENV === 'production',
+      });
+    }
+  } finally {
+    recorder.clear();
+    await client.close();
   }
-
-  if (target === 'development' || target === 'all') {
-    await runDevelopment();
-  }
-
-  if (target === 'scenarios' || target === 'all') {
-    await runScenarios();
-  }
-
-  console.log('\nSeed completed successfully.');
-
-  writeSeedRecord(process.cwd());
 };
 
-main()
-  .then(() => {
-    console.log('\nAll seeds applied.');
-  })
-  .catch((error) => {
+if (require.main === module) {
+  main().catch((error: unknown) => {
     logger.error('Seed failed', {
       error: error instanceof Error ? error.message : String(error),
     });
     process.exitCode = 1;
-  })
-  .finally(async () => {
-    recorder.clear();
-    await closePool();
   });
+}

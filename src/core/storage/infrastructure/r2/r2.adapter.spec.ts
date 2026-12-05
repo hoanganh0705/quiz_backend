@@ -1,4 +1,3 @@
-import { InternalServerErrorException } from '@nestjs/common';
 import {
   S3Client,
   PutObjectCommand,
@@ -7,7 +6,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { R2StorageAdapter } from './r2.adapter';
 import { UPLOAD_POLICY } from '../../domain/upload-policy';
-import type { UploadInput } from '../../storage.types';
+import { StorageProviderError, type UploadInput } from '../../storage.types';
 
 jest.mock('@aws-sdk/s3-request-presigner', () => ({
   getSignedUrl: jest
@@ -36,9 +35,7 @@ describe('R2StorageAdapter', () => {
     accessKeyId: 'test-key',
     secretAccessKey: 'test-secret',
     bucketName: 'quiz-app-assets',
-    endpoint: 'https://test-account-id.r2.cloudflarestorage.com',
     publicUrl: 'https://images.example.com',
-    folder: 'quiz-app',
   };
 
   beforeEach(() => {
@@ -86,8 +83,6 @@ describe('R2StorageAdapter', () => {
         url: `https://images.example.com/${command.input.Key}`,
         bytes: 17,
         format: 'png',
-        width: 512,
-        height: 512,
       });
     });
 
@@ -109,12 +104,10 @@ describe('R2StorageAdapter', () => {
       expect(command.input.Key).toMatch(
         new RegExp(`^${UPLOAD_POLICY.quiz.folder}/${OWNER}/[0-9a-f-]{36}$`),
       );
-      expect(result.width).toBe(1600);
-      expect(result.height).toBe(900);
       expect(result.format).toBe('webp');
     });
 
-    it('logs warning and throws InternalServerErrorException on S3 failure', async () => {
+    it('logs warning and throws StorageProviderError on S3 failure', async () => {
       const adapter = createAdapter();
       s3SendMock.mockRejectedValueOnce(new Error('S3 network timeout'));
 
@@ -126,7 +119,7 @@ describe('R2StorageAdapter', () => {
         ownerId: OWNER,
       };
 
-      await expect(adapter.upload(input)).rejects.toThrow(InternalServerErrorException);
+      await expect(adapter.upload(input)).rejects.toThrow(StorageProviderError);
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'r2_upload_failed',
@@ -148,17 +141,26 @@ describe('R2StorageAdapter', () => {
       expect(command.input.Key).toBe('quiz-app/avatars/user-1/uuid-1');
     });
 
-    it('swallows S3 errors safely and logs a warning', async () => {
+    it('rethrows S3 errors and logs a warning so lifecycle retries run', async () => {
       const adapter = createAdapter();
       s3SendMock.mockRejectedValueOnce(new Error('Delete forbidden'));
 
-      await expect(adapter.delete('quiz-app/avatars/user-1/uuid-1')).resolves.toBeUndefined();
+      await expect(adapter.delete('quiz-app/avatars/user-1/uuid-1')).rejects.toThrow(
+        StorageProviderError,
+      );
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'r2_destroy_failed',
           publicId: 'quiz-app/avatars/user-1/uuid-1',
         }),
       );
+    });
+
+    it('treats NoSuchKey/404 as idempotent success', async () => {
+      const adapter = createAdapter();
+      s3SendMock.mockRejectedValueOnce({ name: 'NoSuchKey', $metadata: { httpStatusCode: 404 } });
+
+      await expect(adapter.delete('quiz-app/avatars/user-1/missing')).resolves.toBeUndefined();
     });
   });
 
@@ -212,11 +214,13 @@ describe('R2StorageAdapter', () => {
   });
 
   describe('createSignedUpload', () => {
-    it('returns signed envelope with presigned PUT URL', async () => {
+    it('returns signed envelope with presigned PUT URL and ContentType/ContentLength', async () => {
       const adapter = createAdapter();
       const result = await adapter.createSignedUpload({
         ownerId: OWNER,
         purpose: 'avatar',
+        contentType: 'image/webp',
+        contentLength: 1024,
         expiresInSeconds: 300,
       });
 
@@ -225,6 +229,8 @@ describe('R2StorageAdapter', () => {
         new RegExp(`^${UPLOAD_POLICY.avatar.folder}/${OWNER}/[0-9a-f-]{36}$`),
       );
       expect(result.folder).toBe(UPLOAD_POLICY.avatar.folder);
+      expect(result.contentType).toBe('image/webp');
+      expect(result.contentLength).toBe(1024);
       expect(mockLogger.info).toHaveBeenCalledWith(
         expect.objectContaining({
           event: 'r2_signed_upload_issued',

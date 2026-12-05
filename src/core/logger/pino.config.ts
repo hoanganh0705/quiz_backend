@@ -37,7 +37,9 @@ export const REDACT_PATHS = [
   'req.headers["set-cookie"]',
   'req.headers["x-api-key"]',
   'req.headers["x-client-id"]',
+  'req.headers["x-prometheus-token"]',
   'req.headers["stripe-signature"]',
+  'res.headers["set-cookie"]',
   'req.rawHeaders',
   'req.cookies.*',
   'req.cookies.auth_token',
@@ -56,6 +58,7 @@ export const REDACT_PATHS = [
   'res.req.headers.cookie',
   'res.req.headers["x-api-key"]',
   'res.req.headers["x-client-id"]',
+  'res.req.headers["x-prometheus-token"]',
   'res.req.headers["stripe-signature"]',
   'res.req.rawHeaders',
   'res.req.cookies.*',
@@ -65,6 +68,7 @@ export const REDACT_PATHS = [
   'responseTime.req.headers.cookie',
   'responseTime.req.headers["x-api-key"]',
   'responseTime.req.headers["x-client-id"]',
+  'responseTime.req.headers["x-prometheus-token"]',
   'responseTime.req.headers["stripe-signature"]',
   'responseTime.req.rawHeaders',
   'responseTime.req.cookies.*',
@@ -74,19 +78,36 @@ export const REDACT_PATHS = [
   'responseTime.res.req.headers.cookie',
   'responseTime.res.req.headers["x-api-key"]',
   'responseTime.res.req.headers["x-client-id"]',
+  'responseTime.res.req.headers["x-prometheus-token"]',
   'responseTime.res.req.headers["stripe-signature"]',
   'responseTime.res.req.rawHeaders',
   'responseTime.res.req.cookies.*',
 ] as const;
 
-export type PinoHttpLogVolumeMetric = {
-  labelKeys: ReadonlyArray<string>;
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9-]+$/;
+const MAX_REQUEST_ID_LENGTH = 64;
+const IGNORED_PROD_PATH_PATTERN = /^(\/api\/v1)?\/(health|ready|metrics)(\?|$)/;
+
+const sanitizeRequestId = (raw: string | string[] | undefined): string => {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (
+    typeof candidate === 'string' &&
+    candidate.length > 0 &&
+    candidate.length <= MAX_REQUEST_ID_LENGTH &&
+    REQUEST_ID_PATTERN.test(candidate)
+  ) {
+    return candidate;
+  }
+  return randomUUID();
 };
 
-export const createPinoHttpConfig = (
-  configService: ConfigService,
-  options?: { httpLogVolume?: PinoHttpLogVolumeMetric },
-): Params => {
+const stripQueryString = (url: string | undefined): string | undefined => {
+  if (!url) return url;
+  const queryIdx = url.indexOf('?');
+  return queryIdx >= 0 ? url.slice(0, queryIdx) : url;
+};
+
+export const createPinoHttpConfig = (configService: ConfigService): Params => {
   const nodeEnv = configService.get<string>('NODE_ENV', 'development');
   const isProduction = nodeEnv === 'production';
   const isTest = nodeEnv === 'test';
@@ -94,14 +115,7 @@ export const createPinoHttpConfig = (
   return {
     pinoHttp: {
       genReqId: (req, res) => {
-        const existingId = req.headers['x-request-id'];
-        const requestId =
-          typeof existingId === 'string' && existingId.length > 0
-            ? existingId
-            : Array.isArray(existingId)
-              ? String(existingId[0])
-              : randomUUID();
-
+        const requestId = sanitizeRequestId(req.headers['x-request-id']);
         res.setHeader('x-request-id', requestId);
         return requestId;
       },
@@ -129,24 +143,14 @@ export const createPinoHttpConfig = (
             return false;
           }
           const url = (req as { url?: string }).url ?? '';
-          const statusCode = (req as { statusCode?: number }).statusCode;
-          if (url.startsWith('/health') || url.startsWith('/ready')) {
-            return true;
-          }
-          if (url.startsWith('/metrics') && statusCode === 401) {
-            return true;
-          }
-          return false;
+          return IGNORED_PROD_PATH_PATTERN.test(url);
         },
       },
-      // Forwarded to the metrics registry at bootstrap so operators can
-      // observe per-path log volume before deciding future ignore rules.
-      ...(options?.httpLogVolume ? { httpLogVolume: options.httpLogVolume } : {}),
       serializers: {
         req: (req: SerializedRequest) => ({
           id: req.id,
           method: req.method,
-          url: req.url,
+          url: stripQueryString(req.url),
           headers: {
             'x-request-id': req.headers['x-request-id'],
             'x-correlation-id': req.headers['x-correlation-id'],
@@ -197,7 +201,7 @@ export const createPinoHttpConfig = (
         event: 'http.request.completed',
         responseTime: defaultPayload.responseTime,
         method: req.method,
-        url: req.url,
+        url: stripQueryString(req.url),
         statusCode: res.statusCode,
         // Explicitly DO NOT spread `req`, `res.req`, or the default
         // payload's `res` here — all three carry cookies /
@@ -213,7 +217,7 @@ export const createPinoHttpConfig = (
         event: 'http.request.failed',
         responseTime: defaultPayload.responseTime,
         method: req.method,
-        url: req.url,
+        url: stripQueryString(req.url),
         statusCode: res.statusCode,
       }),
       level: isTest ? 'warn' : isProduction ? 'info' : 'debug',

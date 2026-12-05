@@ -82,28 +82,33 @@ describe('UploadController', () => {
   });
 
   describe('signUpload', () => {
-    it('forwards ownerId, purpose, and passes through expiresInSeconds when present', async () => {
+    it('forwards ownerId, purpose, contentType, contentLength, and expiresInSeconds when present', async () => {
       const appService = makeUploadAppService();
       (appService.signUpload as jest.Mock).mockResolvedValue({
         uploadUrl: 'https://images.example.com/quiz-app/avatars/upload',
         publicId: 'quiz-app/avatars/u1/signed',
         expiresAt: '2026-01-01T00:00:00.000Z',
-        apiKey: 'k',
-        signature: 's',
-        timestamp: 1_700_000_000,
         folder: 'quiz-app/avatars',
+        contentType: 'image/webp',
+        contentLength: 1024,
       });
 
       const controller = new UploadController(appService);
       const result = await controller.signUpload(user, {
         purpose: 'avatar',
+        contentType: 'image/webp',
+        contentLength: 1024,
         expiresInSeconds: 300,
       });
 
       expect(result.publicId).toBe('quiz-app/avatars/u1/signed');
+      expect(result.contentType).toBe('image/webp');
+      expect(result.contentLength).toBe(1024);
       expect(appService.signUpload).toHaveBeenCalledWith({
         ownerId: 'u1',
         purpose: 'avatar',
+        contentType: 'image/webp',
+        contentLength: 1024,
         expiresInSeconds: 300,
       });
     });
@@ -114,17 +119,25 @@ describe('UploadController', () => {
         uploadUrl: 'u',
         publicId: 'p',
         expiresAt: 'e',
-        apiKey: 'k',
-        signature: 's',
-        timestamp: 1,
         folder: 'f',
+        contentType: 'image/png',
+        contentLength: 512,
       });
 
       const controller = new UploadController(appService);
-      await controller.signUpload(user, { purpose: 'quiz' });
+      await controller.signUpload(user, {
+        purpose: 'quiz',
+        contentType: 'image/png',
+        contentLength: 512,
+      });
 
       const callArgs = (appService.signUpload as jest.Mock).mock.calls[0][0];
-      expect(callArgs).toEqual({ ownerId: 'u1', purpose: 'quiz' });
+      expect(callArgs).toEqual({
+        ownerId: 'u1',
+        purpose: 'quiz',
+        contentType: 'image/png',
+        contentLength: 512,
+      });
       expect(callArgs).not.toHaveProperty('expiresInSeconds');
     });
   });
@@ -136,8 +149,8 @@ describe('UploadController', () => {
 
       const controller = new UploadController(appService);
       const result = await controller.bindUpload(
-        'quiz-app/avatars/u1/some-id',
         {
+          publicId: 'quiz-app/avatars/u1/some-id',
           purpose: 'avatar',
         },
         user,
@@ -163,7 +176,7 @@ describe('UploadController', () => {
 
       const controller = new UploadController(appService);
       await expect(
-        controller.bindUpload('quiz-app/avatars/u1/x', { purpose: 'avatar' }, user),
+        controller.bindUpload({ publicId: 'quiz-app/avatars/u1/x', purpose: 'avatar' }, user),
       ).rejects.toBe(err);
     });
   });

@@ -6,7 +6,7 @@
  * HTTP-specific information (`status`, `title`, `typeUri`) lives in the
  * transport-side `ProblemCodeMapping` consumed by `GlobalExceptionFilter`,
  * not on the class. This keeps the `domain/` package reusable across any
- * future transport (REST today, GraphQL/gRPC/CLI/jobs tomorrow).
+ * future transport (REST today, gRPC/CLI/jobs tomorrow).
  *
  * Concrete subclasses must declare a `readonly code = '...'` field. The
  * `abstract readonly` declaration on this class makes missing `code` a

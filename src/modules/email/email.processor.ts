@@ -1,7 +1,8 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { Job, Worker, type ConnectionOptions } from 'bullmq';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { emailConfig, type EmailConfig } from '@/core/config';
+import { emailConfig, redisConfig, type EmailConfig, type RedisConfig } from '@/core/config';
+import { createBullMqPrefix } from '@/core/queues/bullmq.config';
 import { EMAIL_QUEUE_NAME, EMAIL_QUEUE_TOKENS } from './email.constants';
 import { SendPasswordResetEmailJobData, SendVerificationEmailJobData } from './email.types';
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
@@ -26,6 +27,7 @@ export class EmailProcessor implements OnModuleInit, OnModuleDestroy {
     passwordResetHandler: PasswordResetEmailHandler,
     @InjectPinoLogger(EmailProcessor.name) private readonly logger: PinoLogger,
     @Optional() paymentReceiptHandler?: PaymentReceiptEmailHandler,
+    @Optional() @Inject(redisConfig.KEY) private readonly redis?: RedisConfig,
   ) {
     this.concurrency = this.email.queueConcurrency;
     this.handlers = paymentReceiptHandler
@@ -66,9 +68,17 @@ export class EmailProcessor implements OnModuleInit, OnModuleDestroy {
       },
       {
         connection: this.connection,
+        prefix: this.redis ? createBullMqPrefix(this.redis) : undefined,
         concurrency: this.concurrency,
       },
     );
+
+    this.worker.on('error', (error: Error) => {
+      this.logger.error({
+        event: 'email_worker_error',
+        message: error.message,
+      });
+    });
 
     this.worker.on('completed', (job: Job) => {
       const dataWithCorrelation = job.data as { correlationId?: string };

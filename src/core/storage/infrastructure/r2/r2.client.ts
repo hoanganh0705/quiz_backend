@@ -8,9 +8,9 @@ export const R2_S3_CLIENT = Symbol('R2_S3_CLIENT');
 export function buildR2S3Client(config: ConfigType<typeof r2Config>): S3Client {
   const logger = new Logger('R2S3Client');
 
-  const endpoint =
-    config.endpoint ||
-    (config.accountId ? `https://${config.accountId}.r2.cloudflarestorage.com` : undefined);
+  const endpoint = config.accountId
+    ? `https://${config.accountId}.r2.cloudflarestorage.com`
+    : undefined;
 
   const client = new S3Client({
     region: 'auto',

@@ -62,15 +62,13 @@ describe('StoragePort contract (via FakeStorageAdapter)', () => {
       expect(result.publicId.startsWith('quiz-app/quizzes/')).toBe(true);
     });
 
-    it('returns UploadResult shape (publicId, url, bytes, format, width, height)', async () => {
+    it('returns UploadResult shape (publicId, url, bytes, format)', async () => {
       const result = await port.upload(makeInput(OWNER_A, 'avatar'));
       expect(result).toMatchObject({
         publicId: expect.any(String),
         url: expect.any(String),
         bytes: expect.any(Number),
         format: expect.any(String),
-        width: expect.any(Number),
-        height: expect.any(Number),
       });
     });
 
@@ -96,12 +94,6 @@ describe('StoragePort contract (via FakeStorageAdapter)', () => {
   describe('deriveUrl', () => {
     it('is pure — same input always produces same output', () => {
       expect(port.deriveUrl('p', 'avatar')).toBe(port.deriveUrl('p', 'avatar'));
-    });
-
-    it('returns different URLs for different purposes', () => {
-      const a = port.deriveUrl('p', 'avatar');
-      const q = port.deriveUrl('p', 'quiz');
-      expect(a).not.toBe(q);
     });
 
     it('contains the publicId (so the URL is renderable)', () => {
