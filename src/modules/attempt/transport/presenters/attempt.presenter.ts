@@ -3,7 +3,6 @@ import { ApiResponse } from '@/common/responses/api-response';
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 import type { AttemptSummaryResponseDto } from '../../dto/response/attempt-summary-response.dto';
 import type { AbandonAttemptResponseDto } from '../../dto/response/abandon-attempt-response.dto';
-import type { AttemptAnalyticsResponseDto } from '../../dto/response/attempt-analytics-response.dto';
 import type { AttemptAnswersResponseDto } from '../../dto/response/attempt-answers-response.dto';
 import type { AttemptResponseDto } from '../../dto/response/attempt-response.dto';
 import type { AttemptReviewResponseDto } from '../../dto/response/attempt-review-response.dto';
@@ -67,6 +66,5 @@ export class AttemptPresenter {
   readonly listMyAttempts = wrapPaginatedDto<AttemptSummaryResponseDto>;
   readonly getMyAttemptStats = AttemptPresenter.ok<UserAttemptStatsResponseDto>;
   readonly getAttemptAnswers = AttemptPresenter.ok<AttemptAnswersResponseDto>;
-  readonly getAttemptAnalytics = AttemptPresenter.ok<AttemptAnalyticsResponseDto>;
   readonly getAttemptReview = AttemptPresenter.ok<AttemptReviewResponseDto>;
 }

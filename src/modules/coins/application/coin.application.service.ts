@@ -1,42 +1,47 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
+
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
+import { coinAdminConfig } from '@/core/config';
+
+import { decodeBase64JsonCursor, encodeBase64JsonCursor } from '@/common/utils/cursor.util';
+
 import {
-  COIN_REPOSITORY_PORT,
-  type CoinRepositoryPort,
-} from '../domain/ports/coin-repository.port';
-import {
-  COIN_SPEND_PORT,
-  type CoinSpendInput,
-  type CoinSpendPort,
-  type CoinSpendResult,
-} from '../domain/ports/coin-spend.port';
-import {
-  COIN_INGESTION_PORT,
-  type CoinIngestionPort,
-  type CoinEventInput,
-} from '../domain/ports/coin-ingestion.port';
-import {
+  COIN_ECONOMY_LIMITS,
   COIN_SPEND_AMOUNTS,
   COIN_SPEND_DURATIONS_DAYS,
-  COIN_ECONOMY_LIMITS,
 } from '../coin.constants';
 import {
   CoinAdminAdjustmentReasonRequiredError,
-  CoinAdminSelfAdjustmentError,
   CoinAdminDailyCapExceededError,
+  CoinAdminSelfAdjustmentError,
+  CoinSpendValidationError,
 } from '../domain/errors/coin-spend.errors';
+import { COIN_INGESTION_PORT } from '../domain/ports/coin-ingestion.port';
+import { COIN_REPOSITORY_PORT } from '../domain/ports/coin-repository.port';
+import { COIN_SPEND_PORT } from '../domain/ports/coin-spend.port';
+import { CoinMetricsService } from '../domain/services/coin-metrics.service';
+import { startOfUtcDay } from '../domain/utils/utc-day';
+
+import type { CoinAdminConfig } from '@/core/config';
+import type { CoinEventInput, CoinIngestionPort } from '../domain/ports/coin-ingestion.port';
+import type { CoinRepositoryPort } from '../domain/ports/coin-repository.port';
+import type {
+  CoinSpendInput,
+  CoinSpendPort,
+  CoinSpendResult,
+} from '../domain/ports/coin-spend.port';
+import type { CoinAdminAdjustRequestDto } from '../dto/request/coin-admin-adjust-request.dto';
+import type { CoinFlairRequestDto } from '../dto/request/coin-flair-request.dto';
+import type { CoinSuppressRequestDto } from '../dto/request/coin-suppress-request.dto';
+import type { CoinTipRequestDto } from '../dto/request/coin-tip-request.dto';
 import type { CoinSpendResponseDto } from '../dto/response/coin-spend-response.dto';
 import type { CoinTransactionsResponseDto } from '../dto/response/coin-transactions.dto';
 import type { CoinWalletResponseDto } from '../dto/response/coin-wallet.dto';
-import type { CoinTipRequestDto } from '../dto/request/coin-tip-request.dto';
-import type { CoinFlairRequestDto } from '../dto/request/coin-flair-request.dto';
-import type { CoinSuppressRequestDto } from '../dto/request/coin-suppress-request.dto';
-import type { CoinAdminAdjustRequestDto } from '../dto/request/coin-admin-adjust-request.dto';
-import { startOfUtcDay } from '../domain/utils/utc-day';
-import { CoinMetricsService } from '../domain/services/coin-metrics.service';
 
 const DEFAULT_TRANSACTIONS_LIMIT = 20;
 const MAX_TRANSACTIONS_LIMIT = 50;
+const DEFAULT_ADMIN_DAILY_CAP = 10_000_000;
 
 type CursorPayload = {
   createdAt: string;
@@ -52,7 +57,9 @@ export class CoinApplicationService {
     private readonly coinSpend: CoinSpendPort,
     @Inject(COIN_INGESTION_PORT)
     private readonly coinIngestion: CoinIngestionPort,
-    private readonly configService: ConfigService,
+    @Optional()
+    @Inject(coinAdminConfig.KEY)
+    private readonly adminConfig: CoinAdminConfig | undefined,
     private readonly metrics: CoinMetricsService,
   ) {}
 
@@ -121,7 +128,7 @@ export class CoinApplicationService {
         hasNextPage,
         nextCursor:
           hasNextPage && lastRow
-            ? encodeCursor({
+            ? encodeBase64JsonCursor({
                 createdAt: lastRow.createdAt,
                 transactionId: lastRow.transactionId,
               })
@@ -135,7 +142,7 @@ export class CoinApplicationService {
     body: CoinTipRequestDto,
     idempotencyKey: string,
   ): Promise<CoinSpendResponseDto> {
-    const amount = body.amount;
+    const amount = body.amount ?? COIN_SPEND_AMOUNTS.TIP_QUIZ_AUTHOR;
     const result = await this.spend({
       userId: callerUserId,
       category: 'tip',
@@ -207,7 +214,11 @@ export class CoinApplicationService {
       throw new CoinAdminSelfAdjustmentError(adminUserId);
     }
 
-    const dailyCap = this.configService.get<number>('coinAdmin.dailyCapPerAdmin') ?? 10_000_000;
+    if (body.amount === 0) {
+      throw new CoinSpendValidationError('adminAdjust: amount must be a non-zero integer');
+    }
+
+    const dailyCap = this.adminConfig?.dailyCapPerAdmin ?? DEFAULT_ADMIN_DAILY_CAP;
 
     if (body.amount > 0) {
       const todayMidnight = startOfUtcDay(new Date());
@@ -221,7 +232,7 @@ export class CoinApplicationService {
       }
     }
 
-    const idempotencyKey = body.idempotencyKey ?? cryptoRandomUuid();
+    const idempotencyKey = body.idempotencyKey ?? randomUUID();
     const metadata = {
       adminUserId,
       reason: body.reason,
@@ -234,7 +245,7 @@ export class CoinApplicationService {
     if (body.amount > 0) {
       const event: CoinEventInput = {
         userId: body.userId,
-        source: 'attempt',
+        source: 'admin',
         amount: body.amount,
         reason: 'ADMIN_ADJUSTMENT',
         referenceId: adminUserId,
@@ -245,7 +256,7 @@ export class CoinApplicationService {
       const result = await this.coinIngestion.processCoinEvent(event);
       newBalance = result.newBalance;
       transactionId = result.transactionId ?? (await this.lookupTransactionId(idempotencyKey));
-    } else if (body.amount < 0) {
+    } else {
       const input: CoinSpendInput = {
         userId: body.userId,
         category: 'admin',
@@ -258,8 +269,6 @@ export class CoinApplicationService {
       const result = await this.coinSpend.processSpend(input);
       newBalance = result.newBalance;
       transactionId = result.transactionId;
-    } else {
-      throw new CoinAdminAdjustmentReasonRequiredError(adminUserId);
     }
 
     this.metrics.recordAdminAdjustmentOk();
@@ -294,13 +303,6 @@ export class CoinApplicationService {
   }
 }
 
-function cryptoRandomUuid(): string {
-  return (
-    (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
-    Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-  );
-}
-
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_TRANSACTIONS_LIMIT;
   if (limit < 1) return 1;
@@ -308,24 +310,12 @@ function clampLimit(limit: number | undefined): number {
   return Math.floor(limit);
 }
 
-type CursorPayloadType = CursorPayload;
-
-function encodeCursor(payload: CursorPayloadType): string {
-  return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
-}
-
-function decodeCursor(raw: string | undefined): CursorPayloadType | null {
+function decodeCursor(raw: string | undefined): CursorPayload | null {
   if (!raw) return null;
   try {
-    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf-8'));
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      typeof (parsed as Record<string, unknown>)['createdAt'] === 'string' &&
-      typeof (parsed as Record<string, unknown>)['transactionId'] === 'string'
-    ) {
-      const p = parsed as Record<string, string>;
-      return { createdAt: p['createdAt'], transactionId: p['transactionId'] };
+    const parsed = decodeBase64JsonCursor<CursorPayload>(raw);
+    if (typeof parsed.createdAt === 'string' && typeof parsed.transactionId === 'string') {
+      return { createdAt: parsed.createdAt, transactionId: parsed.transactionId };
     }
     return null;
   } catch {

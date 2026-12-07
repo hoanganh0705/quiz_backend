@@ -27,8 +27,6 @@ import {
   UpdateCollectionDto,
   ListRecentBookmarksQueryDto,
   SearchBookmarksQueryDto,
-  MoveBookmarkDto,
-  UpdateBookmarkDto,
 } from '../../dto/request';
 import { BookmarkCursorMapper } from '../../mappers/bookmark-cursor.mapper';
 import {
@@ -43,13 +41,10 @@ import {
   ApiDeleteCollectionResponse,
   ApiListBookmarksInCollectionResponse,
   ApiListCollectionsResponse,
-  ApiMoveBookmarkResponse,
-  ApiMyBookmarkStatsResponse,
   ApiRecentBookmarksResponse,
   ApiRemoveBookmarkResponse,
   ApiSearchBookmarksResponse,
   ApiStatusQuizIdParam,
-  ApiUpdateBookmarkResponse,
   ApiUpdateCollectionResponse,
 } from '../swagger/bookmark-swagger-decorators';
 

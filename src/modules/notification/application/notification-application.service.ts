@@ -219,7 +219,6 @@ export class NotificationApplicationService {
   async deleteReadNotifications(user: JwtPayload): Promise<number> {
     const readIds = await this.notificationRepository.listReadIds(user.sub);
     const deletedCount = await this.notificationRepository.deleteReadNotifications(user.sub);
-    await this.notificationRepository.invalidateAnalyticsCache();
 
     const timestamp = new Date();
     for (const notificationId of readIds) {
@@ -244,7 +243,6 @@ export class NotificationApplicationService {
   async deleteAllNotifications(user: JwtPayload): Promise<number> {
     const activeIds = await this.notificationRepository.listAllActiveIds(user.sub);
     const deletedCount = await this.notificationRepository.deleteAllNotifications(user.sub);
-    await this.notificationRepository.invalidateAnalyticsCache();
 
     const timestamp = new Date();
     for (const notificationId of activeIds) {
@@ -320,6 +318,7 @@ export class NotificationApplicationService {
 
   async getOrCreatePreferences(user: JwtPayload): Promise<NotificationPreferencesResponseDto> {
     const result = await this.preferencesRepository.upsertPreferences(user.sub, {});
+    await this.channelServiceInstance?.invalidatePreferencesCache(user.sub);
     return toPreferencesDto(result);
   }
 }

@@ -43,4 +43,6 @@ export interface BlockRepositoryPort {
   isBlocked(blockerId: string, blockedId: string): Promise<boolean>;
 
   getBlockedUsers(blockerId: string): Promise<BlockedUser[]>;
+
+  getBlockedPeerIds?(userId: string): Promise<string[]>;
 }

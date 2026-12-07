@@ -250,7 +250,7 @@ describe('SocialService.blockUser', () => {
       actorId: 'user-1',
       subjectUserId: 'user-2',
     });
-    expect(cache.invalidateCountsBatch).toHaveBeenCalledWith(['user-1', 'user-2']);
+    expect(cache.invalidateCountsBatch).not.toHaveBeenCalled();
     expect(eventBus.emitUserBlocked).toHaveBeenCalledTimes(1);
     expect(auditLogService.record).not.toHaveBeenCalled();
   });

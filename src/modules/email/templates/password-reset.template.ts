@@ -1,3 +1,4 @@
+import { renderBaseEmailLayout } from './base-layout.template';
 import { escapeHtml, escapeHtmlAttr, formatTtlDescription } from './escape';
 
 export interface PasswordResetEmailTemplateInput {
@@ -11,33 +12,10 @@ export const renderPasswordResetEmail = ({
   resetUrl,
   ttlSeconds,
 }: PasswordResetEmailTemplateInput): { readonly subject: string; readonly html: string } => {
-  const safeFromName = escapeHtml(fromName);
   const safeUrl = escapeHtmlAttr(resetUrl);
   const ttlDescription = formatTtlDescription(ttlSeconds);
-  const year = new Date().getUTCFullYear();
 
-  return {
-    subject: 'Reset your password',
-    html: `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Reset Your Password — ${safeFromName}</title>
-  </head>
-  <body style="margin:0;padding:0;background-color:#f4f6f8;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
-    <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f8;padding:40px 0;">
-      <tr>
-        <td align="center">
-          <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
-            <tr>
-              <td align="center" style="padding-bottom:24px;">
-                <span style="font-size:22px;font-weight:700;color:#1a1a2e;letter-spacing:-0.5px;">${safeFromName}</span>
-              </td>
-            </tr>
-            <tr>
-              <td style="background-color:#ffffff;border-radius:12px;padding:40px 48px;box-shadow:0 2px 8px rgba(0,0,0,0.06);">
-                <p style="margin:0 0 8px 0;font-size:24px;font-weight:700;color:#1a1a2e;line-height:1.3;">
+  const contentHtml = `                <p style="margin:0 0 8px 0;font-size:24px;font-weight:700;color:#1a1a2e;line-height:1.3;">
                   Reset your password
                 </p>
                 <p style="margin:0 0 28px 0;font-size:15px;color:#6b7280;line-height:1.6;">
@@ -64,21 +42,14 @@ export const renderPasswordResetEmail = ({
                 <hr style="border:none;border-top:1px solid #e5e7eb;margin:0 0 24px 0;" />
                 <p style="margin:0;font-size:13px;color:#9ca3af;line-height:1.6;">
                   If you didn't request a password reset, you can safely ignore this email — your password will remain unchanged.
-                </p>
-              </td>
-            </tr>
-            <tr>
-              <td align="center" style="padding-top:24px;">
-                <p style="margin:0;font-size:12px;color:#9ca3af;">
-                  &copy; ${year} ${safeFromName}. All rights reserved.
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`,
+                </p>`;
+
+  return {
+    subject: 'Reset your password',
+    html: renderBaseEmailLayout({
+      title: 'Reset Your Password',
+      fromName,
+      contentHtml,
+    }),
   };
 };

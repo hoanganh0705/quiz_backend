@@ -1,5 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+import { USER_ROLES } from '@/common/types/user-role.type';
+
+import type { UserRole } from '@/common/types/user-role.type';
+
 export class AdminUserRowDto {
   @ApiProperty({ description: 'User unique identifier (UUIDv7)', format: 'uuid' })
   readonly userId!: string;
@@ -13,11 +17,15 @@ export class AdminUserRowDto {
   @ApiProperty({ description: 'Public display name', nullable: true, example: 'Alex Smith' })
   readonly displayName!: string | null;
 
-  @ApiProperty({ description: 'Avatar image URL', nullable: true, example: 'https://example.com/avatar.jpg' })
+  @ApiProperty({
+    description: 'Avatar image URL',
+    nullable: true,
+    example: 'https://example.com/avatar.jpg',
+  })
   readonly avatarUrl!: string | null;
 
-  @ApiProperty({ description: 'System role', enum: ['user', 'moderator', 'admin'], example: 'user' })
-  readonly role!: 'user' | 'moderator' | 'admin';
+  @ApiProperty({ description: 'System role', enum: USER_ROLES, example: 'user' })
+  readonly role!: UserRole;
 
   @ApiProperty({ description: 'Whether the email has been verified', example: true })
   readonly isVerified!: boolean;

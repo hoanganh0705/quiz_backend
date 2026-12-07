@@ -18,8 +18,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  */
 export class DailyChallengeResponseDto {
   @ApiProperty({
-    description: 'Challenge date (ISO 8601, midnight UTC)',
-    example: '2026-08-10T00:00:00.000Z',
+    description: 'Challenge date (YYYY-MM-DD, UTC)',
+    example: '2026-08-10',
   })
   date!: string;
 

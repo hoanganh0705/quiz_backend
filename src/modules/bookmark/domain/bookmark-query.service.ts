@@ -20,14 +20,24 @@ import {
   BookmarkValidationError,
   CollectionForbiddenError,
 } from './errors';
-import { ANALYTICS_CACHE_TTL_MS, COLLECTION_FORBIDDEN_MESSAGE } from '../bookmark.constants';
+import {
+  ANALYTICS_CACHE_PREFIX,
+  ANALYTICS_CACHE_TTL_MS,
+  BOOKMARK_DEFAULT_PAGE_LIMIT,
+  COLLECTION_FORBIDDEN_MESSAGE,
+} from '../bookmark.constants';
+import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
 import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
 import type { CacheProvider } from '@/common/ports/cache.provider';
 import {
   BOOKMARK_DOMAIN_EVENT_BUS,
   type BookmarkDomainEventBusPort,
 } from './events/bookmark-domain-event-bus.port';
-import { BookmarkAddedEvent, BookmarkRemovedEvent } from './events/bookmark-domain.events';
+import {
+  BookmarkAddedEvent,
+  BookmarkCollectionUpdatedEvent,
+  BookmarkRemovedEvent,
+} from './events/bookmark-domain.events';
 import {
   sliceWithCursor,
   SEARCH_MAX_LENGTH,
@@ -45,9 +55,8 @@ import {
  */
 @Injectable()
 export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
-  private static readonly ANALYTICS_CACHE_PREFIX = 'bookmark:collection:';
-
   private unsubscribe?: () => void;
+  private readonly pendingInvalidations = new Set<string>();
 
   constructor(
     @Inject(BOOKMARK_REPOSITORY_PORT)
@@ -67,14 +76,12 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
     if (!this.eventBus) return;
 
     this.unsubscribe = this.eventBus.subscribe((event) => {
-      if (event instanceof BookmarkAddedEvent || event instanceof BookmarkRemovedEvent) {
-        this.invalidateAnalyticsForCollection(event.collectionId).catch((error) => {
-          this.logger.warn({
-            event: 'bookmark_analytics_invalidation_failed',
-            collectionId: event.collectionId,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        });
+      if (
+        event instanceof BookmarkAddedEvent ||
+        event instanceof BookmarkRemovedEvent ||
+        event instanceof BookmarkCollectionUpdatedEvent
+      ) {
+        this.scheduleAnalyticsInvalidation(event.collectionId);
       }
     });
   }
@@ -86,10 +93,28 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
       // Ignore unsubscribe errors during shutdown.
     }
     this.unsubscribe = undefined;
+    this.pendingInvalidations.clear();
+  }
+
+  private scheduleAnalyticsInvalidation(collectionId: string): void {
+    if (this.pendingInvalidations.has(collectionId)) {
+      return;
+    }
+    this.pendingInvalidations.add(collectionId);
+    queueMicrotask(() => {
+      this.pendingInvalidations.delete(collectionId);
+      this.invalidateAnalyticsForCollection(collectionId).catch((error) => {
+        this.logger.warn({
+          event: 'bookmark_analytics_invalidation_failed',
+          collectionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    });
   }
 
   private async invalidateAnalyticsForCollection(collectionId: string): Promise<void> {
-    const pattern = `${BookmarkQueryService.ANALYTICS_CACHE_PREFIX}${collectionId}:analytics:*`;
+    const pattern = `${ANALYTICS_CACHE_PREFIX}${collectionId}:analytics:*`;
     await this.cache.unlinkByPattern(pattern);
     this.logger.debug({
       event: 'bookmark_analytics_cache_invalidated',
@@ -122,7 +147,7 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const limit = query.limit ?? 10;
+    const limit = query.limit ?? BOOKMARK_DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ?? null;
 
     const rows = await this.bookmarkRepository.searchBookmarks({
@@ -156,7 +181,7 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
     hasNextPage: boolean;
     nextCursor: RecentBookmarkCursor | null;
   }> {
-    const limit = query.limit ?? 10;
+    const limit = query.limit ?? BOOKMARK_DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ?? null;
 
     const rows = await this.bookmarkRepository.listRecentBookmarks({
@@ -182,6 +207,34 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
     await this.verifyCollectionOwnership(collectionId, user);
 
     const cacheKey = this.buildAnalyticsCacheKey(collectionId, user);
+    const loadFromDb = async (): Promise<BookmarkCollectionAnalytics> => {
+      const analytics = await this.bookmarkRepository.getCollectionAnalytics(collectionId);
+      if (!analytics) {
+        throw new BookmarkCollectionNotFoundError();
+      }
+      return analytics;
+    };
+
+    if (typeof this.cache.getOrSetWithStampedeProtection === 'function') {
+      try {
+        return await stampedeProtectedGetOrSet(
+          this.cache,
+          cacheKey,
+          ANALYTICS_CACHE_TTL_MS,
+          loadFromDb,
+        );
+      } catch (error) {
+        if (error instanceof BookmarkCollectionNotFoundError) {
+          throw error;
+        }
+        this.logger.warn({
+          event: 'analytics_cache_stampede_fallback',
+          collectionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return loadFromDb();
+      }
+    }
 
     try {
       const cached = await this.cache.get(cacheKey);
@@ -198,11 +251,7 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
     }
 
     this.logger.debug({ event: 'analytics_cache_miss', collectionId });
-    const analytics = await this.bookmarkRepository.getCollectionAnalytics(collectionId);
-
-    if (!analytics) {
-      throw new BookmarkCollectionNotFoundError();
-    }
+    const analytics = await loadFromDb();
 
     try {
       await this.cache.set(cacheKey, JSON.stringify(analytics), ANALYTICS_CACHE_TTL_MS);
@@ -219,7 +268,7 @@ export class BookmarkQueryService implements OnModuleInit, OnModuleDestroy {
 
   private buildAnalyticsCacheKey(collectionId: string, user: JwtPayload): string {
     const tenant = user.role === 'admin' ? `admin:${user.sub}` : `user:${user.sub}`;
-    return `${BookmarkQueryService.ANALYTICS_CACHE_PREFIX}${collectionId}:analytics:${tenant}`;
+    return `${ANALYTICS_CACHE_PREFIX}${collectionId}:analytics:${tenant}`;
   }
 
   async getMyBookmarkStats(user: JwtPayload): Promise<UserBookmarkStatsRow> {

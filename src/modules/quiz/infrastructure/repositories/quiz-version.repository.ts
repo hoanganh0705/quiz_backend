@@ -1,49 +1,38 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, or, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
+
+import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { quizVersions, quizzes } from '@/core/database/schema';
+import { quizAnswerOptions, quizQuestions, quizzes, quizVersions } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
 import {
-  isPostgresUniqueViolation,
   isPostgresForeignKeyViolation,
+  isPostgresUniqueViolation,
 } from '@/common/utils/db-error.util';
-import { QuizConflictError, QuizOperationFailedError } from '@/modules/quiz/domain/errors';
-import { QUIZ_VERSION_CONFLICT_MESSAGE } from '@/modules/quiz/quiz.constants';
+
+import {
+  QuizConflictError,
+  QuizInsufficientQuestionsError,
+  QuizOperationFailedError,
+  QuizVersionImmutableError,
+} from '@/modules/quiz/domain/errors';
+import {
+  MIN_QUESTIONS_TO_PUBLISH,
+  QUIZ_INSUFFICIENT_QUESTIONS_MESSAGE,
+  QUIZ_VERSION_CONFLICT_MESSAGE,
+} from '@/modules/quiz/quiz.constants';
+
+import { QUIZ_COLUMNS, QUIZ_VERSION_COLUMNS } from './quiz.repository.columns';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 import type {
   QuizVersionDetailRow,
   QuizVersionRepositoryPort,
   QuizVersionRow,
 } from '@/modules/quiz/domain/ports';
-import type { QuizDifficulty } from '@/modules/quiz/types/quiz.types';
 import type { UpdateQuizVersionCommand } from '@/modules/quiz/domain/types';
-
-const QUIZ_VERSION_COLUMNS = quizVersions as unknown as {
-  quizVersionId: AnyPgColumn;
-  quizId: AnyPgColumn;
-  versionNumber: AnyPgColumn;
-  status: AnyPgColumn;
-  difficulty: AnyPgColumn;
-  durationMs: AnyPgColumn;
-  passingScorePercent: AnyPgColumn;
-  rewardXp: AnyPgColumn;
-  createdByUserId: AnyPgColumn;
-  createdAt: AnyPgColumn;
-  publishedAt: AnyPgColumn;
-  archivedAt: AnyPgColumn;
-  updatedAt: AnyPgColumn;
-};
-
-const QUIZ_COLUMNS = quizzes as unknown as {
-  quizId: AnyPgColumn;
-  title: AnyPgColumn;
-  description: AnyPgColumn;
-  creatorId: AnyPgColumn;
-  isVerified: AnyPgColumn;
-  isHidden: AnyPgColumn;
-  deletedAt: AnyPgColumn;
-};
+import type { QuizDifficulty } from '@/modules/quiz/types/quiz.types';
 
 const QUIZ_VERSION_PROJECTION = {
   quizVersionId: quizVersions.quizVersionId,
@@ -61,32 +50,34 @@ const QUIZ_VERSION_PROJECTION = {
   updatedAt: quizVersions.updatedAt,
 };
 
+const QUIZ_VERSION_DETAIL_PROJECTION = {
+  quizVersionId: QUIZ_VERSION_COLUMNS.quizVersionId,
+  quizId: QUIZ_VERSION_COLUMNS.quizId,
+  versionNumber: QUIZ_VERSION_COLUMNS.versionNumber,
+  status: QUIZ_VERSION_COLUMNS.status,
+  difficulty: QUIZ_VERSION_COLUMNS.difficulty,
+  durationMs: QUIZ_VERSION_COLUMNS.durationMs,
+  passingScorePercent: QUIZ_VERSION_COLUMNS.passingScorePercent,
+  rewardXp: QUIZ_VERSION_COLUMNS.rewardXp,
+  createdByUserId: QUIZ_VERSION_COLUMNS.createdByUserId,
+  createdAt: QUIZ_VERSION_COLUMNS.createdAt,
+  publishedAt: QUIZ_VERSION_COLUMNS.publishedAt,
+  archivedAt: QUIZ_VERSION_COLUMNS.archivedAt,
+  updatedAt: QUIZ_VERSION_COLUMNS.updatedAt,
+  title: quizzes.title,
+  description: quizzes.description,
+  quizCreatorId: QUIZ_COLUMNS.creatorId,
+  quizIsVerified: QUIZ_COLUMNS.isVerified,
+  quizIsHidden: QUIZ_COLUMNS.isHidden,
+};
+
 @Injectable()
 export class QuizVersionRepository implements QuizVersionRepositoryPort {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async getQuizVersionDetailById(quizVersionId: string): Promise<QuizVersionDetailRow | null> {
     const [row] = await this.db
-      .select({
-        quizVersionId: QUIZ_VERSION_COLUMNS.quizVersionId,
-        quizId: QUIZ_VERSION_COLUMNS.quizId,
-        versionNumber: QUIZ_VERSION_COLUMNS.versionNumber,
-        status: QUIZ_VERSION_COLUMNS.status,
-        difficulty: QUIZ_VERSION_COLUMNS.difficulty,
-        durationMs: QUIZ_VERSION_COLUMNS.durationMs,
-        passingScorePercent: QUIZ_VERSION_COLUMNS.passingScorePercent,
-        rewardXp: QUIZ_VERSION_COLUMNS.rewardXp,
-        createdByUserId: QUIZ_VERSION_COLUMNS.createdByUserId,
-        createdAt: QUIZ_VERSION_COLUMNS.createdAt,
-        publishedAt: QUIZ_VERSION_COLUMNS.publishedAt,
-        archivedAt: QUIZ_VERSION_COLUMNS.archivedAt,
-        updatedAt: QUIZ_VERSION_COLUMNS.updatedAt,
-        title: quizzes.title,
-        description: quizzes.description,
-        quizCreatorId: QUIZ_COLUMNS.creatorId,
-        quizIsVerified: QUIZ_COLUMNS.isVerified,
-        quizIsHidden: QUIZ_COLUMNS.isHidden,
-      })
+      .select(QUIZ_VERSION_DETAIL_PROJECTION)
       .from(quizVersions)
       .innerJoin(quizzes, eq(QUIZ_VERSION_COLUMNS.quizId, QUIZ_COLUMNS.quizId))
       .where(
@@ -105,26 +96,7 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
     quizVersionId: string;
   }): Promise<QuizVersionDetailRow | null> {
     const [row] = await this.db
-      .select({
-        quizVersionId: QUIZ_VERSION_COLUMNS.quizVersionId,
-        quizId: QUIZ_VERSION_COLUMNS.quizId,
-        versionNumber: QUIZ_VERSION_COLUMNS.versionNumber,
-        status: QUIZ_VERSION_COLUMNS.status,
-        difficulty: QUIZ_VERSION_COLUMNS.difficulty,
-        durationMs: QUIZ_VERSION_COLUMNS.durationMs,
-        passingScorePercent: QUIZ_VERSION_COLUMNS.passingScorePercent,
-        rewardXp: QUIZ_VERSION_COLUMNS.rewardXp,
-        createdByUserId: QUIZ_VERSION_COLUMNS.createdByUserId,
-        createdAt: QUIZ_VERSION_COLUMNS.createdAt,
-        publishedAt: QUIZ_VERSION_COLUMNS.publishedAt,
-        archivedAt: QUIZ_VERSION_COLUMNS.archivedAt,
-        updatedAt: QUIZ_VERSION_COLUMNS.updatedAt,
-        title: quizzes.title,
-        description: quizzes.description,
-        quizCreatorId: QUIZ_COLUMNS.creatorId,
-        quizIsVerified: QUIZ_COLUMNS.isVerified,
-        quizIsHidden: QUIZ_COLUMNS.isHidden,
-      })
+      .select(QUIZ_VERSION_DETAIL_PROJECTION)
       .from(quizVersions)
       .innerJoin(quizzes, eq(QUIZ_VERSION_COLUMNS.quizId, QUIZ_COLUMNS.quizId))
       .where(
@@ -189,23 +161,44 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
     nowIso: string;
   }): Promise<QuizVersionRow> {
     try {
-      const [createdVersion] = await this.db
-        .insert(quizVersions)
-        .values({
-          quizId: params.quizId,
-          versionNumber: params.versionNumber,
-          status: 'draft',
-          difficulty: params.difficulty,
-          durationMs: params.durationMs,
-          passingScorePercent: params.passingScorePercent,
-          rewardXp: params.rewardXp,
-          createdByUserId: params.createdByUserId,
-          createdAt: params.nowIso,
-          updatedAt: params.nowIso,
-        })
-        .returning(QUIZ_VERSION_PROJECTION);
+      return await this.db.transaction(async (tx) => {
+        await tx.execute(sql`
+          SELECT quiz_id
+          FROM quizzes
+          WHERE quiz_id = ${params.quizId}::uuid
+          FOR UPDATE
+        `);
 
-      return createdVersion;
+        const [maxRow] = await tx
+          .select({
+            maxVersionNumber: sql<number>`coalesce(max(${quizVersions.versionNumber}), 0)::int`,
+          })
+          .from(quizVersions)
+          .where(eq(quizVersions.quizId, params.quizId));
+
+        const nextVersionNumber = Math.max(
+          params.versionNumber,
+          Number(maxRow?.maxVersionNumber ?? 0) + 1,
+        );
+
+        const [createdVersion] = await tx
+          .insert(quizVersions)
+          .values({
+            quizId: params.quizId,
+            versionNumber: nextVersionNumber,
+            status: 'draft',
+            difficulty: params.difficulty,
+            durationMs: params.durationMs,
+            passingScorePercent: params.passingScorePercent,
+            rewardXp: params.rewardXp,
+            createdByUserId: params.createdByUserId,
+            createdAt: params.nowIso,
+            updatedAt: params.nowIso,
+          })
+          .returning(QUIZ_VERSION_PROJECTION);
+
+        return createdVersion;
+      });
     } catch (error) {
       this.mapInsertError(error);
     }
@@ -218,26 +211,109 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
     nowIso: string;
   }): Promise<QuizVersionRow> {
     try {
-      const nextVersionNumber = await this.getNextVersionNumber(params.sourceVersion.quizId);
+      return await this.db.transaction(async (tx) => {
+        await tx.execute(sql`
+          SELECT quiz_id
+          FROM quizzes
+          WHERE quiz_id = ${params.sourceVersion.quizId}::uuid
+          FOR UPDATE
+        `);
 
-      const [createdVersion] = await this.db
-        .insert(quizVersions)
-        .values({
-          quizId: params.sourceVersion.quizId,
-          versionNumber: nextVersionNumber,
-          status: 'draft',
-          difficulty: params.command?.difficulty ?? params.sourceVersion.difficulty,
-          durationMs: params.command?.durationMs ?? params.sourceVersion.durationMs,
-          passingScorePercent:
-            params.command?.passingScorePercent ?? params.sourceVersion.passingScorePercent,
-          rewardXp: params.command?.rewardXp ?? params.sourceVersion.rewardXp,
-          createdByUserId: params.userId,
-          createdAt: params.nowIso,
-          updatedAt: params.nowIso,
-        })
-        .returning(QUIZ_VERSION_PROJECTION);
+        const [maxRow] = await tx
+          .select({
+            maxVersionNumber: sql<number>`coalesce(max(${quizVersions.versionNumber}), 0)::int`,
+          })
+          .from(quizVersions)
+          .where(eq(quizVersions.quizId, params.sourceVersion.quizId));
 
-      return createdVersion;
+        const nextVersionNumber = Number(maxRow?.maxVersionNumber ?? 0) + 1;
+
+        const [createdVersion] = await tx
+          .insert(quizVersions)
+          .values({
+            quizId: params.sourceVersion.quizId,
+            versionNumber: nextVersionNumber,
+            status: 'draft',
+            difficulty: params.command?.difficulty ?? params.sourceVersion.difficulty,
+            durationMs: params.command?.durationMs ?? params.sourceVersion.durationMs,
+            passingScorePercent:
+              params.command?.passingScorePercent ?? params.sourceVersion.passingScorePercent,
+            rewardXp: params.command?.rewardXp ?? params.sourceVersion.rewardXp,
+            createdByUserId: params.userId,
+            createdAt: params.nowIso,
+            updatedAt: params.nowIso,
+          })
+          .returning(QUIZ_VERSION_PROJECTION);
+
+        // Deep-copy all questions and their answer options from the source version.
+        const sourceQuestions = await tx
+          .select()
+          .from(quizQuestions)
+          .where(eq(quizQuestions.quizVersionId, params.sourceVersion.quizVersionId))
+          .orderBy(asc(quizQuestions.position));
+
+        if (sourceQuestions.length > 0) {
+          const insertedQuestions = await tx
+            .insert(quizQuestions)
+            .values(
+              sourceQuestions.map((q) => ({
+                quizVersionId: createdVersion.quizVersionId,
+                position: q.position,
+                questionText: q.questionText,
+                imageUrl: q.imageUrl,
+                imagePublicId: q.imagePublicId,
+                createdAt: params.nowIso,
+                updatedAt: params.nowIso,
+              })),
+            )
+            .returning({
+              questionId: quizQuestions.questionId,
+              position: quizQuestions.position,
+            });
+
+          const newQuestionIdByPosition = new Map<number, string>(
+            insertedQuestions.map((q) => [q.position, q.questionId]),
+          );
+          const sourceQuestionPositionById = new Map<string, number>(
+            sourceQuestions.map((q) => [q.questionId, q.position]),
+          );
+
+          const sourceOptions = await tx
+            .select()
+            .from(quizAnswerOptions)
+            .where(
+              inArray(
+                quizAnswerOptions.questionId,
+                sourceQuestions.map((q) => q.questionId),
+              ),
+            )
+            .orderBy(asc(quizAnswerOptions.position));
+
+          const clonedOptions = sourceOptions
+            .map((opt) => {
+              const pos = sourceQuestionPositionById.get(opt.questionId);
+              const newQuestionId =
+                pos !== undefined ? newQuestionIdByPosition.get(pos) : undefined;
+              if (!newQuestionId) {
+                return null;
+              }
+              return {
+                questionId: newQuestionId,
+                position: opt.position,
+                value: opt.value,
+                isCorrect: opt.isCorrect,
+                createdAt: params.nowIso,
+              };
+            })
+            .filter((opt): opt is NonNullable<typeof opt> => opt !== null);
+
+          if (clonedOptions.length > 0) {
+            await tx.insert(quizAnswerOptions).values(clonedOptions);
+          }
+        }
+
+        return createdVersion;
+      });
     } catch (error) {
       this.mapInsertError(error);
     }
@@ -246,12 +322,12 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
   async getNextVersionNumber(quizId: string): Promise<number> {
     const [maxRow] = await this.db
       .select({
-        maxVersionNumber: sql<number>`coalesce(max(${quizVersions.versionNumber}), 0)`,
+        maxVersionNumber: sql<number>`coalesce(max(${quizVersions.versionNumber}), 0)::int`,
       })
       .from(quizVersions)
       .where(eq(quizVersions.quizId, quizId));
 
-    return (maxRow?.maxVersionNumber ?? 0) + 1;
+    return Number(maxRow?.maxVersionNumber ?? 0) + 1;
   }
 
   async updateQuizVersion(params: {
@@ -264,32 +340,45 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
       updatedAt: string;
     };
   }): Promise<void> {
-    await this.db
+    const updated = await this.db
       .update(quizVersions)
       .set(params.patch)
-      .where(eq(quizVersions.quizVersionId, params.quizVersionId));
+      .where(
+        and(eq(quizVersions.quizVersionId, params.quizVersionId), eq(quizVersions.status, 'draft')),
+      )
+      .returning({ quizVersionId: quizVersions.quizVersionId });
+
+    if (updated.length === 0) {
+      throw new QuizVersionImmutableError('Only draft quiz versions can be updated');
+    }
   }
 
   async publishQuizVersionAndSetQuiz(params: {
     quizId: string;
     quizVersionId: string;
     nowIso: string;
+    minQuestions?: number;
   }): Promise<QuizVersionRow | null> {
+    const requiredQuestions = params.minQuestions ?? MIN_QUESTIONS_TO_PUBLISH;
+
     try {
       return await this.db.transaction(async (tx) => {
-        // Acquire row-level locks on BOTH the target version and the
-        // parent quiz row. The version lock serializes concurrent
-        // attempts to publish the same version (the second publisher
-        // will see status != 'draft' after the first commits). The
-        // quiz row lock serializes publishers of DIFFERENT versions of
-        // the same quiz, so the final state has exactly one published
-        // version per quiz. Without the quiz-row lock, two concurrent
-        // publishes of different versions can both succeed and leave
-        // the quizzes.published_version_id pointing at whichever
-        // committed last, with the previous published version stuck
-        // in 'archived' before its superseding publish completed.
+        // Always lock parent `quizzes` row BEFORE child `quiz_versions` row
+        // to maintain consistent lock ordering and prevent deadlocks.
+        const lockedQuiz = await tx.execute(sql`
+          SELECT quiz_id
+          FROM quizzes
+          WHERE quiz_id = ${params.quizId}::uuid
+            AND deleted_at IS NULL
+          FOR UPDATE
+        `);
+
+        if (lockedQuiz.rows.length === 0) {
+          return null;
+        }
+
         const locked = await tx.execute(sql`
-          SELECT quiz_version_id
+          SELECT quiz_version_id, status
           FROM quiz_versions
           WHERE quiz_version_id = ${params.quizVersionId}::uuid
             AND quiz_id = ${params.quizId}::uuid
@@ -300,12 +389,21 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
           return null;
         }
 
-        await tx.execute(sql`
-          SELECT quiz_id
-          FROM quizzes
-          WHERE quiz_id = ${params.quizId}::uuid
-          FOR UPDATE
-        `);
+        const currentStatus = (locked.rows[0] as { status?: string }).status;
+        if (currentStatus !== 'draft') {
+          return null;
+        }
+
+        // Verify minimum question count atomically under lock (prevents TOCTOU
+        // with concurrent question deletion).
+        const [countRow] = await tx
+          .select({ count: sql<number>`count(${quizQuestions.questionId})::int` })
+          .from(quizQuestions)
+          .where(eq(quizQuestions.quizVersionId, params.quizVersionId));
+
+        if (Number(countRow?.count ?? 0) < requiredQuestions) {
+          throw new QuizInsufficientQuestionsError(QUIZ_INSUFFICIENT_QUESTIONS_MESSAGE);
+        }
 
         await tx
           .update(quizVersions)
@@ -358,6 +456,13 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
   }
 
   private mapInsertError(error: unknown): never {
+    if (
+      error instanceof QuizInsufficientQuestionsError ||
+      error instanceof QuizVersionImmutableError
+    ) {
+      throw error;
+    }
+
     if (isPostgresUniqueViolation(error)) {
       throw new QuizConflictError(QUIZ_VERSION_CONFLICT_MESSAGE);
     }

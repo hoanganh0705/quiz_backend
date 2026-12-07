@@ -11,6 +11,8 @@ import {
   users,
 } from '@/core/database/schema';
 
+import { escapeLikePattern } from '@/common/utils/sql.util';
+
 import type { DrizzleDB } from '@/core/database/database.module';
 import type {
   ChatRepositoryPort,
@@ -120,7 +122,7 @@ export class ChatRepository implements ChatRepositoryPort {
     }
 
     if (params.search) {
-      const pattern = `%${params.search}%`;
+      const pattern = `%${escapeLikePattern(params.search)}%`;
       conditions.push(or(ilike(users.username, pattern), ilike(userProfiles.displayName, pattern)));
     }
 
@@ -268,6 +270,7 @@ export class ChatRepository implements ChatRepositoryPort {
           clientMessageId: params.clientMessageId ?? null,
           content: params.content,
         })
+        .onConflictDoNothing()
         .returning({
           messageId: directMessages.messageId,
           conversationId: directMessages.conversationId,
@@ -277,6 +280,36 @@ export class ChatRepository implements ChatRepositoryPort {
           deletedAt: directMessages.deletedAt,
           createdAt: directMessages.createdAt,
         });
+
+      if (!inserted && params.clientMessageId) {
+        const [existing] = await tx
+          .select({
+            messageId: directMessages.messageId,
+            conversationId: directMessages.conversationId,
+            senderId: directMessages.senderId,
+            clientMessageId: directMessages.clientMessageId,
+            content: directMessages.content,
+            deletedAt: directMessages.deletedAt,
+            createdAt: directMessages.createdAt,
+          })
+          .from(directMessages)
+          .where(
+            and(
+              eq(directMessages.conversationId, params.conversationId),
+              eq(directMessages.senderId, params.senderId),
+              eq(directMessages.clientMessageId, params.clientMessageId),
+            ),
+          )
+          .limit(1);
+
+        if (existing) {
+          return { message: existing, created: false };
+        }
+      }
+
+      if (!inserted) {
+        throw new Error('createMessage: INSERT returned no row');
+      }
 
       await tx
         .update(conversations)
@@ -358,43 +391,42 @@ export class ChatRepository implements ChatRepositoryPort {
     messageId: string;
     deletedAtIso: string;
   }): Promise<DirectMessageItem | null> {
-    const [updated] = await this.db
-      .update(directMessages)
-      .set({
-        deletedAt: params.deletedAtIso,
-      })
-      .where(eq(directMessages.messageId, params.messageId))
-      .returning({
-        messageId: directMessages.messageId,
-        conversationId: directMessages.conversationId,
-        senderId: directMessages.senderId,
-        clientMessageId: directMessages.clientMessageId,
-        content: directMessages.content,
-        deletedAt: directMessages.deletedAt,
-        createdAt: directMessages.createdAt,
-      });
-
-    if (updated) {
-      await this.db
-        .update(conversations)
+    return this.db.transaction(async (tx) => {
+      const [updated] = await tx
+        .update(directMessages)
         .set({
-          lastMessagePreview: 'Message deleted',
+          deletedAt: params.deletedAtIso,
         })
-        .where(
-          and(
-            eq(conversations.conversationId, updated.conversationId),
-            eq(conversations.lastMessageId, updated.messageId),
-          ),
-        );
-    }
+        .where(eq(directMessages.messageId, params.messageId))
+        .returning({
+          messageId: directMessages.messageId,
+          conversationId: directMessages.conversationId,
+          senderId: directMessages.senderId,
+          clientMessageId: directMessages.clientMessageId,
+          content: directMessages.content,
+          deletedAt: directMessages.deletedAt,
+          createdAt: directMessages.createdAt,
+        });
 
-    return updated ?? null;
+      if (updated) {
+        await tx
+          .update(conversations)
+          .set({
+            lastMessagePreview: 'Message deleted',
+          })
+          .where(
+            and(
+              eq(conversations.conversationId, updated.conversationId),
+              eq(conversations.lastMessageId, updated.messageId),
+            ),
+          );
+      }
+
+      return updated ?? null;
+    });
   }
 
-  async getTotalUnreadCount(
-    userId: string,
-    excludedPeerIds?: readonly string[],
-  ): Promise<number> {
+  async getTotalUnreadCount(userId: string, excludedPeerIds?: readonly string[]): Promise<number> {
     const peerIdExpr = sql<string>`CASE WHEN ${conversations.participantAId} = ${userId} THEN ${conversations.participantBId} ELSE ${conversations.participantAId} END`;
     const conditions = [
       eq(conversationParticipants.userId, userId),
@@ -402,7 +434,12 @@ export class ChatRepository implements ChatRepositoryPort {
     ];
 
     if (excludedPeerIds && excludedPeerIds.length > 0) {
-      conditions.push(sql`${peerIdExpr} NOT IN (${sql.join(excludedPeerIds.map((id) => sql`${id}`), sql`, `)})`);
+      conditions.push(
+        sql`${peerIdExpr} NOT IN (${sql.join(
+          excludedPeerIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`,
+      );
     }
 
     const [row] = await this.db

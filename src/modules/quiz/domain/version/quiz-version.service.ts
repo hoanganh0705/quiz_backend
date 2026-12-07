@@ -31,7 +31,7 @@ import { assertCanEditOrDraftFrom, isAlreadyPublished } from './quiz-version-sta
 import { QuizPolicy } from '../policies/quiz.policy';
 import { QuizVersionPolicy } from '../policies/quiz-version.policy';
 import { QuizVersionCreatedEvent, QuizVersionPublishedEvent } from '../events/quiz-domain.events';
-import { QuizDomainEventBus } from '../events/quiz-domain.event-bus';
+import type { QuizDomainEventBusPort } from '../ports/quiz-domain-event-bus.port';
 import { applyCursorPagination, type CursorPaginationResult } from '@/common/utils/pagination.util';
 
 export type ListQuizVersionsResult = CursorPaginationResult<
@@ -47,7 +47,7 @@ export class QuizVersionService {
     @Inject(QUIZ_QUESTION_REPOSITORY_PORT)
     private readonly quizQuestionRepository: QuizQuestionRepositoryPort,
     private readonly quizQueryService: QuizQueryService,
-    @Inject(QUIZ_DOMAIN_EVENT_BUS) private readonly eventBus: QuizDomainEventBus,
+    @Inject(QUIZ_DOMAIN_EVENT_BUS) private readonly eventBus: QuizDomainEventBusPort,
     @InjectPinoLogger(QuizVersionService.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -214,12 +214,34 @@ export class QuizVersionService {
     const transition = assertCanEditOrDraftFrom(version.status, isOwner, user);
 
     if (transition === 'draft-from-published') {
-      return this.quizVersionRepository.createDraftFromSourceVersion({
+      const nowIso = new Date().toISOString();
+      const created = await this.quizVersionRepository.createDraftFromSourceVersion({
         sourceVersion: version,
         userId: user.sub,
         command,
-        nowIso: new Date().toISOString(),
+        nowIso,
       });
+
+      this.logger.info({
+        event: 'quiz_version_created',
+        quizId,
+        versionId: created.quizVersionId,
+        versionNumber: created.versionNumber,
+        userId: user.sub,
+        sourceVersionId: quizVersionId,
+      });
+
+      this.eventBus.emitQuizVersionCreated(
+        new QuizVersionCreatedEvent(
+          created.quizVersionId,
+          quizId,
+          user.sub,
+          created.versionNumber,
+          nowIso,
+        ),
+      );
+
+      return created;
     }
 
     // transition === 'edit' (draft)
@@ -252,12 +274,20 @@ export class QuizVersionService {
       throw new QuizNotFoundError('Quiz version not found');
     }
 
-    // Idempotent: already published → return current state without further side-effects.
+    const isOwner = QuizPolicy.isOwner(version.quizCreatorId, user);
+
+    // Authorize BEFORE the idempotent early-return so unauthorized callers
+    // cannot probe or retrieve another user's published version.
     if (isAlreadyPublished(version.status)) {
+      QuizVersionPolicy.assertCanPublish(
+        'draft',
+        isOwner,
+        user,
+        version.quizIsVerified,
+        version.quizIsHidden,
+      );
       return this.refetchVersionOrThrow(quizVersionId);
     }
-
-    const isOwner = QuizPolicy.isOwner(version.quizCreatorId, user);
 
     // Throws QuizValidationError or QuizForbiddenError as appropriate.
     try {
@@ -298,6 +328,7 @@ export class QuizVersionService {
       quizId: version.quizId,
       quizVersionId,
       nowIso,
+      minQuestions: MIN_QUESTIONS_TO_PUBLISH,
     });
 
     if (!publishedVersion) {

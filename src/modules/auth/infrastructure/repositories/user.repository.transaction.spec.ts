@@ -1,101 +1,12 @@
 import { InternalServerErrorException } from '@nestjs/common';
 
-type UserRow = {
-  userId: string;
-  email: string;
-  username: string;
-  passwordHash: string;
-  createdAt: string;
-};
+import { passwordHistory, users } from '@/core/database/schema';
 
-type PasswordHistoryRow = {
-  userId: string;
-  passwordHash: string;
-  createdAt: string;
-};
+import { UserRegistrationRepository } from './aggregates/user-registration.repository';
 
-class InMemoryUserRepository {
-  readonly users: UserRow[] = [];
-  readonly history: PasswordHistoryRow[] = [];
+import type { DrizzleDB } from '@/core/database/database.module';
 
-  async transaction<T>(callback: (tx: Tx) => Promise<T>): Promise<T> {
-    const tx = new Tx(this);
-    try {
-      const result = await callback(tx);
-      tx.commit();
-      return result;
-    } catch (error) {
-      tx.rollback();
-      throw error;
-    }
-  }
-}
-
-class Tx {
-  private readonly pendingUsers: UserRow[] = [];
-  private readonly pendingHistory: PasswordHistoryRow[] = [];
-  constructor(private readonly parent: InMemoryUserRepository) {}
-
-  insertUsers(): { values: (row: UserRow) => Tx } {
-    return {
-      values: (row: UserRow) => {
-        this.pendingUsers.push({ ...row });
-        return this;
-      },
-    };
-  }
-
-  insertPasswordHistory(): { values: (row: PasswordHistoryRow) => Tx } {
-    return {
-      values: (row: PasswordHistoryRow) => {
-        this.pendingHistory.push({ ...row });
-        return this;
-      },
-    };
-  }
-
-  commit(): void {
-    this.parent.users.push(...this.pendingUsers);
-    this.parent.history.push(...this.pendingHistory);
-  }
-
-  rollback(): void {}
-}
-
-async function createUserWithPasswordHistory(
-  repo: InMemoryUserRepository,
-  params: { email: string; username: string; passwordHash: string; nowIso: string },
-): Promise<UserRow> {
-  try {
-    const created = await repo.transaction(async (tx) => {
-      const fakeUsers = tx.insertUsers();
-      const stub: UserRow = {
-        userId: `stub-${params.email}`,
-        email: params.email,
-        username: params.username,
-        passwordHash: params.passwordHash,
-        createdAt: params.nowIso,
-      };
-      fakeUsers.values(stub);
-      const fakeHistory = tx.insertPasswordHistory();
-      fakeHistory.values({
-        userId: stub.userId,
-        passwordHash: params.passwordHash,
-        createdAt: params.nowIso,
-      });
-      await Promise.resolve();
-      throw new InternalServerErrorException('Failed to create user');
-    });
-    return created;
-  } catch (error) {
-    if (error instanceof InternalServerErrorException) {
-      throw error;
-    }
-    throw new InternalServerErrorException('Failed to create user');
-  }
-}
-
-describe('createUserWithPasswordHistoryddddddddddddddddddddddddddddd', () => {
+describe('UserRegistrationRepository.createUserWithPasswordHistory', () => {
   const params = {
     email: 'alice@example.com',
     username: 'alice',
@@ -103,26 +14,107 @@ describe('createUserWithPasswordHistoryddddddddddddddddddddddddddddd', () => {
     nowIso: '2026-08-18T00:00:00.000Z',
   };
 
-  it('rolls back the user row when the password-history insert fails', async () => {
-    const repo = new InMemoryUserRepository();
+  const createdUserRow = {
+    userId: 'user-1',
+    username: 'alice',
+    email: 'alice@example.com',
+    role: 'user' as const,
+    createdAt: params.nowIso,
+    isVerified: false,
+  };
 
-    await expect(createUserWithPasswordHistory(repo, params)).rejects.toBeInstanceOf(
-      InternalServerErrorException,
-    );
+  function makeMockDb(opts: {
+    userReturning?: (typeof createdUserRow)[];
+    historyError?: Error;
+    userInsertError?: Error;
+  }) {
+    const historyValues = jest.fn().mockImplementation(() => {
+      if (opts.historyError) {
+        return Promise.reject(opts.historyError);
+      }
+      return Promise.resolve(undefined);
+    });
 
-    expect(repo.users).toHaveLength(0);
-    expect(repo.history).toHaveLength(0);
+    const userReturning = jest.fn().mockImplementation(() => {
+      if (opts.userInsertError) {
+        return Promise.reject(opts.userInsertError);
+      }
+      return Promise.resolve(opts.userReturning ?? [createdUserRow]);
+    });
+
+    const userValues = jest.fn().mockReturnValue({ returning: userReturning });
+
+    const tx = {
+      insert: jest.fn((table: unknown) => {
+        if (table === users) {
+          return { values: userValues };
+        }
+        if (table === passwordHistory) {
+          return { values: historyValues };
+        }
+        throw new Error('Unexpected table insert');
+      }),
+    };
+
+    const db = {
+      transaction: jest.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
+    };
+
+    return {
+      db: db as unknown as DrizzleDB,
+      tx,
+      userValues,
+      historyValues,
+      transactionMock: db.transaction,
+    };
+  }
+
+  it('inserts the user and initial password history inside a single transaction', async () => {
+    const { db, tx, userValues, historyValues, transactionMock } = makeMockDb({});
+    const repo = new UserRegistrationRepository(db);
+
+    const result = await repo.createUserWithPasswordHistory(params);
+
+    expect(result).toEqual(createdUserRow);
+    expect(transactionMock).toHaveBeenCalledTimes(1);
+    expect(tx.insert).toHaveBeenNthCalledWith(1, users);
+    expect(userValues).toHaveBeenCalledWith({
+      email: params.email,
+      username: params.username,
+      passwordHash: params.passwordHash,
+    });
+    expect(tx.insert).toHaveBeenNthCalledWith(2, passwordHistory);
+    expect(historyValues).toHaveBeenCalledWith({
+      userId: createdUserRow.userId,
+      passwordHash: params.passwordHash,
+      createdAt: params.nowIso,
+    });
   });
 
-  it('preserves the InternalServerErrorException shape so callers can match on it', async () => {
-    const repo = new InMemoryUserRepository();
+  it('returns null when PostgreSQL raises a unique constraint violation (23505)', async () => {
+    const uniqueErr = Object.assign(new Error('duplicate key'), { code: '23505' });
+    const { db } = makeMockDb({ userInsertError: uniqueErr });
+    const repo = new UserRegistrationRepository(db);
 
-    try {
-      await createUserWithPasswordHistory(repo, params);
-      fail('Expected createUserWithPasswordHistory to throw');
-    } catch (error) {
-      expect(error).toBeInstanceOf(InternalServerErrorException);
-      expect((error as InternalServerErrorException).message).toBe('Failed to create user');
-    }
+    await expect(repo.createUserWithPasswordHistory(params)).resolves.toBeNull();
+  });
+
+  it('propagates non-unique-violation errors when password history insert fails', async () => {
+    const dbErr = new Error('connection terminated');
+    const { db } = makeMockDb({ historyError: dbErr });
+    const repo = new UserRegistrationRepository(db);
+
+    await expect(repo.createUserWithPasswordHistory(params)).rejects.toThrow(
+      'connection terminated',
+    );
+  });
+
+  it('throws InternalServerErrorException when the user insert returns no row', async () => {
+    const { db } = makeMockDb({ userReturning: [] });
+    const repo = new UserRegistrationRepository(db);
+
+    await expect(repo.createUserWithPasswordHistory(params)).rejects.toBeInstanceOf(
+      InternalServerErrorException,
+    );
   });
 });

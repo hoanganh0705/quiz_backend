@@ -3,7 +3,6 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import {
   TOURNAMENT_REPOSITORY_PORT,
   type TournamentRepositoryPort,
-  type TournamentRow,
   TOURNAMENT_OUTBOX_PORT,
   type TournamentOutboxPort,
 } from './ports';
@@ -47,21 +46,13 @@ export class TournamentLifecycleService {
         continue;
       }
 
-      const advanced = await this.advanceTournamentToRegistration(
-        tournament,
-        params.windowStartIso,
-      );
-      if (!advanced) {
-        continue;
-      }
-
+      const categoryTitle = await this.resolveCategoryTitle(tournament.categoryId);
       const participants = await this.tournamentRepository.listParticipants({
         tournamentId: tournament.tournamentId,
         page: 1,
         limit: participantCount,
       });
 
-      const categoryTitle = await this.resolveCategoryTitle(tournament.categoryId);
       const events = participants.items.map((participant) => ({
         eventType: 'tournament.starting_soon' as const,
         payload: {
@@ -70,16 +61,38 @@ export class TournamentLifecycleService {
           userId: participant.userId,
           tournamentTitle: tournament.title,
           categoryTitle,
-          startedAt: tournament.startAt,
+          startsAt: tournament.startAt,
           timestamp: timestampIso,
         },
         idempotencyKey: `tournament:starting_soon:${tournament.tournamentId}:${participant.userId}`,
         correlationId: correlationId ?? undefined,
       }));
 
-      await this.tournamentOutbox.scheduleTournamentEventsBatch(events, this.db, timestampIso);
+      const claimed = await this.db.transaction(async (tx) => {
+        const notified = await this.tournamentRepository.markStartingSoonNotified({
+          tournamentId: tournament.tournamentId,
+          nowIso: timestampIso,
+          tx,
+        });
+        if (!notified) {
+          return false;
+        }
 
-      scheduled += events.length;
+        const CHUNK_SIZE = 1000;
+        for (let i = 0; i < events.length; i += CHUNK_SIZE) {
+          await this.tournamentOutbox.scheduleTournamentEventsBatch(
+            events.slice(i, i + CHUNK_SIZE),
+            tx,
+            timestampIso,
+          );
+        }
+
+        return true;
+      });
+
+      if (claimed) {
+        scheduled += events.length;
+      }
     }
 
     this.logger.info({
@@ -122,12 +135,12 @@ export class TournamentLifecycleService {
    */
   async openDueRounds(nowIso: string): Promise<number> {
     const PAGE_SIZE = 100;
-    let page = 1;
+    const MAX_ITERATIONS = 1000;
     let opened = 0;
 
-    while (true) {
+    for (let iteration = 0; iteration < MAX_ITERATIONS; iteration += 1) {
       const due = await this.tournamentRepository.listDueRoundOpens({
-        page,
+        page: 1,
         limit: PAGE_SIZE,
         nowIso,
       });
@@ -136,6 +149,7 @@ export class TournamentLifecycleService {
         break;
       }
 
+      let batchOpened = 0;
       for (const item of due.items) {
         const advanced = await this.tournamentRepository.markRoundStatus({
           roundId: item.roundId,
@@ -146,14 +160,13 @@ export class TournamentLifecycleService {
 
         if (advanced) {
           opened += 1;
+          batchOpened += 1;
         }
       }
 
-      if (due.items.length < PAGE_SIZE) {
+      if (due.items.length < PAGE_SIZE || batchOpened === 0) {
         break;
       }
-
-      page += 1;
     }
 
     this.logger.info({
@@ -169,12 +182,12 @@ export class TournamentLifecycleService {
    */
   async closeDueRounds(nowIso: string): Promise<number> {
     const PAGE_SIZE = 100;
-    let page = 1;
+    const MAX_ITERATIONS = 1000;
     let closed = 0;
 
-    while (true) {
+    for (let iteration = 0; iteration < MAX_ITERATIONS; iteration += 1) {
       const due = await this.tournamentRepository.listDueRoundCloses({
-        page,
+        page: 1,
         limit: PAGE_SIZE,
         nowIso,
       });
@@ -183,6 +196,7 @@ export class TournamentLifecycleService {
         break;
       }
 
+      let batchClosed = 0;
       for (const item of due.items) {
         const advanced = await this.tournamentRepository.markRoundStatus({
           roundId: item.roundId,
@@ -193,14 +207,13 @@ export class TournamentLifecycleService {
 
         if (advanced) {
           closed += 1;
+          batchClosed += 1;
         }
       }
 
-      if (due.items.length < PAGE_SIZE) {
+      if (due.items.length < PAGE_SIZE || batchClosed === 0) {
         break;
       }
-
-      page += 1;
     }
 
     this.logger.info({
@@ -213,23 +226,23 @@ export class TournamentLifecycleService {
 
   async finalizeDueTournaments(nowIso: string): Promise<number> {
     const PAGE_SIZE = 100;
-    let page = 1;
+    const MAX_ITERATIONS = 1000;
     let finalized = 0;
     const timestamp = new Date(nowIso);
     const correlationId = getCorrelationId() ?? 'system';
 
-    while (true) {
-      const completed = await this.tournamentRepository.listCompletedTournaments({
-        page,
+    for (let iteration = 0; iteration < MAX_ITERATIONS; iteration += 1) {
+      const dueTournaments = await this.tournamentRepository.listDueTournamentFinalizations({
         limit: PAGE_SIZE,
         nowIso,
       });
 
-      if (completed.items.length === 0) {
+      if (dueTournaments.length === 0) {
         break;
       }
 
-      for (const item of completed.items) {
+      let batchFinalized = 0;
+      for (const item of dueTournaments) {
         const result = await this.finalizeSingleTournament(
           item.tournamentId,
           nowIso,
@@ -239,14 +252,13 @@ export class TournamentLifecycleService {
 
         if (result) {
           finalized += 1;
+          batchFinalized += 1;
         }
       }
 
-      if (completed.items.length < PAGE_SIZE) {
+      if (dueTournaments.length < PAGE_SIZE || batchFinalized === 0) {
         break;
       }
-
-      page += 1;
     }
 
     this.logger.info({
@@ -284,8 +296,23 @@ export class TournamentLifecycleService {
 
       const categoryTitle = await this.resolveCategoryTitle(tournament.categoryId);
 
-      for (const standing of standings) {
-        await this.tournamentOutbox.scheduleTournamentEvent(
+      const outboxEvents = standings.flatMap((standing) => {
+        const events: Array<{
+          eventType: 'tournament.completed' | 'tournament.won';
+          payload: {
+            eventType: 'tournament.completed' | 'tournament.won';
+            tournamentId: string;
+            userId: string;
+            tournamentTitle: string;
+            categoryTitle: string | null;
+            rank: number;
+            totalParticipants?: number;
+            prize?: string;
+            timestamp: string;
+          };
+          idempotencyKey: string;
+          correlationId: string;
+        }> = [
           {
             eventType: 'tournament.completed',
             payload: {
@@ -301,31 +328,36 @@ export class TournamentLifecycleService {
             idempotencyKey: `tournament:completed:${tournamentId}:${standing.userId}`,
             correlationId,
           },
+        ];
+
+        if (standing.rank === 1) {
+          events.push({
+            eventType: 'tournament.won',
+            payload: {
+              eventType: 'tournament.won',
+              tournamentId,
+              userId: standing.userId,
+              tournamentTitle: tournament.title,
+              categoryTitle,
+              rank: standing.rank,
+              prize: tournament.prize ?? undefined,
+              timestamp: timestampIso,
+            },
+            idempotencyKey: `${tournamentId}:${standing.userId}:${standing.rank}`,
+            correlationId,
+          });
+        }
+
+        return events;
+      });
+
+      const CHUNK_SIZE = 1000;
+      for (let i = 0; i < outboxEvents.length; i += CHUNK_SIZE) {
+        await this.tournamentOutbox.scheduleTournamentEventsBatch(
+          outboxEvents.slice(i, i + CHUNK_SIZE),
           tx,
           timestampIso,
         );
-
-        if (standing.rank === 1) {
-          await this.tournamentOutbox.scheduleTournamentEvent(
-            {
-              eventType: 'tournament.won',
-              payload: {
-                eventType: 'tournament.won',
-                tournamentId,
-                userId: standing.userId,
-                tournamentTitle: tournament.title,
-                categoryTitle,
-                rank: standing.rank,
-                prize: tournament.prize ?? undefined,
-                timestamp: timestampIso,
-              },
-              idempotencyKey: `${tournamentId}:${standing.userId}:${standing.rank}`,
-              correlationId,
-            },
-            tx,
-            timestampIso,
-          );
-        }
       }
 
       return true;
@@ -336,19 +368,5 @@ export class TournamentLifecycleService {
     if (categoryId === null) return null;
     const category = await this.categoryRepository.findById(categoryId);
     return category?.name ?? null;
-  }
-
-  private async advanceTournamentToRegistration(
-    tournament: TournamentRow,
-    nowIso: string,
-  ): Promise<boolean> {
-    const advanced = await this.tournamentRepository.markTournamentStatus({
-      tournamentId: tournament.tournamentId,
-      fromStatus: 'upcoming',
-      toStatus: 'registration',
-      nowIso,
-    });
-
-    return Boolean(advanced);
   }
 }

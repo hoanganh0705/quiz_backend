@@ -50,3 +50,5 @@ export const QUIZ_QUESTION_CORRECT_OPTION_MESSAGE =
 export const MIN_QUESTIONS_TO_PUBLISH = 5;
 
 export const QUIZ_INSUFFICIENT_QUESTIONS_MESSAGE = `Quiz version must contain at least ${MIN_QUESTIONS_TO_PUBLISH} questions before publishing`;
+
+export const QUIZ_QUESTION_TEXT_MAX_LENGTH = 2000;

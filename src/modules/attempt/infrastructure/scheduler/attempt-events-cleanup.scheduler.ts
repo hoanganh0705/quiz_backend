@@ -7,9 +7,16 @@ import { quizAttemptEvents } from '@/core/database/schema/quiz/schema';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import type { DrizzleDB } from '@/core/database/database.module';
 
-const ATTEMPT_EVENTS_RETENTION_DAYS = Number(process.env['ATTEMPT_EVENTS_RETENTION_DAYS'] ?? 90);
+const DEFAULT_ATTEMPT_EVENTS_RETENTION_DAYS = 90;
+const parsedRetentionDays = Number(process.env['ATTEMPT_EVENTS_RETENTION_DAYS']);
+const ATTEMPT_EVENTS_RETENTION_DAYS =
+  Number.isFinite(parsedRetentionDays) && parsedRetentionDays > 0
+    ? Math.trunc(parsedRetentionDays)
+    : DEFAULT_ATTEMPT_EVENTS_RETENTION_DAYS;
 const ATTEMPT_EVENTS_CLEANUP_LOCK_KEY = 'attempt:cron:events_cleanup';
 const ATTEMPT_EVENTS_CLEANUP_LOCK_TTL_MS = 30 * 60 * 1000;
+const ATTEMPT_EVENTS_CLEANUP_BATCH_SIZE = 5_000;
+const ATTEMPT_EVENTS_CLEANUP_MAX_BATCHES = 50;
 
 @Injectable()
 export class AttemptEventsCleanupScheduler implements OnModuleDestroy {
@@ -52,25 +59,39 @@ export class AttemptEventsCleanupScheduler implements OnModuleDestroy {
     }
 
     try {
-      const cutoff = new Date(Date.now() - ATTEMPT_EVENTS_RETENTION_DAYS * 86_400_000)
-        .toISOString()
-        .slice(0, 19)
-        .replace('T', ' ');
+      const cutoffIso = new Date(
+        Date.now() - ATTEMPT_EVENTS_RETENTION_DAYS * 86_400_000,
+      ).toISOString();
 
-      const deletedCount =
-        (
-          (await this.db
-            .delete(quizAttemptEvents)
-            .where(sql`created_at < ${cutoff}::timestamptz`)) as { rowCount?: number }
-        ).rowCount ?? 0;
+      let totalDeleted = 0;
+      for (let batch = 0; batch < ATTEMPT_EVENTS_CLEANUP_MAX_BATCHES; batch += 1) {
+        if (this.isShuttingDown) {
+          break;
+        }
+        // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+        const result = await this.db.execute(sql`
+          DELETE FROM ${quizAttemptEvents}
+          WHERE ctid IN (
+            SELECT ctid
+            FROM ${quizAttemptEvents}
+            WHERE created_at < ${cutoffIso}::timestamptz
+            LIMIT ${ATTEMPT_EVENTS_CLEANUP_BATCH_SIZE}
+          )
+        `);
+        const batchDeleted = (result as { rowCount?: number }).rowCount ?? 0;
+        totalDeleted += batchDeleted;
+        if (batchDeleted < ATTEMPT_EVENTS_CLEANUP_BATCH_SIZE) {
+          break;
+        }
+      }
 
       this.logger.info({
         event: 'attempt_events_cleanup_complete',
-        deletedCount,
+        deletedCount: totalDeleted,
         retentionDays: ATTEMPT_EVENTS_RETENTION_DAYS,
       });
 
-      return deletedCount;
+      return totalDeleted;
     } catch (error) {
       this.logger.error({
         event: 'attempt_events_cleanup_failed',

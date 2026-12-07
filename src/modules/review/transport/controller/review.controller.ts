@@ -9,20 +9,25 @@ import {
   ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiAuth } from '@/common/swagger/swagger-decorators';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+
 import { ReviewApplicationService } from '../../application/review.application.service';
-import { HelpfulReviewDto } from '../../dto/request';
+import { HelpfulReviewDto, ReportReviewDto } from '../../dto/request';
 import { ReviewPresenter } from '../presenters/review.presenter';
 import {
   ApiGetReviewByIdResponses,
   ApiMarkReviewHelpfulResponses,
   ApiRemoveHelpfulVoteResponses,
+  ApiReportReviewResponses,
 } from '../swagger/review-swagger-decorators';
+
 import { REVIEW_THROTTLE } from './throttle.constants';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 @ApiTags('reviews')
 @Controller('reviews')
@@ -34,6 +39,7 @@ export class ReviewController {
 
   @Post(':reviewId/helpful')
   @ApiAuth()
+  @HttpCode(HttpStatus.OK)
   @Throttle({
     default: {
       limit: REVIEW_THROTTLE.markReviewHelpful.limit,
@@ -67,6 +73,26 @@ export class ReviewController {
     @CurrentUser() user: JwtPayload,
   ): Promise<void> {
     await this.reviewApplicationService.removeHelpfulVote(reviewId, user);
+  }
+
+  @Post(':reviewId/report')
+  @ApiAuth()
+  @HttpCode(HttpStatus.OK)
+  @Throttle({
+    default: {
+      limit: REVIEW_THROTTLE.reportReview.limit,
+      ttl: REVIEW_THROTTLE.reportReview.ttl,
+    },
+  })
+  @ApiOperation({ summary: 'Report an inappropriate review' })
+  @ApiReportReviewResponses()
+  async reportReview(
+    @Param('reviewId', new ParseUUIDPipe({ version: '7' })) reviewId: string,
+    @CurrentUser() user: JwtPayload,
+    @Body() payload: ReportReviewDto,
+  ) {
+    const result = await this.reviewApplicationService.reportReview(reviewId, user, payload);
+    return this.presenter.reportReview(result);
   }
 
   @Get(':reviewId')

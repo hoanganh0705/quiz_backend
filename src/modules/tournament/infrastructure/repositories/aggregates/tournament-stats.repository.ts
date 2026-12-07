@@ -148,7 +148,7 @@ export class TournamentStatsRepository {
     nowIso: string;
     tx?: unknown;
   }): Promise<FinalizedTournamentParticipantRow[]> {
-    return (params.tx != null ? (params.tx as DrizzleDB) : this.db).transaction(async (tx) => {
+    const run = async (tx: DrizzleDB): Promise<FinalizedTournamentParticipantRow[]> => {
       const totalResult = await tx.execute(sql<{ total: number | string }>`
           SELECT COUNT(*)::bigint AS total
           FROM tournament_participants tp
@@ -160,37 +160,6 @@ export class TournamentStatsRepository {
       const totalParticipants = Number(
         (totalResult.rows[0] as { total?: unknown } | undefined)?.total ?? 0,
       );
-
-      const roundTotalsResult = await tx.execute(
-        sql<{
-          participant_id: string;
-          total_score: number | string;
-          total_time_ms: number | string;
-        }>`
-          SELECT
-            trp.participant_id,
-            SUM(trp.round_score)::int   AS total_score,
-            SUM(trp.round_time_ms)::int AS total_time_ms
-          FROM tournament_round_participants trp
-          WHERE trp.participant_id IN (
-            SELECT tp.participant_id
-            FROM tournament_participants tp
-            INNER JOIN users u ON u.user_id = tp.user_id
-            WHERE tp.tournament_id = ${params.tournamentId}::uuid
-              AND tp.withdrawn_at IS NULL
-              AND u.deleted_at IS NULL
-          )
-          GROUP BY trp.participant_id
-        `,
-      );
-
-      const roundTotals = new Map<string, { total_score: number; total_time_ms: number }>();
-      for (const row of roundTotalsResult.rows) {
-        roundTotals.set(row.participant_id, {
-          total_score: Number(row.total_score),
-          total_time_ms: Number(row.total_time_ms),
-        });
-      }
 
       const rankedResult = await tx.execute(
         sql<{ participant_id: string; user_id: string; rank: number | string }>`
@@ -262,6 +231,12 @@ export class TournamentStatsRepository {
       }));
 
       return finalStandings;
-    });
+    };
+
+    if (params.tx != null) {
+      return run(params.tx as DrizzleDB);
+    }
+
+    return this.db.transaction((tx) => run(tx as unknown as DrizzleDB));
   }
 }

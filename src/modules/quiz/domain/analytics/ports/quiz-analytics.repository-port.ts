@@ -33,6 +33,21 @@ export interface QuizAnalyticsRepositoryPort {
 
   getAllQuizStats(): Promise<QuizStatsRow[]>;
 
+  getMaxPopularityMetrics(): Promise<{
+    maxAttempts: number;
+    maxBookmarks: number;
+    maxRatings: number;
+  }>;
+
+  getPopularityInputs(): Promise<
+    Array<{
+      quizId: string;
+      totalAttempts: number;
+      bookmarkCount: number;
+      ratingCount: number;
+    }>
+  >;
+
   getCategoryAnalytics(categoryId: string): Promise<CategoryAnalytics | null>;
 
   getCreatorAnalytics(userId: string): Promise<CreatorAnalytics>;

@@ -285,12 +285,14 @@ export class CreateTournamentDto {
     description:
       'Maximum number of participants. If omitted or null, no participant limit is enforced.',
     minimum: 2,
+    maximum: 100_000,
     nullable: true,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(2)
+  @Max(100_000)
   maxParticipants?: number;
 
   @ApiPropertyOptional({

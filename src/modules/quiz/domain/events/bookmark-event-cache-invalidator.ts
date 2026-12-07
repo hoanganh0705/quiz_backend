@@ -1,14 +1,16 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  BOOKMARK_DOMAIN_EVENT_BUS,
-  type BookmarkDomainEventBusPort,
-} from '@/modules/bookmark/domain/events/bookmark-domain-event-bus.port';
+
+import { BOOKMARK_DOMAIN_EVENT_BUS } from '@/modules/bookmark/domain/events/bookmark-domain-event-bus.port';
 import {
   BookmarkAddedEvent,
   BookmarkRemovedEvent,
 } from '@/modules/bookmark/domain/events/bookmark-domain.events';
-import { QUIZ_ANALYTICS_PORT, type QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
+
+import { QuizCacheService } from '../../application/quiz-cache.service';
+
+import type { BookmarkDomainEventBusPort } from '@/modules/bookmark/domain/events/bookmark-domain-event-bus.port';
 
 @Injectable()
 export class BookmarkEventCacheInvalidator implements OnModuleInit, OnModuleDestroy {
@@ -17,8 +19,7 @@ export class BookmarkEventCacheInvalidator implements OnModuleInit, OnModuleDest
   constructor(
     @Inject(forwardRef(() => BOOKMARK_DOMAIN_EVENT_BUS))
     private readonly bookmarkEventBus: BookmarkDomainEventBusPort,
-    @Inject(QUIZ_ANALYTICS_PORT)
-    private readonly quizAnalytics: QuizAnalyticsPort,
+    private readonly quizCache: QuizCacheService,
     @InjectPinoLogger(BookmarkEventCacheInvalidator.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -51,7 +52,10 @@ export class BookmarkEventCacheInvalidator implements OnModuleInit, OnModuleDest
     }
 
     try {
-      await this.quizAnalytics.invalidateQuizMetrics(quizId);
+      await Promise.all([
+        this.quizCache.invalidateStats(quizId),
+        this.quizCache.invalidateAggregate(quizId),
+      ]);
       this.logger.debug({
         event: 'bookmark_event_cache_invalidated',
         eventType,

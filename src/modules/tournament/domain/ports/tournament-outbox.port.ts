@@ -15,7 +15,7 @@ export interface TournamentOutboxPayload {
   rank?: number;
   totalParticipants?: number;
   prize?: string;
-  startedAt?: string;
+  startsAt?: string;
   timestamp: string;
   [key: string]: unknown;
 }

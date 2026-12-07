@@ -1,12 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { eq, sql } from 'drizzle-orm';
+
+import { and, eq, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { bookmarkCollections, bookmarkedQuizzes, quizzes } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { bookmarkCollections, bookmarkedQuizzes } from '@/core/database/schema';
 import type {
+  BookmarkCollectionRepositoryPort,
   BookmarkCollectionRow,
   BookmarkCollectionWithCountRow,
-  BookmarkCollectionRepositoryPort,
 } from '../../domain/ports/bookmark-collection-repository.port';
 
 @Injectable()
@@ -39,12 +44,16 @@ export class BookmarkCollectionRepository implements BookmarkCollectionRepositor
         description: bookmarkCollections.description,
         createdAt: bookmarkCollections.createdAt,
         updatedAt: bookmarkCollections.updatedAt,
-        quizCount: sql<number>`count(${bookmarkedQuizzes.bookmarkId})`.as('quiz_count'),
+        quizCount: sql<number>`count(${quizzes.quizId})::int`.as('quiz_count'),
       })
       .from(bookmarkCollections)
       .leftJoin(
         bookmarkedQuizzes,
         eq(bookmarkCollections.collectionId, bookmarkedQuizzes.collectionId),
+      )
+      .leftJoin(
+        quizzes,
+        and(eq(bookmarkedQuizzes.quizId, quizzes.quizId), notDeleted(quizzes.deletedAt)),
       )
       .where(eq(bookmarkCollections.userId, userId))
       .groupBy(bookmarkCollections.collectionId)
@@ -112,13 +121,21 @@ export class BookmarkCollectionRepository implements BookmarkCollectionRepositor
     return updated ?? null;
   }
 
-  async deleteCollection(collectionId: string): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      await tx.delete(bookmarkedQuizzes).where(eq(bookmarkedQuizzes.collectionId, collectionId));
+  async deleteCollection(collectionId: string): Promise<{ bookmarkId: string; quizId: string }[]> {
+    return this.db.transaction(async (tx) => {
+      const removed = await tx
+        .delete(bookmarkedQuizzes)
+        .where(eq(bookmarkedQuizzes.collectionId, collectionId))
+        .returning({
+          bookmarkId: bookmarkedQuizzes.bookmarkId,
+          quizId: bookmarkedQuizzes.quizId,
+        });
 
       await tx
         .delete(bookmarkCollections)
         .where(eq(bookmarkCollections.collectionId, collectionId));
+
+      return removed;
     });
   }
 }

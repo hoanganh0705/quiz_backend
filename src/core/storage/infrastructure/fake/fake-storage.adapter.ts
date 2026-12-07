@@ -64,6 +64,14 @@ export class FakeStorageAdapter implements StoragePort {
     });
   }
 
+  getObjectHeaderBytes(publicId: string, maxBytes = 16): Promise<Buffer | null> {
+    const asset = this.assets.get(publicId);
+    if (!asset) {
+      return Promise.resolve(null);
+    }
+    return Promise.resolve(asset.buffer.subarray(0, maxBytes));
+  }
+
   deriveUrl(publicId: string, _purpose: UploadPurpose): string {
     if (publicId.startsWith('http://') || publicId.startsWith('https://')) {
       return publicId;

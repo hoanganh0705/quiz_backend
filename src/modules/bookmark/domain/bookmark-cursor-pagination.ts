@@ -55,5 +55,7 @@ export const buildSafeSearchPattern = (raw: string): string => {
   return `%${escaped}%`;
 };
 
-export const SEARCH_MIN_LENGTH = 3;
-export const SEARCH_MAX_LENGTH = 64;
+export {
+  BOOKMARK_SEARCH_MIN_LENGTH as SEARCH_MIN_LENGTH,
+  BOOKMARK_SEARCH_MAX_LENGTH as SEARCH_MAX_LENGTH,
+} from '../bookmark.constants';

@@ -1,10 +1,14 @@
-import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+
 import { and, eq, gt } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { users } from '@/core/database/schema';
-import type { UserVerificationRow, UserVerificationStatusRow } from './user.types';
+
 import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { UserVerificationRow, UserVerificationStatusRow } from './user.types';
 
 @Injectable()
 export class EmailVerificationRepository {
@@ -21,10 +25,7 @@ export class EmailVerificationRepository {
         emailVerificationTokenHash: tokenHash,
         emailVerificationExpiresAt: expiresAtIso,
       })
-      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to save email verification token');
-      });
+      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)));
   }
 
   async findActiveVerificationStatusByEmail(
@@ -47,8 +48,6 @@ export class EmailVerificationRepository {
     tokenHash: string,
     nowIso: string,
   ): Promise<UserVerificationRow | null> {
-    // `isVerified = false` ensures token is one-time use: once verification succeeds,
-    // user becomes verified and subsequent reuse attempts cannot match this query.
     const [user] = await this.db
       .select({
         userId: users.userId,
@@ -77,9 +76,6 @@ export class EmailVerificationRepository {
         emailVerificationTokenHash: null,
         emailVerificationExpiresAt: null,
       })
-      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to mark email as verified');
-      });
+      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)));
   }
 }

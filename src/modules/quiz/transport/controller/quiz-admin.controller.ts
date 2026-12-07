@@ -1,28 +1,29 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, Patch } from '@nestjs/common';
 import {
-  ApiOkResponse,
+  ApiBadRequestResponse,
+  ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOperation,
   ApiTags,
   ApiUnauthorizedResponse,
-  ApiForbiddenResponse,
-  ApiNotFoundResponse,
-  ApiBadRequestResponse,
 } from '@nestjs/swagger';
 
-import { Permission } from '@/common/authorization/permissions';
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
+import { Permission } from '@/common/authorization/permissions';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { ParseUUIDOrSlugPipe } from '@/common/pipes/parse-uuid-or-slug.pipe';
-import type { ApiResponseEnvelope } from '@/common/responses/api-response';
+import { ApiOkResource } from '@/common/swagger/api-ok';
 
 import { QuizApplicationService } from '../../application/quiz.application.service';
-import { QuizPresenter } from '../presenters/quiz.presenter';
-import { QuizResponseDto } from '../../dto/response/quiz-response.dto';
 import { AdminUpdateQuizDto } from '../../dto/request/admin-update-quiz.dto';
+import { QuizResponseDto } from '../../dto/response/quiz-response.dto';
+import { QuizPresenter } from '../presenters/quiz.presenter';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 
 @ApiTags('admin-quizzes')
-@Controller({ path: 'admin/quizzes', version: '1' })
+@Controller('admin/quizzes')
 @Permissions(Permission.QUIZ_VERIFY)
 export class QuizAdminController {
   constructor(
@@ -38,7 +39,7 @@ export class QuizAdminController {
       'Allows admins to flip the `isFeatured` and `isHidden` flags without going through ' +
       'the regular creator-side update endpoint, which intentionally strips those fields.',
   })
-  @ApiOkResponse({ description: 'Quiz updated.', type: QuizResponseDto })
+  @ApiOkResource(QuizResponseDto, { description: 'Quiz updated.' })
   @ApiBadRequestResponse({ description: 'Invalid payload.' })
   @ApiUnauthorizedResponse({ description: 'Missing or invalid credentials.' })
   @ApiForbiddenResponse({ description: 'Caller lacks the QUIZ_VERIFY permission.' })

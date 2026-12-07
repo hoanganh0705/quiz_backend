@@ -35,23 +35,62 @@ export class CategoryFollowRepository implements CategoryFollowRepositoryPort {
   }): Promise<{ followId: string; userId: string; categoryId: string; createdAt: string }> {
     const { userId, categoryId, nowIso } = params;
 
-    const [upserted] = await this.db
+    const [existingActive] = await this.db
+      .select(FOLLOW_COLUMNS)
+      .from(categoryFollows)
+      .where(
+        and(
+          eq(categoryFollows.userId, userId),
+          eq(categoryFollows.categoryId, categoryId),
+          notDeleted(categoryFollows.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    if (existingActive) {
+      return existingActive;
+    }
+
+    // Restore a soft-deleted follow row if one exists so we reuse it instead of inserting a duplicate.
+    const [restored] = await this.db
+      .update(categoryFollows)
+      .set({ deletedAt: null, createdAt: nowIso })
+      .where(
+        and(
+          eq(categoryFollows.userId, userId),
+          eq(categoryFollows.categoryId, categoryId),
+          sql`${categoryFollows.deletedAt} IS NOT NULL`,
+        ),
+      )
+      .returning(FOLLOW_COLUMNS);
+
+    if (restored) {
+      return restored;
+    }
+
+    const [inserted] = await this.db
       .insert(categoryFollows)
       .values({ userId, categoryId, createdAt: nowIso })
-      .onConflictDoUpdate({
+      .onConflictDoNothing({
         target: [categoryFollows.userId, categoryFollows.categoryId],
-        set: { deletedAt: sql`NULL`, createdAt: nowIso },
+        where: sql`deleted_at IS NULL`,
       })
       .returning(FOLLOW_COLUMNS);
 
-    if (upserted) {
-      return upserted;
+    if (inserted) {
+      return inserted;
     }
 
     const [row] = await this.db
       .select(FOLLOW_COLUMNS)
       .from(categoryFollows)
-      .where(and(eq(categoryFollows.userId, userId), eq(categoryFollows.categoryId, categoryId)))
+      .where(
+        and(
+          eq(categoryFollows.userId, userId),
+          eq(categoryFollows.categoryId, categoryId),
+          notDeleted(categoryFollows.deletedAt),
+        ),
+      )
       .limit(1);
 
     return row;
@@ -70,25 +109,6 @@ export class CategoryFollowRepository implements CategoryFollowRepositoryPort {
           notDeleted(categoryFollows.deletedAt),
         ),
       );
-  }
-
-  async findActiveFollow(params: {
-    userId: string;
-    categoryId: string;
-  }): Promise<{ followId: string; userId: string; categoryId: string; createdAt: string } | null> {
-    const [row] = await this.db
-      .select(FOLLOW_COLUMNS)
-      .from(categoryFollows)
-      .where(
-        and(
-          eq(categoryFollows.userId, params.userId),
-          eq(categoryFollows.categoryId, params.categoryId),
-          notDeleted(categoryFollows.deletedAt),
-        ),
-      )
-      .limit(1);
-
-    return row ?? null;
   }
 
   async listFollowedCategories(params: {

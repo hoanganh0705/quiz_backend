@@ -1,33 +1,34 @@
 import {
   Controller,
   Get,
-  Post,
-  Param,
-  Query,
   HttpCode,
   HttpStatus,
+  Param,
   ParseUUIDPipe,
-  UseGuards,
+  Post,
+  Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+
+import { ACHIEVEMENT_THROTTLE_VALUES } from '@/core/config/achievement-throttle.config';
+
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
-import { JwtGuard } from '@/common/guards/jwt.guard';
-import { ApiForbidden, ApiAuth } from '@/common/swagger/swagger-decorators';
-import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
-import { ACHIEVEMENT_THROTTLE_VALUES } from '@/core/config/achievement-throttle.config';
+import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
+import { ApiAuth, ApiForbidden } from '@/common/swagger/swagger-decorators';
+
 import { AchievementApplicationService } from '../../application/achievement.application.service';
-import { AchievementPresenter } from '../presenters/achievement.presenter';
 import {
   AdminAchievementHistoryItemDto,
   ReevaluateUserResponseDto,
 } from '../../dto/response/achievement-admin-response.dto';
+import { AchievementPresenter } from '../presenters/achievement.presenter';
 
 @ApiTags('achievements')
 @Controller('admin/achievements')
-@UseGuards(JwtGuard)
 @ApiAuth()
 export class AchievementAdminController {
   constructor(
@@ -50,8 +51,14 @@ export class AchievementAdminController {
   })
   @ApiParam({ name: 'userId', format: 'uuid' })
   @ApiOkResource(ReevaluateUserResponseDto, { description: 'Re-evaluation completed' })
-  async reevaluateUser(@Param('userId', new ParseUUIDPipe({ version: '7' })) userId: string) {
-    const result = await this.achievementApplicationService.reevaluateUserForController(userId);
+  async reevaluateUser(
+    @Param('userId', new ParseUUIDPipe({ version: '7' })) userId: string,
+    @CurrentUser('sub') actorId: string,
+  ) {
+    const result = await this.achievementApplicationService.reevaluateUserForController(
+      userId,
+      actorId,
+    );
     return this.presenter.reevaluateUser(result);
   }
 

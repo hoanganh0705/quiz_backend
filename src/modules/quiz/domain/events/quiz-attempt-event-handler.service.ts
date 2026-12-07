@@ -1,22 +1,22 @@
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { QuizAnalyticsService } from '../analytics/quiz-analytics.service';
+
 import { ATTEMPT_DOMAIN_EVENT_BUS } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
-import type { AttemptDomainEventBusPort } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
 import { AttemptCompletedEvent } from '@/modules/attempt/domain/events/attempt-domain.events';
+
+import { QuizAnalyticsService } from '../analytics/quiz-analytics.service';
+
+import type { AttemptDomainEventBusPort } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
 
 /**
  * Bridges Attempt domain events into the Quiz domain.
  *
- * This handler subscribes to `AttemptCompletedEvent` published by the Attempt module
- * and triggers analytics refresh in the Quiz module. This inverts the dependency
- * compared to the previous design where `AttemptCommandService` directly injected
- * `AnalyticsEventHandler` from the Quiz module.
- *
- * Registered in `QuizModule.onModuleInit` via `QuizAttemptEventBootstrapService`.
+ * Subscribes to `AttemptCompletedEvent` published by the Attempt module
+ * and triggers analytics refresh in the Quiz module.
  */
 @Injectable()
-export class QuizAttemptEventHandler implements OnModuleInit {
+export class QuizAttemptEventHandler implements OnModuleInit, OnModuleDestroy {
   private unsubscribe: (() => void) | null = null;
 
   constructor(
@@ -33,6 +33,11 @@ export class QuizAttemptEventHandler implements OnModuleInit {
     this.logger.info({
       event: 'quiz_attempt_event_handler_subscribed',
     });
+  }
+
+  onModuleDestroy(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
   }
 
   private handleAttemptCompleted(event: unknown): void {

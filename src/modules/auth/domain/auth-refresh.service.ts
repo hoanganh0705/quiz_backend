@@ -1,16 +1,22 @@
+import { timingSafeEqual } from 'node:crypto';
+
 import { Inject, Injectable } from '@nestjs/common';
-import { timingSafeEqual } from 'crypto';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { RefreshTokenPayload, SessionRequestContext } from '../types/auth-context.types';
+
+import { SessionConfig } from '../config/session.config';
 import { toAuthIdentity } from '../types/auth-context.types';
-import type { RefreshTokenResult } from '../types/auth-result.types';
-import { TOKEN_PROVIDER, type TokenProvider } from './ports/token.provider';
-import { SessionService } from './session.service';
-import { SecurityService } from './security.service';
-import { type SessionRecord } from './ports/session-repository.port';
-import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
-import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+
 import { SessionContextMismatchError, TokenReuseDetectedError, UserNotFoundError } from './errors';
+import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
+import { TOKEN_PROVIDER, type TokenProvider } from './ports/token.provider';
+import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { SecurityService } from './security.service';
+import { SessionService } from './session.service';
+
+import type { RefreshTokenPayload, SessionRequestContext } from '../types/auth-context.types';
+import type { RefreshTokenResult } from '../types/auth-result.types';
+import type { SessionRecord } from './ports/session-repository.port';
 
 const REFRESH_TOKEN_REUSE_MESSAGE = 'Security action taken on your account. Please log in again.';
 
@@ -21,6 +27,7 @@ export class AuthRefreshService {
     private readonly tokenService: TokenProvider,
     private readonly sessionService: SessionService,
     private readonly securityService: SecurityService,
+    private readonly sessionConfig: SessionConfig,
     @Inject(CRYPTO_PROVIDER)
     private readonly cryptoService: CryptoProvider,
     @Inject(AUTH_USER_REPOSITORY_PORT)
@@ -60,6 +67,7 @@ export class AuthRefreshService {
       payload.jti,
       payload.sub,
       nowIso,
+      payload.iat,
     );
 
     if (sessionByJti) {
@@ -75,17 +83,23 @@ export class AuthRefreshService {
       throw new TokenReuseDetectedError('Session has been revoked. Please log in again.');
     }
 
-    const latestSession = await this.sessionService.findLatestActiveSessionByUserId(
-      payload.sub,
-      nowIso,
-    );
+    // Scope grace-window lookup strictly to the token's own sessionId when present
+    // so a stale token from Session A can never hijack Session B. Only legacy tokens
+    // minted before `sessionId` was embedded fall back to latest active session.
+    const candidateSession = payload.sessionId
+      ? await this.sessionService.findSessionByIdAndUserId(
+          payload.sessionId,
+          payload.sub,
+          payload.iat,
+        )
+      : await this.sessionService.findLatestActiveSessionByUserId(payload.sub, nowIso, payload.iat);
 
     const isGraceReuse =
-      latestSession &&
-      this.securityService.canUseRefreshReuseGraceWindow(latestSession, context, nowIso);
+      candidateSession !== null &&
+      this.securityService.canUseRefreshReuseGraceWindow(candidateSession, context, nowIso);
 
     if (isGraceReuse) {
-      return latestSession;
+      return candidateSession;
     }
 
     this.logger.warn({
@@ -158,20 +172,54 @@ export class AuthRefreshService {
     }
 
     const identity = toAuthIdentity(user);
-    const tokens = await this.tokenService.issueTokens(identity, existingSession.sessionId);
-
-    const isRememberMe =
-      (new Date(existingSession.expiresAt).getTime() -
-        new Date(existingSession.createdAt ?? existingSession.lastUsedAt).getTime()) >
-      2 * 24 * 60 * 60 * 1000;
-
-    await this.sessionService.rotateSession(
+    const isRememberMe = Boolean(existingSession.rememberMe);
+    const refreshTtlSeconds = this.sessionConfig.getRefreshTtlSeconds(isRememberMe);
+    const tokens = await this.tokenService.issueTokens(
+      identity,
       existingSession.sessionId,
+      refreshTtlSeconds,
+    );
+
+    let rotation = await this.sessionService.rotateSession(
+      existingSession.sessionId,
+      existingSession.jti,
       tokens,
       context,
       nowIso,
       isRememberMe,
     );
+
+    if (!rotation.rotated) {
+      if (rotation.reason === 'revoked_or_expired') {
+        throw new TokenReuseDetectedError('Session has been revoked. Please log in again.');
+      }
+
+      // Concurrent rotation won the advisory lock first: re-evaluate grace-window
+      // reuse against the freshly committed session state (bounded to 1 retry).
+      const isGraceAllowed = await this.securityService.handleGraceWindowReuse(
+        rotation.currentSession,
+        context,
+        nowIso,
+        payload,
+      );
+
+      if (!isGraceAllowed) {
+        return this.revokeAndReject(payload.sub);
+      }
+
+      rotation = await this.sessionService.rotateSession(
+        rotation.currentSession.sessionId,
+        rotation.currentSession.jti,
+        tokens,
+        context,
+        nowIso,
+        isRememberMe,
+      );
+
+      if (!rotation.rotated) {
+        return this.revokeAndReject(payload.sub);
+      }
+    }
 
     return {
       accessToken: tokens.accessToken,

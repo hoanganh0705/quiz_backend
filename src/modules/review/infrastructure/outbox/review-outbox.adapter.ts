@@ -1,13 +1,18 @@
+import { randomUUID } from 'node:crypto';
+
 import { Inject, Injectable } from '@nestjs/common';
+
 import { sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
-import {
-  type ReviewDeletedOutboxPayload,
-  type ReviewHelpfulChangedOutboxPayload,
-  type ReviewOutboxPort,
-  type ReviewSubmittedOutboxPayload,
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type {
+  ReviewDeletedOutboxPayload,
+  ReviewHelpfulChangedOutboxPayload,
+  ReviewOutboxPort,
+  ReviewSubmittedOutboxPayload,
 } from '../../domain/ports/review-outbox.port';
 
 @Injectable()
@@ -25,7 +30,7 @@ export class ReviewOutboxAdapter implements ReviewOutboxPort {
       .values({
         aggregateType: 'review',
         eventType: 'review.submitted',
-        payload: payload,
+        payload,
         createdAt: nowIso,
         idempotencyKey: `review:submitted:${payload.quizId}:${payload.reviewId}`,
       })
@@ -46,7 +51,7 @@ export class ReviewOutboxAdapter implements ReviewOutboxPort {
       .values({
         aggregateType: 'review',
         eventType: 'review.deleted',
-        payload: payload,
+        payload,
         createdAt: nowIso,
         idempotencyKey: `review:deleted:${payload.quizId}:${payload.reviewId}`,
       })
@@ -67,9 +72,9 @@ export class ReviewOutboxAdapter implements ReviewOutboxPort {
       .values({
         aggregateType: 'review',
         eventType: 'review.helpful_changed',
-        payload: payload,
+        payload,
         createdAt: nowIso,
-        idempotencyKey: `review:helpful_changed:${payload.quizId}:${payload.reviewId}:${payload.delta}`,
+        idempotencyKey: `review:helpful_changed:${payload.quizId}:${payload.reviewId}:${payload.delta}:${randomUUID()}`,
       })
       .onConflictDoNothing({
         target: outboxEvents.idempotencyKey,

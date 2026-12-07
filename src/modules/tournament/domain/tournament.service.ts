@@ -187,11 +187,7 @@ export class TournamentService {
       throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
     }
 
-    if (
-      tournament.status !== 'upcoming' &&
-      tournament.status !== 'registration' &&
-      tournament.status !== 'ongoing'
-    ) {
+    if (tournament.status !== 'registration' && tournament.status !== 'ongoing') {
       throw new TournamentTerminalStateError('Cannot update a tournament in a terminal status');
     }
 
@@ -280,9 +276,9 @@ export class TournamentService {
       throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
     }
 
-    if (tournament.status !== 'upcoming' && tournament.status !== 'registration') {
+    if (tournament.status !== 'registration') {
       throw new TournamentTerminalStateError(
-        'Cannot soft-delete a tournament outside of upcoming or registration status',
+        'Cannot soft-delete a tournament outside of registration status',
       );
     }
 
@@ -358,11 +354,29 @@ export class TournamentService {
   }> {
     const limit = query.limit ?? 20;
     const cursorValue = typeof query.cursor === 'string' ? query.cursor : undefined;
-    const cursor: TournamentCursorPayload | null = cursorValue
-      ? (JSON.parse(
-          Buffer.from(cursorValue, 'base64').toString('utf-8'),
-        ) as TournamentCursorPayload)
-      : null;
+    let cursor: TournamentCursorPayload | null = null;
+    if (cursorValue) {
+      try {
+        const parsed: unknown = JSON.parse(Buffer.from(cursorValue, 'base64').toString('utf-8'));
+        if (
+          typeof parsed !== 'object' ||
+          parsed === null ||
+          typeof (parsed as Record<string, unknown>)['createdAt'] !== 'string' ||
+          typeof (parsed as Record<string, unknown>)['tournamentId'] !== 'string'
+        ) {
+          throw new TournamentValidationError('Invalid cursor payload');
+        }
+        cursor = {
+          createdAt: (parsed as Record<string, unknown>)['createdAt'] as string,
+          tournamentId: (parsed as Record<string, unknown>)['tournamentId'] as string,
+        };
+      } catch (err) {
+        if (err instanceof TournamentValidationError) {
+          throw err;
+        }
+        throw new TournamentValidationError('Malformed pagination cursor');
+      }
+    }
 
     const rows = await this.tournamentRepository.listTournaments({
       limit,
@@ -533,16 +547,22 @@ export class TournamentService {
   async createTournamentRound(
     tournamentId: string,
     payload: CreateTournamentRoundDto,
+    user: JwtPayload,
   ): Promise<TournamentRoundRow> {
     const nowIso = new Date().toISOString();
 
     const tournament = await this.getActiveTournamentOrThrow(tournamentId);
 
     if (
-      tournament.status === 'ongoing' ||
-      tournament.status === 'finished' ||
-      tournament.status === 'cancelled'
+      !TournamentAuthorizationPolicy.canEdit(
+        { sub: user.sub, role: user.role },
+        tournamentToPolicyTarget(tournament),
+      )
     ) {
+      throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
+    }
+
+    if (tournament.status !== 'registration') {
       throw new TournamentValidationError(
         'Cannot add rounds to a tournament that is ongoing, finished, or cancelled',
       );
@@ -560,18 +580,45 @@ export class TournamentService {
       }
     }
 
-    const round = await this.tournamentRepository.createRound({
-      tournamentId,
-      name: payload.name.trim(),
-      description: payload.description?.trim() ?? null,
-      quizVersionId: payload.quizVersionId,
-      startAt: payload.startAt ?? null,
-      endAt: payload.endAt ?? null,
-      durationMs: payload.durationMs ?? null,
-      isElimination: payload.isElimination ?? false,
-      participantLimit: payload.participantLimit ?? null,
-      nowIso,
-    });
+    if (
+      payload.startAt !== undefined &&
+      payload.startAt !== null &&
+      payload.endAt !== undefined &&
+      payload.endAt !== null
+    ) {
+      if (new Date(payload.endAt) <= new Date(payload.startAt)) {
+        throw new TournamentValidationError('Round endAt must be strictly after startAt');
+      }
+    }
+
+    let round: TournamentRoundRow;
+    try {
+      round = await this.tournamentRepository.createRound({
+        tournamentId,
+        name: payload.name.trim(),
+        description: payload.description?.trim() ?? null,
+        quizVersionId: payload.quizVersionId,
+        startAt: payload.startAt ?? null,
+        endAt: payload.endAt ?? null,
+        durationMs: payload.durationMs ?? null,
+        isElimination: payload.isElimination ?? false,
+        participantLimit: payload.participantLimit ?? null,
+        nowIso,
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'QUIZ_VERSION_NOT_FOUND') {
+        throw new TournamentValidationError('Specified quizVersionId does not exist');
+      }
+      if (error instanceof Error && error.message === 'TOURNAMENT_NOT_FOUND') {
+        throw new TournamentNotFoundError(TOURNAMENT_NOT_FOUND_MESSAGE);
+      }
+      if (error instanceof Error && error.message === 'TOURNAMENT_NOT_IN_REGISTRATION') {
+        throw new TournamentValidationError(
+          'Cannot add rounds to a tournament that is ongoing, finished, or cancelled',
+        );
+      }
+      throw error;
+    }
 
     this.logger.info({
       event: 'tournament_round_created',
@@ -699,13 +746,16 @@ export class TournamentService {
 
         registeredParticipant = result.participant;
 
-        if (!result.inserted) {
-          wasReactivated = result.reactivated;
-          // Don't throw here — return the participant and let the outer code decide
+        if (!result.inserted && !result.reactivated) {
+          // Already active — duplicate registration attempt.
           return;
         }
 
-        isNewRegistration = true;
+        if (result.reactivated) {
+          wasReactivated = true;
+        } else {
+          isNewRegistration = true;
+        }
 
         const categoryTitle = tournament.categoryId
           ? ((await this.categoryRepository.findById(tournament.categoryId))?.name ?? null)
@@ -722,7 +772,9 @@ export class TournamentService {
               categoryTitle,
               timestamp: nowIso,
             },
-            idempotencyKey: `tournament:joined:${tournamentId}:${user.sub}`,
+            idempotencyKey: wasReactivated
+              ? `tournament:joined:${tournamentId}:${user.sub}:${nowIso}`
+              : `tournament:joined:${tournamentId}:${user.sub}`,
             correlationId: getCorrelationId(),
           },
           tx,
@@ -755,6 +807,12 @@ export class TournamentService {
 
       return registeredParticipant!;
     } catch (error) {
+      if (error instanceof Error && error.message === 'TOURNAMENT_NOT_FOUND') {
+        throw new TournamentNotFoundError(TOURNAMENT_NOT_FOUND_MESSAGE);
+      }
+      if (error instanceof Error && error.message === 'TOURNAMENT_REGISTRATION_CLOSED') {
+        throw new TournamentRegistrationClosedError(TOURNAMENT_REGISTRATION_CLOSED_MESSAGE);
+      }
       if (error instanceof Error && error.message === 'TOURNAMENT_FULL') {
         throw new TournamentFullError(TOURNAMENT_FULL_MESSAGE);
       }
@@ -782,6 +840,7 @@ export class TournamentService {
         tournamentId,
         userId: user.sub,
         nowIso,
+        allowedStatuses: ['registration'],
         tx,
       });
 
@@ -829,50 +888,59 @@ export class TournamentService {
       throw new TournamentWithdrawClosedError(TOURNAMENT_WITHDRAW_CLOSED_MESSAGE);
     }
 
-    const withdrawn = await this.db.transaction(async (tx) => {
-      const withdrawnRow = await this.tournamentRepository.atomicWithdraw({
-        tournamentId: command.tournamentId,
-        userId: command.userId,
-        nowIso,
-        tx,
-      });
+    let withdrawn: TournamentParticipantRow;
+    try {
+      withdrawn = await this.db.transaction(async (tx) => {
+        const withdrawnRow = await this.tournamentRepository.atomicWithdraw({
+          tournamentId: command.tournamentId,
+          userId: command.userId,
+          nowIso,
+          allowedStatuses: ['ongoing'],
+          tx,
+        });
 
-      if (!withdrawnRow) {
-        const existing = await this.tournamentRepository.getParticipantByUserAndTournament(
-          command.userId,
-          command.tournamentId,
-        );
+        if (!withdrawnRow) {
+          const existing = await this.tournamentRepository.getParticipantByUserAndTournament(
+            command.userId,
+            command.tournamentId,
+          );
 
-        if (!existing) {
+          if (!existing) {
+            throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
+          }
+          if (existing.status === 'withdrawn') {
+            throw new TournamentAlreadyWithdrawnError(TOURNAMENT_ALREADY_WITHDRAWN_MESSAGE);
+          }
+          if (existing.status === 'completed') {
+            throw new TournamentWithdrawClosedError(TOURNAMENT_WITHDRAW_CLOSED_MESSAGE);
+          }
           throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
         }
-        if (existing.status === 'withdrawn') {
-          throw new TournamentAlreadyWithdrawnError(TOURNAMENT_ALREADY_WITHDRAWN_MESSAGE);
-        }
-        if (existing.status === 'completed') {
-          throw new TournamentWithdrawClosedError(TOURNAMENT_WITHDRAW_CLOSED_MESSAGE);
-        }
-        throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
-      }
 
-      await this.tournamentOutbox.scheduleTournamentEvent(
-        {
-          eventType: 'tournament.participant.withdrawn',
-          payload: {
+        await this.tournamentOutbox.scheduleTournamentEvent(
+          {
             eventType: 'tournament.participant.withdrawn',
-            tournamentId: command.tournamentId,
-            userId: command.userId,
-            timestamp: nowIso,
+            payload: {
+              eventType: 'tournament.participant.withdrawn',
+              tournamentId: command.tournamentId,
+              userId: command.userId,
+              timestamp: nowIso,
+            },
+            idempotencyKey: `tournament:withdrawn:${command.tournamentId}:${command.userId}`,
+            correlationId: getCorrelationId(),
           },
-          idempotencyKey: `tournament:withdrawn:${command.tournamentId}:${command.userId}`,
-          correlationId: getCorrelationId(),
-        },
-        tx,
-        nowIso,
-      );
+          tx,
+          nowIso,
+        );
 
-      return withdrawnRow;
-    });
+        return withdrawnRow;
+      });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'TOURNAMENT_WITHDRAW_CLOSED') {
+        throw new TournamentWithdrawClosedError(TOURNAMENT_WITHDRAW_CLOSED_MESSAGE);
+      }
+      throw error;
+    }
 
     this.logger.info({
       event: 'tournament_participant_withdrawn',
@@ -904,7 +972,10 @@ export class TournamentService {
   ): Promise<{ attemptId: string; quizVersionId: string; participantId: string }> {
     const nowIso = new Date().toISOString();
 
-    await this.getActiveTournamentOrThrow(tournamentId);
+    const tournament = await this.getActiveTournamentOrThrow(tournamentId);
+    if (tournament.status !== 'ongoing') {
+      throw new TournamentRoundNotOpenError(TOURNAMENT_ROUND_NOT_OPEN_MESSAGE);
+    }
 
     const round = await this.tournamentRepository.getRoundById(roundId);
     if (!round) {
@@ -932,19 +1003,32 @@ export class TournamentService {
       throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
     }
 
-    const result = await this.tournamentRepository.startRoundAttemptTx({
-      roundId,
-      participantId: participant.participantId,
-      userId: user.sub,
-      quizVersionId: roundDetail.quizVersionId,
-      tournamentId,
-      nowIso,
-    });
+    try {
+      const result = await this.tournamentRepository.startRoundAttemptTx({
+        roundId,
+        participantId: participant.participantId,
+        userId: user.sub,
+        quizVersionId: roundDetail.quizVersionId,
+        tournamentId,
+        nowIso,
+      });
 
-    return {
-      attemptId: result.attemptId,
-      quizVersionId: roundDetail.quizVersionId,
-      participantId: participant.participantId,
-    };
+      return {
+        attemptId: result.attemptId,
+        quizVersionId: roundDetail.quizVersionId,
+        participantId: participant.participantId,
+      };
+    } catch (error) {
+      if (error instanceof Error && error.message === 'TOURNAMENT_ROUND_NOT_OPEN') {
+        throw new TournamentRoundNotOpenError(TOURNAMENT_ROUND_NOT_OPEN_MESSAGE);
+      }
+      if (error instanceof Error && error.message === 'TOURNAMENT_FULL') {
+        throw new TournamentFullError(TOURNAMENT_FULL_MESSAGE);
+      }
+      if (error instanceof Error && error.message === 'TOURNAMENT_FORBIDDEN') {
+        throw new TournamentForbiddenError(TOURNAMENT_FORBIDDEN_MESSAGE);
+      }
+      throw error;
+    }
   }
 }

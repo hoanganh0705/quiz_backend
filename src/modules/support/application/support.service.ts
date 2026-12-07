@@ -1,6 +1,16 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { supportConfig } from '@/core/config';
+import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { supportTickets } from '@/core/database/schema';
+
 import { generateUuidV7 } from '@/common/utils/id-generator';
-import {
+
+import type { SupportConfig } from '@/core/config';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type {
   ContactFormDto,
   ContactFormResponseDto,
   FaqCategoryDto,
@@ -328,11 +338,23 @@ const ARTICLES_DATA: SupportArticleDto[] = [
 
 @Injectable()
 export class SupportService {
+  constructor(
+    @Optional()
+    @Inject(DRIZZLE)
+    private readonly db?: DrizzleDB,
+    @Optional()
+    @Inject(supportConfig.KEY)
+    private readonly config?: SupportConfig,
+    @Optional()
+    @InjectPinoLogger(SupportService.name)
+    private readonly logger?: PinoLogger,
+  ) {}
+
   getInfo(): SupportInfoDto {
     return {
-      email: process.env.SUPPORT_EMAIL ?? 'support@quizhub.com',
-      responseSla: process.env.SUPPORT_RESPONSE_SLA ?? 'Under 4 hours',
-      businessHours: process.env.SUPPORT_BUSINESS_HOURS ?? 'Monday – Friday, 9am – 6pm EST',
+      email: this.config?.email ?? 'support@quizhub.com',
+      responseSla: this.config?.responseSla ?? 'Under 4 hours',
+      businessHours: this.config?.businessHours ?? 'Monday – Friday, 9am – 6pm EST',
       securityNotice: 'We will never ask for your password or secret keys.',
     };
   }
@@ -353,8 +375,32 @@ export class SupportService {
     return article;
   }
 
-  submitContact(dto: ContactFormDto): ContactFormResponseDto {
+  async submitContact(dto: ContactFormDto): Promise<ContactFormResponseDto> {
     const ticketId = generateUuidV7();
+    const nowIso = new Date().toISOString();
+
+    if (this.db) {
+      await this.db.insert(supportTickets).values({
+        ticketId,
+        name: dto.name.trim(),
+        email: dto.email.trim().toLowerCase(),
+        subject: dto.subject.trim(),
+        category: dto.category,
+        message: dto.message.trim(),
+        attachmentUrl: dto.attachmentUrl ?? null,
+        status: 'open',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      });
+    }
+
+    this.logger?.info({
+      event: 'support_ticket_created',
+      ticketId,
+      category: dto.category,
+      hasAttachment: Boolean(dto.attachmentUrl),
+    });
+
     return {
       message: `Thank you for contacting QuizHub support, ${dto.name}. Your ticket has been received and our team will follow up via ${dto.email} shortly.`,
       ticketId,

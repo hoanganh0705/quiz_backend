@@ -54,12 +54,13 @@ export class AttemptDomainEventBus
   }
 
   subscribe(handler: AttemptEventHandler): () => void {
-    const retryHandler: RetryableHandler<unknown> = (event) => {
+    const retryHandler: RetryableHandler<unknown> = async (event) => {
       try {
-        handler(event);
+        await handler(event);
       } catch (error) {
         this.logger.error({
           event: 'attempt_event_handler_error',
+          err: error,
           error: error instanceof Error ? error.message : String(error),
         });
         throw error;

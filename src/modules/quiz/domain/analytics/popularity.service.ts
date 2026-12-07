@@ -1,39 +1,52 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  METRICS_REPOSITORY_PORT,
-  type MetricsRepositoryPort,
-} from './ports/metrics-repository.port';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { quizStats } from '@/core/database/schema';
-import { sql } from 'drizzle-orm';
+
+import { METRICS_REPOSITORY_PORT } from './ports/metrics-repository.port';
+import { QUIZ_ANALYTICS_REPOSITORY_PORT } from './ports/quiz-analytics.repository-port';
+
+import type { MetricsRepositoryPort } from './ports/metrics-repository.port';
+import type { QuizAnalyticsRepositoryPort } from './ports/quiz-analytics.repository-port';
+
+const ATTEMPTS_WEIGHT = 0.5;
+const BOOKMARKS_WEIGHT = 0.3;
+const RATINGS_WEIGHT = 0.2;
+const POPULARITY_SCALE = 10_000;
+
+export function computePopularityScore(
+  totalAttempts: number,
+  bookmarkCount: number,
+  ratingCount: number,
+  maxAttempts: number,
+  maxBookmarks: number,
+  maxRatings: number,
+): number {
+  const normalizedAttempts = maxAttempts > 0 ? totalAttempts / maxAttempts : 0;
+  const normalizedBookmarks = maxBookmarks > 0 ? bookmarkCount / maxBookmarks : 0;
+  const normalizedRatings = maxRatings > 0 ? ratingCount / maxRatings : 0;
+
+  const score =
+    ATTEMPTS_WEIGHT * Math.min(normalizedAttempts, 1) +
+    BOOKMARKS_WEIGHT * Math.min(normalizedBookmarks, 1) +
+    RATINGS_WEIGHT * Math.min(normalizedRatings, 1);
+
+  return score * POPULARITY_SCALE;
+}
 
 @Injectable()
 export class PopularityService {
   constructor(
     @Inject(METRICS_REPOSITORY_PORT)
     private readonly metricsRepository: MetricsRepositoryPort,
-    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Inject(QUIZ_ANALYTICS_REPOSITORY_PORT)
+    private readonly analyticsRepository: QuizAnalyticsRepositoryPort,
     @InjectPinoLogger(PopularityService.name)
     private readonly logger: PinoLogger,
   ) {}
 
   async calculatePopularityScore(quizId: string): Promise<number> {
-    const stats = await this.db
-      .select({
-        maxAttempts: sql<number>`MAX(${quizStats.totalAttempts})::int`,
-        maxBookmarks: sql<number>`MAX(${quizStats.bookmarkCount})::int`,
-        maxRatings: sql<number>`MAX(${quizStats.ratingCount})::int`,
-      })
-      .from(quizStats)
-      .where(
-        sql`${quizStats.totalAttempts} > 0 OR ${quizStats.bookmarkCount} > 0 OR ${quizStats.ratingCount} > 0`,
-      );
-
-    const maxAttempts = Number(stats[0]?.maxAttempts ?? 0);
-    const maxBookmarks = Number(stats[0]?.maxBookmarks ?? 0);
-    const maxRatings = Number(stats[0]?.maxRatings ?? 0);
+    const { maxAttempts, maxBookmarks, maxRatings } =
+      await this.analyticsRepository.getMaxPopularityMetrics();
 
     return this.metricsRepository.calculatePopularityScore(
       quizId,
@@ -45,28 +58,43 @@ export class PopularityService {
 
   async refreshPopularityScores(quizIds: string[]): Promise<Map<string, number>> {
     const scores = new Map<string, number>();
+    const stats = await this.analyticsRepository.getPopularityInputs();
 
-    const stats = await this.db
-      .select({
-        quizId: quizStats.quizId,
-        totalAttempts: quizStats.totalAttempts,
-        bookmarkCount: quizStats.bookmarkCount,
-        ratingCount: quizStats.ratingCount,
-      })
-      .from(quizStats);
+    let maxAttempts = 1;
+    let maxBookmarks = 1;
+    let maxRatings = 1;
+    const statsByQuizId = new Map<
+      string,
+      { totalAttempts: number; bookmarkCount: number; ratingCount: number }
+    >();
 
-    const maxAttempts = Math.max(...stats.map((s) => Number(s.totalAttempts)), 1);
-    const maxBookmarks = Math.max(...stats.map((s) => Number(s.bookmarkCount)), 1);
-    const maxRatings = Math.max(...stats.map((s) => Number(s.ratingCount)), 1);
+    for (const s of stats) {
+      const attempts = Number(s.totalAttempts);
+      const bookmarks = Number(s.bookmarkCount);
+      const ratings = Number(s.ratingCount);
+      if (attempts > maxAttempts) maxAttempts = attempts;
+      if (bookmarks > maxBookmarks) maxBookmarks = bookmarks;
+      if (ratings > maxRatings) maxRatings = ratings;
+      statsByQuizId.set(s.quizId, {
+        totalAttempts: attempts,
+        bookmarkCount: bookmarks,
+        ratingCount: ratings,
+      });
+    }
 
     for (const quizId of quizIds) {
       try {
-        const score = await this.metricsRepository.calculatePopularityScore(
-          quizId,
-          maxAttempts,
-          maxBookmarks,
-          maxRatings,
-        );
+        const entry = statsByQuizId.get(quizId);
+        const score = entry
+          ? computePopularityScore(
+              entry.totalAttempts,
+              entry.bookmarkCount,
+              entry.ratingCount,
+              maxAttempts,
+              maxBookmarks,
+              maxRatings,
+            )
+          : 0;
         scores.set(quizId, score);
       } catch (error) {
         this.logger.error({

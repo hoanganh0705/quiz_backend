@@ -7,33 +7,36 @@
  * does not reach into Notification internals.
  */
 
-import { Inject, Injectable, OnModuleInit, OnModuleDestroy, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { DEFAULT_RANK_IMPROVEMENT_THRESHOLD } from '@/modules/notification/domain/notification-preference-category';
 import {
-  RANKING_DOMAIN_EVENT_BUS,
-  type RankingDomainEventBusPort,
-  type PublishedRankingDomainEvent,
-} from '../../domain/ports/ranking-event-bus.port';
-import {
-  RANK_NOTIFICATION_PORT,
-  type RankNotificationPort,
-  NOTIFICATION_REPOSITORY_PORT,
   NOTIFICATION_PREFERENCES_REPOSITORY_PORT,
-  type NotificationRepositoryPort,
-  type NotificationPreferencesRepositoryPort,
+  RANK_NOTIFICATION_PORT,
 } from '@/modules/notification/domain/ports';
+
+import { RANKING_DOMAIN_EVENT_BUS } from '../../domain/ports/ranking-event-bus.port';
+
+import type {
+  NotificationPreferencesRepositoryPort,
+  RankNotificationPort,
+} from '@/modules/notification/domain/ports';
+import type {
+  PublishedRankingDomainEvent,
+  RankingDomainEventBusPort,
+} from '../../domain/ports/ranking-event-bus.port';
 
 @Injectable()
 export class RankingNotificationListenerAdapter implements OnModuleInit, OnModuleDestroy {
   private unsubscribe: (() => void) | null = null;
 
   constructor(
-    @Inject(forwardRef(() => RANK_NOTIFICATION_PORT))
+    @Inject(RANK_NOTIFICATION_PORT)
     private readonly rankNotifications: RankNotificationPort,
     @Inject(RANKING_DOMAIN_EVENT_BUS)
     private readonly eventBus: RankingDomainEventBusPort,
-    @Inject(NOTIFICATION_REPOSITORY_PORT)
-    private readonly notificationRepository: NotificationRepositoryPort,
     @Inject(NOTIFICATION_PREFERENCES_REPOSITORY_PORT)
     private readonly preferencesRepository: NotificationPreferencesRepositoryPort,
     @InjectPinoLogger(RankingNotificationListenerAdapter.name)
@@ -50,7 +53,13 @@ export class RankingNotificationListenerAdapter implements OnModuleInit, OnModul
 
   private subscribe(): void {
     this.unsubscribe = this.eventBus.subscribe((event) => {
-      void this.handleEvent(event);
+      void this.handleEvent(event).catch((error: unknown) => {
+        this.logger.error({
+          event: 'ranking_notification_listener_error',
+          eventType: event.eventType,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
     });
 
     this.logger.info({
@@ -76,13 +85,14 @@ export class RankingNotificationListenerAdapter implements OnModuleInit, OnModul
     if (event.previousRank === null) return;
 
     const improvement = event.previousRank - event.newRank;
+    if (improvement <= 0) return;
 
-    const prefsMap = await this.preferencesRepository.getManyPreferences([event.userId]);
-    const prefs = prefsMap.get(event.userId);
-    const threshold = prefs?.rankImprovementThreshold ?? 5;
+    try {
+      const prefsMap = await this.preferencesRepository.getManyPreferences([event.userId]);
+      const prefs = prefsMap.get(event.userId);
+      const threshold = prefs?.rankImprovementThreshold ?? DEFAULT_RANK_IMPROVEMENT_THRESHOLD;
 
-    if (improvement >= threshold) {
-      try {
+      if (improvement >= threshold) {
         await this.rankNotifications.notifyRankImprovement({
           userId: event.userId,
           previousRank: event.previousRank,
@@ -90,13 +100,13 @@ export class RankingNotificationListenerAdapter implements OnModuleInit, OnModul
           period: event.period,
           improvement,
         });
-      } catch (error) {
-        this.logger.error({
-          event: 'rank_improvement_notification_failed',
-          userId: event.userId,
-          error: error instanceof Error ? error.message : 'Unknown error',
-        });
       }
+    } catch (error) {
+      this.logger.error({
+        event: 'rank_improvement_notification_failed',
+        userId: event.userId,
+        error: error instanceof Error ? error.message : 'Unknown error',
+      });
     }
   }
 

@@ -4,6 +4,8 @@ export {
   ReviewSubmittedEvent,
   type ReviewDeletedPayload,
   ReviewDeletedEvent,
+  type ReviewHelpfulChangedPayload,
+  ReviewHelpfulChangedEvent,
 } from './review-domain.events';
 
 export {

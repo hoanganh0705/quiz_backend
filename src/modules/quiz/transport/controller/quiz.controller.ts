@@ -4,47 +4,49 @@ import {
   Delete,
   Get,
   Param,
-  ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
-  DefaultValuePipe,
 } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
 import {
-  ApiTags,
-  ApiQuery,
-  ApiOperation,
   ApiBadRequestResponse,
   ApiConflictResponse,
+  ApiExtraModels,
   ApiForbiddenResponse,
   ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
+  ApiOperation,
+  ApiQuery,
+  ApiTags,
   ApiUnauthorizedResponse,
   ApiUnprocessableEntityResponse,
-  ApiExtraModels,
 } from '@nestjs/swagger';
-import { Permission } from '@/common/authorization/permissions';
-import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Throttle } from '@nestjs/throttler';
+
+import { QUIZ_THROTTLE_VALUES } from '@/core/config';
+
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
+import { hasPermission, Permission } from '@/common/authorization/permissions';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
+import { isUuid, ParseUUIDOrSlugPipe } from '@/common/pipes/parse-uuid-or-slug.pipe';
 import {
+  ApiCreatedResource,
   ApiOkResource,
   ApiOkResourceArray,
   ApiOkResourceList,
-  ApiCreatedResource,
 } from '@/common/swagger/api-ok';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { ParseUUIDOrSlugPipe, isUuid } from '@/common/pipes/parse-uuid-or-slug.pipe';
-import { QuizApplicationService } from '../../application/quiz.application.service';
-import { QuizVersionApplicationService } from '../../application/quiz-version.application.service';
+
 import { QuizQuestionApplicationService } from '../../application/quiz-question.application.service';
+import { QuizVersionApplicationService } from '../../application/quiz-version.application.service';
+import { QuizApplicationService } from '../../application/quiz.application.service';
 import { CreateQuizDto } from '../../dto/request/create-quiz.dto';
+import { TrendingPopularQuizzesQueryDto } from '../../dto/request/trending-popular-quizzes-query.dto';
 import { QuizResponseDto } from '../../dto/response/quiz-response.dto';
-import { QuizPreviewResponseDto } from '../../dto/response/quiz-preview-response.dto';
-import { QuizStatsHistoryResponseDto } from '../../dto/response/quiz-stats-history-response.dto';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { QuizAggregateResponseDto } from '../../dto/response/quiz-aggregate-response.dto';
-import { QuizStatsHistoryQueryDto } from '../../dto/request/quiz-stats-history-query.dto';
 import { QuizListItemDto } from '../../dto/response/quiz-list-item.dto';
 import {
   CreatorQuizAnalyticsDto,
@@ -52,8 +54,6 @@ import {
   TrendingQuizItemDto,
 } from '../../dto/response/quiz-analytics.dto';
 import { BulkQuizQuestionsResponseDto } from '../../dto/response/bulk-quiz-questions-response.dto';
-import { QuizStatsResponseDto } from '../../dto/response/quiz-stats-response.dto';
-import { FeaturedQuizzesQueryDto } from '../../dto/request/featured-quizzes-query.dto';
 import { RelatedQuizzesQueryDto } from '../../dto/request/related-quizzes-query.dto';
 import { ListQuizzesQueryDto } from '../../dto/request/list-quizzes-query.dto';
 import { UpdateQuizDto } from '@/modules/quiz/dto/request/update-quiz.dto';
@@ -84,9 +84,6 @@ import {
   quizByIdBadRequestExample,
   quizByIdNotFoundExample,
   quizByIdInternalErrorExample,
-  quizStatsBadRequestExample,
-  quizStatsNotFoundExample,
-  quizStatsInternalErrorExample,
   relatedQuizzesBadRequestExample,
   relatedQuizzesNotFoundExample,
   relatedQuizzesInternalErrorExample,
@@ -94,8 +91,6 @@ import {
   trendingInternalErrorExample,
   popularBadRequestExample,
   popularInternalErrorExample,
-  featuredBadRequestExample,
-  featuredInternalErrorExample,
   listQuizzesBadRequestExample,
   listQuizzesInternalErrorExample,
   meQuizzesInternalErrorExample,
@@ -215,31 +210,20 @@ export class QuizController {
     example: listQuizzesBadRequestExample,
   })
   @ApiInternalServerErrorResponse({ example: listQuizzesInternalErrorExample })
-  async listQuizzes(@Query() query: ListQuizzesQueryDto) {
+  async listQuizzes(@Query() query: ListQuizzesQueryDto, @CurrentUser() user?: JwtPayload) {
     // SECURITY: the `isHidden` filter is admin-only. Strip it from the
     // DTO copy forwarded to the service unless the caller has the
     // QUIZ_VERIFY permission (granted to admin and moderator roles).
-    // Without this gate, any unauthenticated caller could pass
-    // `?isHidden=true` and receive every hidden quiz — bypassing the
-    // `isHidden = false` default in `QuizRepository.listQuizzes`.
-    const safeQuery = this.userCanSeeHiddenQuizzes() ? query : { ...query, isHidden: undefined };
+    const safeQuery = this.userCanSeeHiddenQuizzes(user)
+      ? query
+      : { ...query, isHidden: undefined };
 
     const result = await this.quizApplicationService.listQuizzes(safeQuery);
     return this.presenter.listQuizzes(result);
   }
 
-  /**
-   * Whether the current request's user is allowed to override the
-   * `isHidden = false` default on the public list endpoint. Defaults
-   * to `false` (public, `@Public()`-decorated endpoint — no user is
-   * attached to the request, so no override is allowed).
-   *
-   * If the global `@Public()` decorator is ever relaxed for this
-   * endpoint, this method should switch to checking the caller's
-   * `user` parameter for the `QUIZ_VERIFY` permission instead.
-   */
-  private userCanSeeHiddenQuizzes(): boolean {
-    return false;
+  private userCanSeeHiddenQuizzes(user?: JwtPayload): boolean {
+    return Boolean(user && hasPermission(user.role, Permission.QUIZ_VERIFY));
   }
 
   @Get('me')
@@ -285,25 +269,13 @@ export class QuizController {
   @Public()
   @ApiOperation({ summary: 'List trending quizzes' })
   @ApiOkResourceArray(TrendingQuizItemDto, { description: 'Trending quizzes returned' })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    description: 'Maximum number of trending quizzes to return (1–100)',
-    schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
-  })
-  @ApiQuery({
-    name: 'categoryId',
-    required: false,
-    description: 'Filter by category UUID',
-    schema: { type: 'string', format: 'uuid' },
-  })
   @ApiBadRequestResponse({ example: trendingBadRequestExample })
   @ApiInternalServerErrorResponse({ example: trendingInternalErrorExample })
-  async getTrendingQuizzes(
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
-    @Query('categoryId') categoryId?: string,
-  ) {
-    const result = await this.quizApplicationService.getTrendingQuizzes(limit, categoryId);
+  async getTrendingQuizzes(@Query() query: TrendingPopularQuizzesQueryDto) {
+    const result = await this.quizApplicationService.getTrendingQuizzes(
+      query.limit ?? 10,
+      query.categoryId,
+    );
     return this.presenter.getTrendingQuizzes(result);
   }
 
@@ -311,25 +283,13 @@ export class QuizController {
   @Public()
   @ApiOperation({ summary: 'List popular quizzes' })
   @ApiOkResourceArray(PopularQuizItemDto, { description: 'Popular quizzes returned' })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    description: 'Maximum number of popular quizzes to return (1–100)',
-    schema: { type: 'integer', minimum: 1, maximum: 100, default: 10 },
-  })
-  @ApiQuery({
-    name: 'categoryId',
-    required: false,
-    description: 'Filter by category UUID',
-    schema: { type: 'string', format: 'uuid' },
-  })
   @ApiBadRequestResponse({ example: popularBadRequestExample })
   @ApiInternalServerErrorResponse({ example: popularInternalErrorExample })
-  async getPopularQuizzes(
-    @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
-    @Query('categoryId') categoryId?: string,
-  ) {
-    const result = await this.quizApplicationService.getPopularQuizzes(limit, categoryId);
+  async getPopularQuizzes(@Query() query: TrendingPopularQuizzesQueryDto) {
+    const result = await this.quizApplicationService.getPopularQuizzes(
+      query.limit ?? 10,
+      query.categoryId,
+    );
     return this.presenter.getPopularQuizzes(result);
   }
 
@@ -463,7 +423,7 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: updateQuizUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: updateQuizInternalErrorExample })
   async updateQuiz(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: UpdateQuizDto,
   ) {
@@ -490,7 +450,7 @@ export class QuizController {
   })
   @ApiInternalServerErrorResponse({ example: deleteQuizInternalErrorExample })
   async deleteQuiz(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
     @CurrentUser() user: JwtPayload,
   ) {
     const result = await this.quizApplicationService.deleteQuiz(quizId, user);
@@ -520,7 +480,7 @@ export class QuizController {
   })
   @ApiInternalServerErrorResponse({ example: createQuizVersionInternalErrorExample })
   async createQuizVersion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: CreateQuizVersionDto,
   ) {
@@ -551,7 +511,7 @@ export class QuizController {
   })
   @ApiInternalServerErrorResponse({ example: listQuizVersionsInternalErrorExample })
   async listQuizVersions(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
     @CurrentUser() user: JwtPayload,
     @Query() query: ListQuizVersionsQueryDto,
   ) {
@@ -579,8 +539,8 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: getQuizVersionDetailUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: getQuizVersionDetailInternalErrorExample })
   async getQuizVersionDetail(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
     const result = await this.quizVersionApplicationService.getQuizVersionDetail(
@@ -614,8 +574,8 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: updateQuizVersionUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: updateQuizVersionInternalErrorExample })
   async updateQuizVersion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: UpdateQuizVersionDto,
   ) {
@@ -651,8 +611,8 @@ export class QuizController {
   })
   @ApiInternalServerErrorResponse({ example: publishQuizVersionInternalErrorExample })
   async publishQuizVersion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
     const result = await this.quizVersionApplicationService.publishQuizVersion(
@@ -673,8 +633,8 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: updateQuizVersionUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: updateQuizVersionInternalErrorExample })
   async deleteQuizVersion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
     const result = await this.quizVersionApplicationService.deleteQuizVersion(
@@ -687,7 +647,7 @@ export class QuizController {
 
   @Post(':id/versions/:versionId/questions')
   @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: QUIZ_THROTTLE_VALUES.createQuestion })
   @ApiOperation({ summary: 'Add a question to a quiz version' })
   @ApiCreatedResource(QuizQuestionAuthorDto, { description: 'Question created' })
   @ApiBadRequestResponse({
@@ -715,8 +675,8 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: createQuizQuestionUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: createQuizQuestionInternalErrorExample })
   async createQuizQuestion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: CreateQuizQuestionDto,
   ) {
@@ -731,7 +691,7 @@ export class QuizController {
 
   @Post(':id/versions/:versionId/questions/bulk')
   @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
-  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @Throttle({ default: QUIZ_THROTTLE_VALUES.bulkCreateQuestions })
   @ApiOperation({ summary: 'Add multiple questions to a quiz version in bulk' })
   @ApiCreatedResource(BulkQuizQuestionsResponseDto, { description: 'Questions created' })
   @ApiBadRequestResponse({
@@ -754,8 +714,8 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: createQuizQuestionsUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: createQuizQuestionsInternalErrorExample })
   async createQuizQuestions(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: CreateQuizQuestionsDto,
   ) {
@@ -770,7 +730,7 @@ export class QuizController {
 
   @Patch(':id/versions/:versionId/questions/:questionId')
   @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: QUIZ_THROTTLE_VALUES.updateQuestion })
   @ApiOperation({ summary: 'Update a question in a draft quiz version' })
   @ApiOkResource(QuizQuestionAuthorDto, { description: 'Question updated' })
   @ApiBadRequestResponse({
@@ -795,9 +755,9 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: createQuizQuestionUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: createQuizQuestionInternalErrorExample })
   async updateQuizQuestion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
-    @Param('questionId', new ParseUUIDOrSlugPipe()) questionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
+    @Param('questionId', new ParseUUIDPipe()) questionId: string,
     @CurrentUser() user: JwtPayload,
     @Body() payload: UpdateQuizQuestionDto,
   ) {
@@ -813,7 +773,7 @@ export class QuizController {
 
   @Delete(':id/versions/:versionId/questions/:questionId')
   @Permissions(Permission.QUIZ_VERSION_EDIT_OWN, Permission.QUIZ_VERSION_EDIT_ANY)
-  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Throttle({ default: QUIZ_THROTTLE_VALUES.deleteQuestion })
   @ApiOperation({ summary: 'Delete a question from a draft quiz version' })
   @ApiOkResource(DeleteQuizQuestionResponseDto, { description: 'Question deleted' })
   @ApiNotFoundResponse({
@@ -827,9 +787,9 @@ export class QuizController {
   @ApiUnauthorizedResponse({ example: createQuizQuestionUnauthorizedExample })
   @ApiInternalServerErrorResponse({ example: createQuizQuestionInternalErrorExample })
   async deleteQuizQuestion(
-    @Param('id', new ParseUUIDOrSlugPipe()) quizId: string,
-    @Param('versionId', new ParseUUIDOrSlugPipe()) quizVersionId: string,
-    @Param('questionId', new ParseUUIDOrSlugPipe()) questionId: string,
+    @Param('id', new ParseUUIDPipe()) quizId: string,
+    @Param('versionId', new ParseUUIDPipe()) quizVersionId: string,
+    @Param('questionId', new ParseUUIDPipe()) questionId: string,
     @CurrentUser() user: JwtPayload,
   ) {
     const result = await this.quizQuestionApplicationService.deleteQuizQuestion(

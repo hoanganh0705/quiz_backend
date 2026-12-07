@@ -60,9 +60,15 @@ export class SharedRankingEventBusAdapter
     const sharedEvent = this.toSharedEvent(event);
     if (!sharedEvent) return;
 
-    for (const handler of this.sharedHandlers) {
+    for (const handler of [...this.sharedHandlers]) {
       try {
-        handler(sharedEvent);
+        void Promise.resolve(handler(sharedEvent)).catch((error: unknown) => {
+          this.logger.error({
+            event: 'shared_ranking_handler_error',
+            eventType: sharedEvent.eventType,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
       } catch (error) {
         this.logger.error({
           event: 'shared_ranking_handler_error',

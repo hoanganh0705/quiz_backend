@@ -74,6 +74,13 @@ export const quizzes = pgTable(
     index('idx_quizzes_active_created_at')
       .using('btree', table.createdAt.asc().nullsLast().op('timestamptz_ops'))
       .where(sql`(deleted_at IS NULL)`),
+    index('idx_quizzes_featured_active')
+      .using(
+        'btree',
+        table.updatedAt.desc().nullsFirst().op('timestamptz_ops'),
+        table.quizId.desc().nullsFirst().op('uuid_ops'),
+      )
+      .where(sql`(deleted_at IS NULL AND is_hidden = false AND is_featured = true)`),
     index('idx_quizzes_creator_active')
       .using('btree', table.creatorId.asc().nullsLast().op('uuid_ops'))
       .where(sql`(deleted_at IS NULL)`),
@@ -136,10 +143,15 @@ export const quizVersions = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_quiz_versions_quiz_id').using(
+    index('idx_quiz_versions_quiz_created_desc').using(
       'btree',
       table.quizId.asc().nullsLast().op('uuid_ops'),
+      table.createdAt.desc().nullsFirst().op('timestamptz_ops'),
+      table.quizVersionId.desc().nullsFirst().op('uuid_ops'),
     ),
+    uniqueIndex('uq_quiz_versions_single_published')
+      .using('btree', table.quizId.asc().nullsLast().op('uuid_ops'))
+      .where(sql`(status = 'published')`),
     index('idx_quiz_versions_quiz_status').using(
       'btree',
       table.quizId.asc().nullsLast().op('uuid_ops'),
@@ -253,7 +265,6 @@ export const quizTags = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_quiz_tags_quiz_id').using('btree', table.quizId.asc().nullsLast().op('uuid_ops')),
     index('idx_quiz_tags_tag_id').using('btree', table.tagId.asc().nullsLast().op('uuid_ops')),
     foreignKey({
       columns: [table.quizId],
@@ -403,13 +414,18 @@ export const quizAttempts = pgTable(
       table.userId.asc().nullsLast().op('uuid_ops'),
       table.status.asc().nullsLast().op('enum_ops'),
     ),
-    index('idx_quiz_attempts_user_version_started')
+    uniqueIndex('uq_quiz_attempts_user_version_started')
       .using(
         'btree',
         table.userId.asc().nullsLast().op('uuid_ops'),
         table.quizVersionId.asc().nullsLast().op('uuid_ops'),
       )
       .where(sql`status = 'started'`),
+    index('idx_quiz_attempts_version_started_at').using(
+      'btree',
+      table.quizVersionId.asc().nullsLast().op('uuid_ops'),
+      table.startedAt.asc().nullsLast().op('timestamptz_ops'),
+    ),
     index('idx_quiz_attempts_version_status_created').using(
       'btree',
       table.quizVersionId.asc().nullsLast().op('uuid_ops'),
@@ -527,6 +543,10 @@ export const quizAttemptEvents = pgTable(
       table.attemptId.asc().nullsLast().op('uuid_ops'),
       table.createdAt.asc().nullsLast().op('timestamptz_ops'),
     ),
+    index('idx_quiz_attempt_events_created_at').using(
+      'btree',
+      table.createdAt.asc().nullsLast().op('timestamptz_ops'),
+    ),
     foreignKey({
       columns: [table.attemptId],
       foreignColumns: [quizAttempts.attemptId],
@@ -567,15 +587,10 @@ export const quizReviews = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
       .notNull(),
-    helpfulCount: smallint('helpful_count').notNull().default(0),
+    helpfulCount: integer('helpful_count').notNull().default(0),
     deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
   },
   (table) => [
-    index('idx_quiz_reviews_quiz_created_at_desc').using(
-      'btree',
-      table.quizId.asc().nullsLast().op('uuid_ops'),
-      table.createdAt.desc().nullsFirst().op('timestamptz_ops'),
-    ),
     index('idx_quiz_reviews_quiz_rating').using(
       'btree',
       table.quizId.asc().nullsLast().op('uuid_ops'),
@@ -606,7 +621,7 @@ export const quizReviews = pgTable(
       .using('btree', table.quizId.asc(), table.createdAt.desc())
       .where(sql`${table.deletedAt} IS NULL`),
     index('idx_quiz_reviews_active_helpful_count_desc')
-      .using('btree', table.helpfulCount.desc(), table.reviewId.desc())
+      .using('btree', table.quizId.asc(), table.helpfulCount.desc(), table.reviewId.desc())
       .where(sql`${table.deletedAt} IS NULL`),
   ],
 );
@@ -665,10 +680,6 @@ export const bookmarkedQuizzes = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_bookmarked_quizzes_collection_id').using(
-      'btree',
-      table.collectionId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_bookmarked_quizzes_quiz_id').using(
       'btree',
       table.quizId.asc().nullsLast().op('uuid_ops'),
@@ -736,6 +747,21 @@ export const quizInstances = pgTable(
     index('idx_quiz_instances_countdown_due')
       .using('btree', table.countdownStartedAt.asc().nullsLast().op('timestamptz_ops'))
       .where(sql`${table.status} = 'countdown'`),
+    index('idx_quiz_instances_created_desc').using(
+      'btree',
+      table.createdAt.desc().nullsFirst().op('timestamptz_ops'),
+      table.instanceId.desc().nullsFirst().op('uuid_ops'),
+    ),
+    index('idx_quiz_instances_open_countdown_updated')
+      .using(
+        'btree',
+        table.status.asc().nullsLast().op('enum_ops'),
+        table.updatedAt.asc().nullsLast().op('timestamptz_ops'),
+      )
+      .where(sql`${table.status} IN ('open', 'countdown')`),
+    index('idx_quiz_instances_running_started')
+      .using('btree', table.startedAt.asc().nullsLast().op('timestamptz_ops'))
+      .where(sql`${table.status} = 'running'`),
     foreignKey({
       columns: [table.hostUserId],
       foreignColumns: [users.userId],
@@ -835,10 +861,6 @@ export const reviewHelpfulVotes = pgTable(
       table.reviewId.asc().nullsLast().op('uuid_ops'),
       table.userId.asc().nullsLast().op('uuid_ops'),
     ),
-    index('idx_review_helpful_votes_review_id').using(
-      'btree',
-      table.reviewId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_review_helpful_votes_user_id').using(
       'btree',
       table.userId.asc().nullsLast().op('uuid_ops'),
@@ -881,11 +903,6 @@ export const reviewReports = pgTable(
       table.reviewId.asc().nullsLast().op('uuid_ops'),
       table.reporterId.asc().nullsLast().op('uuid_ops'),
     ),
-    index('idx_review_reports_status_created').using(
-      'btree',
-      table.status.asc().nullsLast().op('enum_ops'),
-      table.createdAt.desc().nullsLast().op('timestamptz_ops'),
-    ),
     index('idx_review_reports_status_created_report_id').using(
       'btree',
       table.status.asc().nullsLast().op('enum_ops'),
@@ -899,10 +916,6 @@ export const reviewReports = pgTable(
         table.reportId.desc().nullsLast().op('uuid_ops'),
       )
       .where(sql`${table.status} = 'open'`),
-    index('idx_review_reports_review_id').using(
-      'btree',
-      table.reviewId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_review_reports_reporter_id').using(
       'btree',
       table.reporterId.asc().nullsLast().op('uuid_ops'),

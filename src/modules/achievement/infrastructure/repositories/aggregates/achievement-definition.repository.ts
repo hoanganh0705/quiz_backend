@@ -1,14 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
+
+import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { and, eq, desc, inArray, count, sql, asc, type SQL } from 'drizzle-orm';
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import type * as schema from '@/core/database/schema';
-import { badges, badgeRules, userBadges } from '@/core/database/schema';
+import { badgeRules, badges, userBadges } from '@/core/database/schema';
+
+import {
+  computeRarityString,
+  RARITY_THRESHOLDS,
+} from '../../../domain/constants/achievement.constants';
+
+import { mapBadgeRow, mapBadgeRuleRow } from '../achievement-row.mapper';
+
+import type { SQL } from 'drizzle-orm';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { badgeCategory, badgeRuleType } from '@/core/database/schema';
 import type {
   BadgeCatalogRow,
-  BadgeDetailsRow,
   BadgeDefinitionRow,
+  BadgeDetailsRow,
   BadgeEarnConditionRow,
   BadgeRuleRow,
 } from '../achievement.repository';
@@ -72,19 +82,11 @@ function describeBadgeRule(ruleType: string, rawConfig: unknown): BadgeEarnCondi
     description: `Satisfy the ${ruleType.replaceAll('_', ' ')} milestone`,
   };
 }
-import {
-  RARITY_THRESHOLDS,
-  computeRarityString,
-} from '../../../domain/constants/achievement.constants';
-import type { badgeCategory, badgeRuleType } from '@/core/database/schema';
-
 @Injectable()
 export class AchievementDefinitionRepository {
   constructor(
     @Inject(DRIZZLE)
-    private readonly db: PostgresJsDatabase<typeof schema>,
-    @InjectPinoLogger(AchievementDefinitionRepository.name)
-    private readonly logger: PinoLogger,
+    private readonly db: DrizzleDB,
   ) {}
 
   async getBadgeCatalog(params?: {
@@ -92,6 +94,18 @@ export class AchievementDefinitionRepository {
     offset?: number;
     category?: string;
   }): Promise<{ data: BadgeCatalogRow[]; total: number }> {
+    const conditions: SQL[] = [
+      eq(badges.isActive, true),
+      eq(badges.isHidden, false),
+      this.badgeValiditySql(),
+    ];
+    if (params?.category) {
+      conditions.push(
+        eq(badges.category, params.category as (typeof badgeCategory.enumValues)[number]),
+      );
+    }
+    const whereClause = and(...conditions);
+
     const rarityRank = sql<number>`CASE
       WHEN COUNT(${userBadges.userBadgeId}) >= ${RARITY_THRESHOLDS.COMMON} THEN 5
       WHEN COUNT(${userBadges.userBadgeId}) >= ${RARITY_THRESHOLDS.UNCOMMON} THEN 4
@@ -113,16 +127,16 @@ export class AchievementDefinitionRepository {
         userBadges,
         and(eq(userBadges.badgeId, badges.badgeId), sql`${userBadges.revokedAt} IS NULL`),
       )
-      .where(eq(badges.isActive, true))
+      .where(whereClause)
       .groupBy(badges.badgeId, badges.name, badges.description)
       .orderBy(desc(rarityRank), asc(badges.name));
 
     const [results, countResult] = await Promise.all([
       baseQuery
-        .limit(params?.limit ?? 50)
+        .limit(params?.limit ?? 20)
         .offset(params?.offset ?? 0)
         .execute(),
-      this.db.select({ count: count() }).from(badges).where(eq(badges.isActive, true)).execute(),
+      this.db.select({ count: count() }).from(badges).where(whereClause).execute(),
     ]);
 
     return {
@@ -185,14 +199,14 @@ export class AchievementDefinitionRepository {
     const results = await this.db.select().from(badges).where(eq(badges.badgeId, badgeId)).limit(1);
 
     if (results.length === 0) return null;
-    return this.mapBadgeRow(results[0]);
+    return mapBadgeRow(results[0]);
   }
 
   async getBadgeBySlug(slug: string): Promise<BadgeDefinitionRow | null> {
     const results = await this.db.select().from(badges).where(eq(badges.slug, slug)).limit(1);
 
     if (results.length === 0) return null;
-    return this.mapBadgeRow(results[0]);
+    return mapBadgeRow(results[0]);
   }
 
   async getBadgesByIds(badgeIds: string[]): Promise<BadgeDefinitionRow[]> {
@@ -200,7 +214,7 @@ export class AchievementDefinitionRepository {
 
     const results = await this.db.select().from(badges).where(inArray(badges.badgeId, badgeIds));
 
-    return results.map((row) => this.mapBadgeRow(row));
+    return results.map(mapBadgeRow);
   }
 
   async getAllActiveBadges(opts: { includeHidden?: boolean } = {}): Promise<BadgeDefinitionRow[]> {
@@ -213,7 +227,7 @@ export class AchievementDefinitionRepository {
       .from(badges)
       .where(and(...conditions));
 
-    return results.map((row) => this.mapBadgeRow(row));
+    return results.map(mapBadgeRow);
   }
 
   async getBadgeRules(badgeId: string): Promise<BadgeRuleRow[]> {
@@ -223,7 +237,7 @@ export class AchievementDefinitionRepository {
       .where(and(eq(badgeRules.badgeId, badgeId), eq(badgeRules.isActive, true)))
       .orderBy(desc(badgeRules.priority));
 
-    return results.map((row) => this.mapBadgeRuleRow(row));
+    return results.map(mapBadgeRuleRow);
   }
 
   async getAllActiveRules(): Promise<BadgeRuleRow[]> {
@@ -234,7 +248,7 @@ export class AchievementDefinitionRepository {
       .where(and(eq(badgeRules.isActive, true), eq(badges.isActive, true)))
       .orderBy(desc(badgeRules.priority));
 
-    return results.map((row) => this.mapBadgeRuleRow(row.badge_rules));
+    return results.map((row) => mapBadgeRuleRow(row.badge_rules));
   }
 
   async getRulesByType(
@@ -253,7 +267,7 @@ export class AchievementDefinitionRepository {
       )
       .orderBy(desc(badgeRules.priority));
 
-    return results.map((row) => this.mapBadgeRuleRow(row.badge_rules));
+    return results.map((row) => mapBadgeRuleRow(row.badge_rules));
   }
 
   async getBadgesByCategory(
@@ -266,7 +280,7 @@ export class AchievementDefinitionRepository {
         and(eq(badges.category, category), eq(badges.isActive, true), this.badgeValiditySql()),
       );
 
-    return results.map((row) => this.mapBadgeRow(row));
+    return results.map(mapBadgeRow);
   }
 
   isBadgeValid(badge: {
@@ -293,42 +307,5 @@ export class AchievementDefinitionRepository {
   private badgeValiditySql(): SQL {
     return sql`(${badges.validFrom} IS NULL OR ${badges.validFrom} <= NOW())
       AND (${badges.validUntil} IS NULL OR ${badges.validUntil} > NOW())`;
-  }
-
-  private toDate(value: string | Date | null): Date | null {
-    if (!value) return null;
-    return value instanceof Date ? value : new Date(value);
-  }
-
-  private mapBadgeRow(row: typeof badges.$inferSelect): BadgeDefinitionRow {
-    return {
-      badgeId: row.badgeId,
-      slug: row.slug,
-      type: row.type,
-      category: row.category,
-      name: row.name,
-      description: row.description,
-      iconUrl: row.iconUrl,
-      isActive: row.isActive,
-      isHidden: row.isHidden,
-      version: row.version,
-      validFrom: this.toDate(row.validFrom),
-      validUntil: this.toDate(row.validUntil),
-      evaluationMode: row.evaluationMode,
-      createdAt: this.toDate(row.createdAt) ?? new Date(0),
-      updatedAt: this.toDate(row.updatedAt) ?? new Date(0),
-    };
-  }
-
-  private mapBadgeRuleRow(row: typeof badgeRules.$inferSelect): BadgeRuleRow {
-    return {
-      ruleId: row.ruleId,
-      badgeId: row.badgeId,
-      ruleType: row.ruleType,
-      priority: row.priority,
-      config: row.config as Record<string, unknown>,
-      isActive: row.isActive,
-      createdAt: this.toDate(row.createdAt) ?? new Date(0),
-    };
   }
 }

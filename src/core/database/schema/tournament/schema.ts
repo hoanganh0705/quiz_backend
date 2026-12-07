@@ -33,10 +33,14 @@ export const tournaments = pgTable(
     title: text().notNull(),
     description: text(),
     difficulty: quizDifficulty().notNull(),
-    status: tournamentStatus().default('upcoming').notNull(),
+    status: tournamentStatus().default('registration').notNull(),
     prize: text(),
     startAt: timestamp('start_at', { withTimezone: true, mode: 'string' }).notNull(),
     endAt: timestamp('end_at', { withTimezone: true, mode: 'string' }).notNull(),
+    startingSoonNotifiedAt: timestamp('starting_soon_notified_at', {
+      withTimezone: true,
+      mode: 'string',
+    }),
     maxParticipants: integer('max_participants'),
     categoryId: uuid('category_id'),
     ownerUserId: uuid('owner_user_id').notNull(),
@@ -159,7 +163,7 @@ export const tournamentParticipants = pgTable(
       .notNull(),
     totalScore: integer('total_score').default(0).notNull(),
     totalTimeMs: integer('total_time_ms').default(0).notNull(),
-    rankFinal: smallint('rank_final'),
+    rankFinal: integer('rank_final'),
     status: tournamentParticipantStatus().default('active').notNull(),
     withdrawnAt: timestamp('withdrawn_at', { withTimezone: true, mode: 'string' }),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
@@ -173,19 +177,11 @@ export const tournamentParticipants = pgTable(
       table.totalScore.desc().nullsFirst().op('int4_ops'),
       table.totalTimeMs.asc().nullsLast().op('int4_ops'),
     ),
-    index('idx_tournament_participants_tournament_id').using(
-      'btree',
-      table.tournamentId.asc().nullsLast().op('uuid_ops'),
-    ),
-    index('idx_tournament_participants_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_tournament_participants_user_rank_final')
       .using(
         'btree',
         table.userId.asc().nullsLast().op('uuid_ops'),
-        table.rankFinal.asc().nullsLast().op('int2_ops'),
+        table.rankFinal.asc().nullsLast().op('int4_ops'),
       )
       .where(sql`rank_final IS NOT NULL`),
     index('idx_tournament_participants_user_registered').using(
@@ -234,7 +230,7 @@ export const tournamentRoundParticipants = pgTable(
     joinedAt: timestamp('joined_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
     roundScore: integer('round_score').default(0).notNull(),
     roundTimeMs: integer('round_time_ms').default(0).notNull(),
-    rankInRound: smallint('rank_in_round'),
+    rankInRound: integer('rank_in_round'),
     isQualified: boolean('is_qualified').default(true).notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
@@ -244,14 +240,6 @@ export const tournamentRoundParticipants = pgTable(
     index('idx_tournament_round_participants_attempt_id').using(
       'btree',
       table.attemptId.asc().nullsLast().op('uuid_ops'),
-    ),
-    index('idx_tournament_round_participants_participant_id').using(
-      'btree',
-      table.participantId.asc().nullsLast().op('uuid_ops'),
-    ),
-    index('idx_tournament_round_participants_round_id').using(
-      'btree',
-      table.roundId.asc().nullsLast().op('uuid_ops'),
     ),
     index('idx_tournament_round_participants_round_leaderboard').using(
       'btree',

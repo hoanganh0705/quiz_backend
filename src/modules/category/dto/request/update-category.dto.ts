@@ -1,12 +1,23 @@
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+import { Transform } from 'class-transformer';
+import {
+  IsOptional,
+  IsString,
+  IsUrl,
+  Matches,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
+
 import { DEFAULT_SLUG_PATTERN } from '@/common/utils/slug.util';
 import {
   trimString,
   trimStringToLowerCase,
   trimStringToNullIfBlank,
 } from '@/common/utils/text.util';
+
 import { CATEGORY_SLUG_INVALID_MESSAGE } from '../../category.constants';
 
 export class UpdateCategoryDto {
@@ -16,7 +27,7 @@ export class UpdateCategoryDto {
     maxLength: 120,
     example: 'General Knowledge',
   })
-  @IsOptional()
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) => trimString(value))
   @IsString()
   @MinLength(1)
@@ -38,12 +49,11 @@ export class UpdateCategoryDto {
   @ApiPropertyOptional({
     description: 'URL-friendly slug',
     type: String,
-    nullable: true,
     maxLength: 120,
     pattern: DEFAULT_SLUG_PATTERN.source,
     example: 'general-knowledge',
   })
-  @IsOptional()
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) => trimStringToLowerCase(value))
   @IsString()
   @MaxLength(120)

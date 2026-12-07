@@ -8,7 +8,7 @@ export const TOURNAMENT_QUEUE_TOKENS = {
 } as const;
 
 export interface TournamentDomainEventBusPort {
-  subscribe(handler: (event: TournamentDomainEvent) => void): () => void;
+  subscribe(handler: (event: TournamentDomainEvent) => void | Promise<void>): () => void;
   publish(event: TournamentDomainEvent): Promise<void>;
 }
 

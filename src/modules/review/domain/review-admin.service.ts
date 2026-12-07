@@ -9,7 +9,6 @@ import {
 import { REVIEW_REPOSITORY_PORT, type ReviewRepositoryPort } from './ports/review-repository.port';
 import { REVIEW_OUTBOX_PORT, type ReviewOutboxPort } from './ports/review-outbox.port';
 import { REVIEW_DOMAIN_EVENT_BUS, type ReviewDomainEventBusPort } from './events';
-import { ReviewDeletedEvent } from './events';
 import {
   ReviewReportInvalidTransitionError,
   ReviewReportNotFoundError,
@@ -101,7 +100,7 @@ export class ReviewAdminService {
       items,
       limit,
       hasNextPage,
-      nextCursor: nextCursor as { createdAt: string; reportId: string } | null,
+      nextCursor: nextCursor,
     };
   }
 
@@ -154,9 +153,8 @@ export class ReviewAdminService {
         actionedReviewId = await this.reportRepository.getReportReviewId(reportId, tx);
 
         if (actionedReviewId) {
-          await this.reviewRepository.softDeleteReviewInTx(actionedReviewId, nowIso, tx);
-
           const quizId = await this.reviewRepository.getQuizIdByReviewIdInTx(actionedReviewId, tx);
+          await this.reviewRepository.softDeleteReviewInTx(actionedReviewId, nowIso, tx);
 
           actionedQuizId = quizId;
 
@@ -199,8 +197,6 @@ export class ReviewAdminService {
     });
 
     const updated = result.updated;
-    const actionedReviewId = result.actionedReviewId;
-    const actionedQuizId = result.actionedQuizId;
 
     if (!updated) {
       this.logger.warn({
@@ -214,18 +210,6 @@ export class ReviewAdminService {
     }
 
     this.logger.info({ event: 'review_admin_report_status_updated', reportId, status, actorId });
-
-    if (status === 'actioned' && actionedReviewId && actionedQuizId) {
-      const snapshot = await this.snapshotQuizMetadata(actionedQuizId);
-      this.reviewEventBus.dispatchToSubscribers(
-        new ReviewDeletedEvent({
-          quizId: actionedQuizId,
-          quizTitle: snapshot.quizTitle,
-          quizCreatorId: snapshot.quizCreatorId,
-          reviewId: actionedReviewId,
-        }),
-      );
-    }
   }
 
   async adminDeleteReview(reviewId: string, actorId: string): Promise<void> {
@@ -277,15 +261,5 @@ export class ReviewAdminService {
       quizId: existing.quizId,
       actorId,
     });
-
-    const snapshot = await this.snapshotQuizMetadata(existing.quizId);
-    this.reviewEventBus.dispatchToSubscribers(
-      new ReviewDeletedEvent({
-        quizId: existing.quizId,
-        quizTitle: snapshot.quizTitle,
-        quizCreatorId: snapshot.quizCreatorId,
-        reviewId,
-      }),
-    );
   }
 }

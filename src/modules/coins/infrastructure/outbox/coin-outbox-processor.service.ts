@@ -1,19 +1,26 @@
-import { Cron, CronExpression } from '@nestjs/schedule';
 import { Inject, Injectable } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
-import { BaseOutboxProcessor, type BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
-import {
-  acquireSchedulerLockOrRecordSkip,
-  type SchedulerLockResult,
-} from '@/core/redis/scheduler-lock.helper';
-import { CoinDomainEventBus } from '../../domain/events/coin-domain.event-bus';
-import type { CoinReason } from '../../domain/types/coin.types';
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
+import { BaseOutboxProcessor } from '@/common/outbox/base-outbox-processor';
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
+import { CoinDomainEventBus } from '../../domain/events/coin-domain.event-bus';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { SchedulerLockResult } from '@/core/redis/scheduler-lock.helper';
+import type { BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+import type { CoinReferenceType } from '../../domain/ports/coin-repository.port';
+import type { CoinReason } from '../../domain/types/coin.types';
 
 const COIN_OUTBOX_MAX_RETRIES = 8;
 const COIN_OUTBOX_BASE_DELAY_SECONDS = 30;
@@ -25,52 +32,16 @@ type CoinOutboxRow = BaseOutboxRow & {
   eventType: 'coin.added' | 'coin.spent';
 };
 
-type CoinAddedPayload = {
-  eventType: 'coin.added';
+type CoinTransactionOutboxPayload = {
+  eventType: 'coin.added' | 'coin.spent';
   userId: string;
   reason: string;
   amount: number;
   newBalance: number;
   transactionId: string;
   balanceAfter: number;
-  referenceType:
-    | 'attempt'
-    | 'daily_challenge'
-    | 'streak'
-    | 'badge'
-    | 'tournament'
-    | 'tip'
-    | 'flair'
-    | 'suppress'
-    | 'admin'
-    | null;
+  referenceType: CoinReferenceType | null;
   referenceId: string | null;
-  metadata: Record<string, unknown>;
-  ledgerCreatedAt: string;
-  occurredAt: string;
-};
-
-type CoinSpentPayload = {
-  eventType: 'coin.spent';
-  userId: string;
-  reason: string;
-  amount: number;
-  newBalance: number;
-  transactionId: string;
-  balanceAfter: number;
-  referenceType:
-    | 'attempt'
-    | 'daily_challenge'
-    | 'streak'
-    | 'badge'
-    | 'tournament'
-    | 'tip'
-    | 'flair'
-    | 'suppress'
-    | 'admin'
-    | null;
-  referenceId: string | null;
-  category: 'tip' | 'flair' | 'suppress' | 'admin' | 'tournament';
   metadata: Record<string, unknown>;
   ledgerCreatedAt: string;
   occurredAt: string;
@@ -95,7 +66,7 @@ export class CoinOutboxProcessorService extends BaseOutboxProcessor<CoinOutboxRo
     super();
   }
 
-  @Cron(CronExpression.EVERY_MINUTE)
+  @Cron('*/10 * * * * *')
   async processPendingEvents(): Promise<void> {
     const lockResult: SchedulerLockResult<never> = await acquireSchedulerLockOrRecordSkip({
       cache: this.cache,
@@ -160,14 +131,9 @@ export class CoinOutboxProcessorService extends BaseOutboxProcessor<CoinOutboxRo
   }
 
   protected dispatch(row: CoinOutboxRow): Promise<void> {
-    if (row.eventType === 'coin.added') {
+    if (row.eventType === 'coin.added' || row.eventType === 'coin.spent') {
       return this.dispatchInStorage(row, () =>
-        this.dispatchCoinAdded(row.payload as unknown as CoinAddedPayload),
-      );
-    }
-    if (row.eventType === 'coin.spent') {
-      return this.dispatchInStorage(row, () =>
-        this.dispatchCoinSpent(row.payload as unknown as CoinSpentPayload),
+        this.dispatchCoinTransaction(row.payload as unknown as CoinTransactionOutboxPayload),
       );
     }
     return Promise.reject(
@@ -193,33 +159,23 @@ export class CoinOutboxProcessorService extends BaseOutboxProcessor<CoinOutboxRo
     return pending ?? Promise.resolve();
   }
 
-  private dispatchCoinAdded(payload: CoinAddedPayload): Promise<void> {
+  private dispatchCoinTransaction(payload: CoinTransactionOutboxPayload): Promise<void> {
     const occurredAt = new Date(payload.occurredAt ?? payload.ledgerCreatedAt);
     const balanceAfter = Number(payload.balanceAfter ?? payload.newBalance);
     const amount = Number(payload.amount);
     const referenceType = payload.referenceType ?? null;
     const reason = payload.reason as CoinReason;
 
-    this.eventBus.emitTransactionRecorded({
-      eventType: 'coin.transaction_recorded',
-      transactionId: payload.transactionId,
+    this.eventBus.emitBalanceChanged({
+      eventType: 'coin.balance_changed',
       userId: payload.userId,
+      delta: amount,
       reason,
-      amount,
-      balanceAfter,
+      newBalance: balanceAfter,
       referenceType,
       referenceId: payload.referenceId,
       timestamp: occurredAt,
     });
-    return Promise.resolve();
-  }
-
-  private dispatchCoinSpent(payload: CoinSpentPayload): Promise<void> {
-    const occurredAt = new Date(payload.occurredAt ?? payload.ledgerCreatedAt);
-    const balanceAfter = Number(payload.balanceAfter ?? payload.newBalance);
-    const amount = Number(payload.amount);
-    const referenceType = payload.referenceType ?? null;
-    const reason = payload.reason as CoinReason;
 
     this.eventBus.emitTransactionRecorded({
       eventType: 'coin.transaction_recorded',

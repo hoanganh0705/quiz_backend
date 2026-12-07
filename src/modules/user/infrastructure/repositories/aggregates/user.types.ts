@@ -14,6 +14,7 @@
  */
 
 import type { DrizzleDB } from '@/core/database/database.module';
+import type { UserMeRow } from '../../../domain/ports/user-repository.port';
 
 /**
  * The `tx` parameter of any `DrizzleDB.transaction((tx) => …)` call.
@@ -69,4 +70,7 @@ export interface UpdatedUserCoreRow {
  * the repository signatures don't repeat the leaky
  * `Parameters<Parameters<typeof db.transaction>[0]>[0]` expression.
  */
-export type UserMeRowAssembler = (tx: DrizzleTx, updated: UpdatedUserCoreRow) => Promise<unknown>;
+export type UserMeRowAssembler = (
+  tx: DrizzleTx,
+  updated: UpdatedUserCoreRow,
+) => Promise<UserMeRow | null>;

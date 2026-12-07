@@ -1,8 +1,8 @@
-import { BaseDomainException } from '@/common/errors/base-domain.exception';
+import { CoinDomainError } from './coin-domain.errors';
 
-export abstract class CoinDomainError extends BaseDomainException {}
+export { CoinDomainError };
 
-export class InsufficientCoinsError extends BaseDomainException {
+export class InsufficientCoinsError extends CoinDomainError {
   readonly code = 'INSUFFICIENT_COINS';
   constructor(
     public readonly userId: string,
@@ -13,7 +13,7 @@ export class InsufficientCoinsError extends BaseDomainException {
   }
 }
 
-export class CoinTipDailyCapExceededError extends BaseDomainException {
+export class CoinTipDailyCapExceededError extends CoinDomainError {
   readonly code = 'COIN_TIP_DAILY_CAP_EXCEEDED';
   constructor(
     public readonly userId: string,
@@ -26,21 +26,21 @@ export class CoinTipDailyCapExceededError extends BaseDomainException {
   }
 }
 
-export class CoinTipSelfNotAllowedError extends BaseDomainException {
+export class CoinTipSelfNotAllowedError extends CoinDomainError {
   readonly code = 'COIN_TIP_SELF_NOT_ALLOWED';
   constructor(public readonly userId: string) {
     super(`COIN_TIP_SELF_NOT_ALLOWED: user ${userId} cannot tip themselves`);
   }
 }
 
-export class CoinTipRecipientNotFoundError extends BaseDomainException {
+export class CoinTipRecipientNotFoundError extends CoinDomainError {
   readonly code = 'COIN_TIP_RECIPIENT_NOT_FOUND';
   constructor(public readonly recipientUserId: string) {
     super(`COIN_TIP_RECIPIENT_NOT_FOUND: user ${recipientUserId} not found`);
   }
 }
 
-export class CoinFlairBadgeNotOwnedError extends BaseDomainException {
+export class CoinFlairBadgeNotOwnedError extends CoinDomainError {
   readonly code = 'COIN_FLAIR_BADGE_NOT_OWNED';
   constructor(
     public readonly userId: string,
@@ -50,14 +50,14 @@ export class CoinFlairBadgeNotOwnedError extends BaseDomainException {
   }
 }
 
-export class CoinSuppressQuizNotFoundError extends BaseDomainException {
+export class CoinSuppressQuizNotFoundError extends CoinDomainError {
   readonly code = 'COIN_SUPPRESS_QUIZ_NOT_FOUND';
   constructor(public readonly quizId: string) {
     super(`COIN_SUPPRESS_QUIZ_NOT_FOUND: quiz ${quizId} not found`);
   }
 }
 
-export class CoinSuppressAlreadyActiveError extends BaseDomainException {
+export class CoinSuppressAlreadyActiveError extends CoinDomainError {
   readonly code = 'COIN_SUPPRESS_ALREADY_ACTIVE';
   constructor(
     public readonly userId: string,
@@ -70,7 +70,7 @@ export class CoinSuppressAlreadyActiveError extends BaseDomainException {
   }
 }
 
-export class CoinAdminAdjustmentReasonRequiredError extends BaseDomainException {
+export class CoinAdminAdjustmentReasonRequiredError extends CoinDomainError {
   readonly code = 'COIN_ADMIN_ADJUSTMENT_REASON_REQUIRED';
   constructor(public readonly adminUserId: string) {
     super(
@@ -79,7 +79,7 @@ export class CoinAdminAdjustmentReasonRequiredError extends BaseDomainException 
   }
 }
 
-export class CoinAdminSelfAdjustmentError extends BaseDomainException {
+export class CoinAdminSelfAdjustmentError extends CoinDomainError {
   readonly code = 'COIN_ADMIN_SELF_ADJUSTMENT_NOT_ALLOWED';
   constructor(public readonly adminUserId: string) {
     super(
@@ -88,7 +88,7 @@ export class CoinAdminSelfAdjustmentError extends BaseDomainException {
   }
 }
 
-export class CoinAdminDailyCapExceededError extends BaseDomainException {
+export class CoinAdminDailyCapExceededError extends CoinDomainError {
   readonly code = 'COIN_ADMIN_DAILY_CAP_EXCEEDED';
   constructor(
     public readonly adminUserId: string,
@@ -102,21 +102,21 @@ export class CoinAdminDailyCapExceededError extends BaseDomainException {
   }
 }
 
-export class CoinSpendValidationError extends BaseDomainException {
+export class CoinSpendValidationError extends CoinDomainError {
   readonly code = 'COIN_SPEND_INVALID';
   constructor(message: string) {
     super(message);
   }
 }
 
-export class CoinEventValidationError extends BaseDomainException {
+export class CoinEventValidationError extends CoinDomainError {
   readonly code = 'COIN_EVENT_INVALID';
   constructor(message: string) {
     super(message);
   }
 }
 
-export class InsufficientCoinsDeferredError extends BaseDomainException {
+export class InsufficientCoinsDeferredError extends CoinDomainError {
   readonly code = 'INSUFFICIENT_COINS_DEFERRED';
   constructor(
     public readonly userId: string,
@@ -126,7 +126,7 @@ export class InsufficientCoinsDeferredError extends BaseDomainException {
   }
 }
 
-export class CoinTransactionNotFoundError extends BaseDomainException {
+export class CoinTransactionNotFoundError extends CoinDomainError {
   readonly code = 'COIN_TRANSACTION_NOT_FOUND';
   constructor(public readonly transactionId: string) {
     super(`COIN_TRANSACTION_NOT_FOUND: transaction ${transactionId} does not exist`);

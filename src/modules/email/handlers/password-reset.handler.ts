@@ -1,24 +1,26 @@
-import { createHash } from 'crypto';
 import { Inject, Injectable } from '@nestjs/common';
+
 import { desc, eq } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { emailConfig, passwordResetConfig } from '@/core/config';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { passwordResetTokens } from '@/core/database/schema';
+
 import {
-  emailConfig,
-  passwordResetConfig,
-  type EmailConfig,
-  type PasswordResetConfig,
-} from '@/core/config';
-import { EMAIL_JOB_NAMES, EMAIL_QUEUE_TOKENS } from '../email.constants';
-import type { SendPasswordResetEmailJobData } from '../email.types';
+  EMAIL_TRANSPORT_PORT,
+  classifyEmailError,
+  hashEmailToken,
+} from '../domain/ports/email-transport.port';
+import { EMAIL_JOB_NAMES } from '../email.constants';
 import { EmailResilienceRunner } from '../resilience/email-resilience.runner';
 import { renderPasswordResetEmail } from '../templates/password-reset.template';
-import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
-const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+import type { EmailConfig, PasswordResetConfig } from '@/core/config';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { EmailTransportPort } from '../domain/ports/email-transport.port';
+import type { SendPasswordResetEmailJobData } from '../email.types';
+import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
 @Injectable()
 export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordResetEmailJobData> {
@@ -33,7 +35,7 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(emailConfig.KEY) private readonly email: EmailConfig,
     @Inject(passwordResetConfig.KEY) private readonly passwordReset: PasswordResetConfig,
-    @Inject(EMAIL_QUEUE_TOKENS.RESEND_CLIENT) private readonly resend: Resend,
+    @Inject(EMAIL_TRANSPORT_PORT) private readonly transport: EmailTransportPort,
     private readonly resilience: EmailResilienceRunner,
     @InjectPinoLogger(PasswordResetEmailHandler.name) private readonly logger: PinoLogger,
   ) {
@@ -46,7 +48,7 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
   async process(data: SendPasswordResetEmailJobData, ctx: EmailJobContext): Promise<void> {
     const userId = data.userId;
     const { correlationId, jobId } = ctx;
-    const tokenHash = hashToken(data.token);
+    const tokenHash = hashEmailToken(data.token);
     const nowIso = new Date().toISOString();
 
     const existing = await this.db
@@ -73,6 +75,7 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
     }
 
     if (
+      tokenRow.usedAt !== null ||
       tokenRow.revokedAt !== null ||
       new Date(tokenRow.expiresAt).getTime() <= new Date(nowIso).getTime()
     ) {
@@ -82,7 +85,7 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
         userId,
         jobId,
         correlationId,
-        reason: 'token_revoked_or_expired',
+        reason: tokenRow.usedAt !== null ? 'token_already_used' : 'token_revoked_or_expired',
       });
       return;
     }
@@ -95,9 +98,12 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
         ttlSeconds: this.passwordReset.tokenTtlSeconds,
       });
 
-      await this.resilience.runWithResilience((signal) =>
-        this.sendViaProvider(data.email, subject, html, signal),
-      );
+      await this.transport.send({
+        to: data.email,
+        subject,
+        html,
+        idempotencyKey: `password-reset-${tokenHash}`,
+      });
 
       this.logger.info({
         event: 'email_send_password_reset_success',
@@ -120,32 +126,4 @@ export class PasswordResetEmailHandler implements EmailJobHandler<SendPasswordRe
       throw error;
     }
   }
-
-  private async sendViaProvider(
-    email: string,
-    subject: string,
-    html: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const response = await this.resend.emails.send(
-      {
-        from: `${this.fromName} <${this.fromAddress}>`,
-        to: email,
-        subject,
-        html,
-      },
-      { signal },
-    );
-    if (response.error) {
-      throw new Error('Email provider returned an error');
-    }
-  }
 }
-
-const classifyEmailError = (error: unknown): string => {
-  if (error instanceof Error) {
-    if (error.name === 'CircuitOpenError') return 'circuit_open';
-    if (error.message.includes('timed out')) return 'timeout';
-  }
-  return 'provider_error';
-};

@@ -1,16 +1,17 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  RANKING_REPOSITORY_PORT,
-  type RankingRepositoryPort,
-} from '../ports/ranking-repository.port';
-import {
-  RANKING_DOMAIN_EVENT_BUS,
-  type RankingDomainEventBusPort,
-} from '../ports/ranking-event-bus.port';
-import { RankingPeriod } from '../types/ranking.types';
-import type { PeriodResetResult } from '../types/ranking.types';
+
 import { PeriodResetError } from '../errors/ranking-domain.errors';
+import { RANKING_DOMAIN_EVENT_BUS } from '../ports/ranking-event-bus.port';
+import { RANKING_REPOSITORY_PORT } from '../ports/ranking-repository.port';
+import { RankingPeriod } from '../types/ranking.types';
+
+import { RankingCacheVersionService } from './ranking-cache-version.service';
+
+import type { RankingDomainEventBusPort } from '../ports/ranking-event-bus.port';
+import type { RankingRepositoryPort } from '../ports/ranking-repository.port';
+import type { PeriodResetResult } from '../types/ranking.types';
 
 @Injectable()
 export class PeriodResetService {
@@ -21,6 +22,8 @@ export class PeriodResetService {
     private readonly eventBus: RankingDomainEventBusPort,
     @InjectPinoLogger(PeriodResetService.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly cacheVersionService?: RankingCacheVersionService,
   ) {}
 
   /**
@@ -150,6 +153,7 @@ export class PeriodResetService {
 
       // Perform the reset
       const usersAffected = await this.rankingRepository.resetPeriod(period, resetAt);
+      await this.cacheVersionService?.bumpVersion(period);
 
       // Emit reset completed event
       this.eventBus.emitPeriodResetCompleted({

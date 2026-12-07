@@ -49,9 +49,9 @@ export class TournamentListenerAdapter implements OnModuleInit, OnModuleDestroy 
   }
 
   private subscribe(): void {
-    this.unsubscribe = this.tournamentEventBus.subscribe((event: TournamentDomainEvent) => {
-      void this.handleEvent(event);
-    });
+    this.unsubscribe = this.tournamentEventBus.subscribe((event: TournamentDomainEvent) =>
+      this.handleEvent(event),
+    );
   }
 
   private async handleEvent(event: TournamentDomainEvent): Promise<void> {
@@ -92,6 +92,7 @@ export class TournamentListenerAdapter implements OnModuleInit, OnModuleDestroy 
         tournamentId: event.tournamentId,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      throw error;
     }
   }
 
@@ -118,6 +119,7 @@ export class TournamentListenerAdapter implements OnModuleInit, OnModuleDestroy 
         tournamentId: event.tournamentId,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      throw error;
     }
   }
 
@@ -145,6 +147,7 @@ export class TournamentListenerAdapter implements OnModuleInit, OnModuleDestroy 
         tournamentId: event.tournamentId,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      throw error;
     }
   }
 
@@ -170,6 +173,7 @@ export class TournamentListenerAdapter implements OnModuleInit, OnModuleDestroy 
         tournamentId: event.tournamentId,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      throw error;
     }
   }
 }

@@ -139,12 +139,10 @@ export class SocialNotificationListener implements OnModuleInit, OnModuleDestroy
     });
   }
 
-  private async handleUserBlocked(event: UserBlockedEvent): Promise<void> {
-    await this.socialNotifications.notifyUserBlocked({
-      userId: event.blockedId,
-      blockerId: event.blockerId,
-      reason: event.reason,
-    });
+  private async handleUserBlocked(_event: UserBlockedEvent): Promise<void> {
+    // Blocking is intentionally silent to the blocked user so we never leak
+    // the blocker's identity or private block reason.
+    return Promise.resolve();
   }
 
   private async handleUserUnblocked(event: UserUnblockedEvent): Promise<void> {

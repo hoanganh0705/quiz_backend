@@ -7,6 +7,11 @@
 import { RankingMilestone, RankingPeriod } from '@/common/events/ranking-shared-events';
 
 import { LeaderboardPeriodEnum, RankingPeriodEnum } from '../../dto/request/leaderboard-query.dto';
+import {
+  getDayStartUtc,
+  getMonthStartUtc,
+  getWeekStartUtc,
+} from '../utils/ranking-period-time.util';
 
 export { RankingMilestone, RankingPeriod };
 
@@ -334,20 +339,13 @@ export function getXpField(
 }
 
 export function getWeekStart(date: Date): Date {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  d.setDate(diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return getWeekStartUtc(date);
 }
 
 export function getMonthStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), 1, 0, 0, 0, 0);
+  return getMonthStartUtc(date);
 }
 
 export function getDayStart(date: Date): Date {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
-  return d;
+  return getDayStartUtc(date);
 }

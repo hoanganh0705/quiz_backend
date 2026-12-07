@@ -64,10 +64,24 @@ export class CommentWebSocketListener implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  private static readonly PUBLIC_QUIZ_ROOM_EVENTS = new Set<CommentDomainEvent['eventType']>([
+    'comment_created',
+    'comment_edited',
+    'comment_deleted',
+    'comment_hidden',
+    'comment_restored',
+    'vote_cast',
+    'vote_removed',
+  ]);
+
   private handleEvent(event: CommentDomainEvent): void {
     try {
-      // Only broadcast events with quizId to the quiz room
-      if ('quizId' in event && event.quizId) {
+      // Only broadcast explicitly allowlisted public events to the quiz room
+      if (
+        CommentWebSocketListener.PUBLIC_QUIZ_ROOM_EVENTS.has(event.eventType) &&
+        'quizId' in event &&
+        event.quizId
+      ) {
         this.commentGateway.pushToQuiz(event);
       }
 

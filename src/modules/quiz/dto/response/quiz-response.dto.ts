@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AuthorSummaryDto } from './author-summary.dto';
 import { QuizTagDto } from './quiz-tag.dto';
-import { QuizVersionResponseDto } from './quiz-version-response.dto';
+import { QuizPublishedVersionPlayerResponseDto } from './quiz-version-response.dto';
 
 export class QuizResponseDto {
   @ApiProperty({
@@ -95,11 +95,11 @@ export class QuizResponseDto {
   updatedAt!: string;
 
   @ApiPropertyOptional({
-    description: 'Published version summary (excluded when listing multiple quizzes)',
-    type: () => QuizVersionResponseDto,
+    description: 'Published version summary (player view — excludes `isCorrect`)',
+    type: () => QuizPublishedVersionPlayerResponseDto,
     nullable: true,
   })
-  publishedVersion!: QuizVersionResponseDto | null;
+  publishedVersion!: QuizPublishedVersionPlayerResponseDto | null;
 
   @ApiProperty({
     description: 'Tags attached to the quiz (only populated on detail endpoints)',

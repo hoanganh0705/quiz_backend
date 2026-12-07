@@ -1,11 +1,19 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+
+import { sql } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { lt, and, eq } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { rankHistory } from '@/core/database/schema';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
 
 /** Retention periods in days for each period type. */
 const RETENTION_DAYS = Object.freeze({
@@ -28,28 +36,35 @@ export class RankHistoryCleanupService {
     private readonly db: DrizzleDB,
     @Inject(CACHE_PROVIDER)
     private readonly cache: CacheProvider,
+    @Inject(REDIS_CIRCUIT_PORT)
+    private readonly redisCircuit: RedisCircuitPort,
     @InjectPinoLogger(RankHistoryCleanupService.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly metrics?: MetricsRegistry,
   ) {}
 
-  /**
-   * Weekly cleanup job that removes stale rank history records.
-   * Runs every Sunday at 3:00 AM to minimize impact on peak usage.
-   *
-   * Protected by Redis advisory lock to ensure only one replica runs cleanup.
-   */
   @Cron('0 3 * * 0')
   async handleRankHistoryCleanup(): Promise<void> {
     const lockKey = 'ranking:cron:history-cleanup';
-    const lockToken = await this.cache.acquireAdvisoryLock(lockKey, CLEANUP_LOCK_TTL_MS);
+    const lockResult = await acquireSchedulerLockOrRecordSkip({
+      cache: this.cache,
+      circuit: this.redisCircuit,
+      metrics: this.metrics,
+      lockKey,
+      lockTtlMs: CLEANUP_LOCK_TTL_MS,
+      job: 'ranking-history-cleanup',
+    });
 
-    if (lockToken === null) {
+    if (!lockResult.acquired) {
       this.logger.debug({
         event: 'rank_history_cleanup_skipped_lock_held',
+        reason: lockResult.reason,
       });
       return;
     }
 
+    const lockToken = lockResult.token;
     try {
       this.logger.info({ event: 'rank_history_cleanup_started' });
       const results = await this.runCleanup();
@@ -63,7 +78,14 @@ export class RankHistoryCleanupService {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      try {
+        await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      } catch (releaseError) {
+        this.logger.warn({
+          event: 'rank_history_cleanup_lock_release_failed',
+          error: releaseError instanceof Error ? releaseError.message : String(releaseError),
+        });
+      }
     }
   }
 
@@ -122,19 +144,22 @@ export class RankHistoryCleanupService {
     let totalDeleted = 0;
     let deletedThisBatch: number;
 
+    const cutoffIso = cutoffDate.toISOString();
     do {
-      // Use Drizzle's delete with limit for batch deletion
-      const result = await this.db
-        .delete(rankHistory)
-        .where(
-          and(
-            eq(rankHistory.period, period),
-            lt(rankHistory.snapshotDate, cutoffDate.toISOString()),
-          ),
+      const result = (await this.db.execute(sql`
+        WITH batch AS (
+          SELECT history_id
+          FROM rank_history
+          WHERE period = ${period}
+            AND snapshot_date < ${cutoffIso}::timestamptz
+          LIMIT ${DELETE_BATCH_SIZE}
         )
-        .returning({ id: rankHistory.historyId });
+        DELETE FROM rank_history
+        USING batch
+        WHERE rank_history.history_id = batch.history_id
+      `)) as unknown as { rowCount?: number | null };
 
-      deletedThisBatch = result.length;
+      deletedThisBatch = result.rowCount ?? 0;
       totalDeleted += deletedThisBatch;
 
       if (deletedThisBatch > 0) {

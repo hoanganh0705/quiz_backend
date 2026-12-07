@@ -36,21 +36,30 @@ function makeBus(): BusFake {
     },
     emitBookmarkAdded: jest.fn(),
     emitBookmarkRemoved: jest.fn(),
+    emitCollectionUpdated: jest.fn(),
   };
   return bus;
 }
 
 function makeCache(): CacheProvider {
+  const get = jest.fn(async () => null);
+  const set = jest.fn(async (_key: string, _value: string, _ttlMs?: number) => undefined);
   return {
-    get: jest.fn(async () => null),
-    set: jest.fn(async () => undefined),
+    get,
+    set,
     del: jest.fn(async () => true),
     getDel: jest.fn(),
     unlinkByPattern: jest.fn(async () => 0),
     acquireAdvisoryLock: jest.fn(),
     releaseAdvisoryLock: jest.fn(),
     getOrSet: jest.fn(),
-    getOrSetWithStampedeProtection: jest.fn(),
+    getOrSetWithStampedeProtection: jest.fn(
+      async <T>(key: string, ttlMs: number, fetcher: () => Promise<T>): Promise<T> => {
+        const value = await fetcher();
+        await set(key, JSON.stringify(value), ttlMs);
+        return value;
+      },
+    ),
     rpushJson: jest.fn(),
     lpopJson: jest.fn(),
     lrangeJson: jest.fn(),
@@ -191,9 +200,17 @@ describe('BookmarkQueryService — analytics cache invalidation', () => {
     const collectionRepo = makeCollectionRepo();
     const analytics: BookmarkCollectionAnalytics = {
       collectionId: 'col-1',
-      totalBookmarks: 3,
-      uniqueQuizzes: 3,
-      lastBookmarkAt: '2026-01-01T00:00:00.000Z',
+      collectionName: 'Favorites',
+      summary: {
+        totalBookmarks: 3,
+        totalQuizzes: 3,
+        averageQuizRating: 4.5,
+        uniqueCategories: 2,
+        uniqueTags: 3,
+      },
+      topCategories: [],
+      topTags: [],
+      lastUpdated: '2026-01-01T00:00:00.000Z',
     };
     const bookmarkRepo = {
       getCollectionAnalytics: jest.fn(async () => analytics),

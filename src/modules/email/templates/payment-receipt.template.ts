@@ -1,3 +1,4 @@
+import { renderBaseEmailLayout } from './base-layout.template';
 import { escapeHtml } from './escape';
 
 export type PaymentReceiptTemplateParams = {
@@ -40,24 +41,22 @@ export const renderPaymentReceiptEmail = (
         : `<p style="margin:8px 0;color:#059669;">Coins credited: <strong>+${params.coinsDelta.toLocaleString('en-US')} coins</strong></p>`
       : '';
 
-  const html = `
-<!doctype html>
-<html>
-  <body style="font-family:system-ui,-apple-system,sans-serif;background:#f8fafc;padding:24px;color:#0f172a;">
-    <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:28px;">
-      <h1 style="font-size:20px;margin:0 0 12px;">${heading}</h1>
-      <p style="margin:0 0 20px;color:#475569;">Here is your transaction summary from ${safeFromName}.</p>
-      <div style="background:#f8fafc;border-radius:8px;padding:16px;margin-bottom:20px;">
-        <p style="margin:6px 0;"><strong>Item:</strong> ${safeProduct}</p>
-        <p style="margin:6px 0;"><strong>Amount:</strong> ${formattedAmount}</p>
-        ${coinsLine}
-        <p style="margin:6px 0;"><strong>Order ID:</strong> <code>${safeOrderId}</code></p>
-        <p style="margin:6px 0;"><strong>Date:</strong> ${safeDate}</p>
-      </div>
-      <p style="font-size:13px;color:#64748b;margin:0;">If you have any questions about this transaction, reply to support with your Order ID.</p>
-    </div>
-  </body>
-</html>`.trim();
+  const contentHtml = `                <h1 style="font-size:20px;margin:0 0 12px;color:#1a1a2e;">${heading}</h1>
+                <p style="margin:0 0 20px;color:#6b7280;font-size:15px;line-height:1.6;">Here is your transaction summary from ${safeFromName}.</p>
+                <div style="background:#f8fafc;border-radius:8px;padding:16px;margin-bottom:20px;color:#0f172a;">
+                  <p style="margin:6px 0;"><strong>Item:</strong> ${safeProduct}</p>
+                  <p style="margin:6px 0;"><strong>Amount:</strong> ${formattedAmount}</p>
+                  ${coinsLine}
+                  <p style="margin:6px 0;"><strong>Order ID:</strong> <code>${safeOrderId}</code></p>
+                  <p style="margin:6px 0;"><strong>Date:</strong> ${safeDate}</p>
+                </div>
+                <p style="font-size:13px;color:#9ca3af;margin:0;line-height:1.6;">If you have any questions about this transaction, reply to support with your Order ID.</p>`;
+
+  const html = renderBaseEmailLayout({
+    title: isRefund ? 'Refund Processed' : 'Payment Receipt',
+    fromName: params.fromName,
+    contentHtml,
+  });
 
   return { subject, html };
 };

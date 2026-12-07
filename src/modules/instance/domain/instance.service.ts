@@ -1,7 +1,13 @@
-import { Inject, Injectable, Optional, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { decodeInstanceCursor } from '../transport/utils/instance-cursor.util';
+import { encodeBase64JsonCursor } from '@/common/utils/cursor.util';
+import {
+  INSTANCE_STATUSES,
+  type QuizInstancePlayerStatus,
+  type QuizInstanceStatus,
+} from '../types/instance.types';
+import { assertInstancePlayerTransition } from './instance-transitions';
 import { QUIZ_INSTANCE_REPOSITORY_PORT } from './ports';
 import type { QuizInstanceRepositoryPort, InstanceCursorPayload } from './ports';
 import { INSTANCE_DOMAIN_EVENT_BUS } from './events';
@@ -48,11 +54,7 @@ import {
   CountdownCancelledEvent,
   CountdownCompletedEvent,
 } from './events';
-import { AttemptCommandService } from '@/modules/attempt/domain/attempt-command.service';
-import {
-  INSTANCE_NOTIFICATION_PORT,
-  type InstanceNotificationPort,
-} from '@/modules/notification/domain/ports';
+import { AttemptApplicationService } from '@/modules/attempt/application/attempt.application.service';
 
 export { PlayerAlreadyJoinedError } from './errors';
 
@@ -65,14 +67,10 @@ export class InstanceService {
     private readonly eventBus: InstanceDomainEventBusPort,
     @InjectPinoLogger(InstanceService.name)
     private readonly logger: PinoLogger,
-    @Optional()
-    @Inject(forwardRef(() => INSTANCE_NOTIFICATION_PORT))
-    private readonly instanceNotifications?: InstanceNotificationPort,
     @Inject(QUIZ_REPOSITORY_PORT)
     private readonly quizRepository?: QuizRepositoryPort,
     @Optional()
-    @Inject(forwardRef(() => AttemptCommandService))
-    private readonly attemptCommandService?: AttemptCommandService,
+    private readonly attemptApplicationService?: AttemptApplicationService,
   ) {}
 
   async createInstance(params: {
@@ -174,13 +172,6 @@ export class InstanceService {
       this.eventBus.emitPlayerJoined(
         new PlayerJoinedEvent(instanceId, user.sub, totalPlayers, nowIso),
       );
-
-      void this.notifyHostPlayerJoined({
-        instanceId,
-        hostUserId: instance.hostUserId,
-        joiningUserId: user.sub,
-        totalPlayers,
-      });
 
       return { message: 'Joined the instance successfully' };
     } catch (error) {
@@ -486,7 +477,7 @@ export class InstanceService {
         new CountdownCancelledEvent(
           params.instanceId,
           instance.hostUserId,
-          'host_disconnected',
+          'min_players_not_met',
           nowIso,
         ),
       );
@@ -592,15 +583,17 @@ export class InstanceService {
     if (!player || player.status !== 'disconnected') {
       return;
     }
+    const nextStatus: QuizInstancePlayerStatus = player.attemptId ? 'playing' : 'joined';
+    assertInstancePlayerTransition(player.status, nextStatus);
     await this.instanceRepository.updatePlayerStatus({
       instanceId,
       userId,
-      status: player.attemptId ? 'playing' : 'joined',
+      status: nextStatus,
     });
   }
 
   async completePlayerAttemptIfStarted(instanceId: string, userId: string): Promise<void> {
-    if (!this.attemptCommandService) {
+    if (!this.attemptApplicationService) {
       return;
     }
 
@@ -615,10 +608,10 @@ export class InstanceService {
     }
 
     try {
-      await this.attemptCommandService.completeAttempt(player.attemptId, {
-        sub: player.userId,
-        role: 'user',
-      });
+      await this.attemptApplicationService.completeAttemptForSystem(
+        player.attemptId,
+        player.userId,
+      );
     } catch (error) {
       this.logger.warn({
         event: 'instance_auto_complete_attempt_failed',
@@ -631,23 +624,23 @@ export class InstanceService {
   }
 
   private async completePendingPlayerAttempts(instanceId: string): Promise<void> {
-    if (!this.attemptCommandService) {
+    if (!this.attemptApplicationService) {
       return;
     }
 
+    const attemptApp = this.attemptApplicationService;
     const players = await this.instanceRepository.listPlayers(instanceId);
     await Promise.allSettled(
       players
         .filter((p) => p.attemptId !== null && p.status !== 'finished')
         .map(async (p) => {
-          const attemptInfo = await this.instanceRepository.getAttemptContextInfo(p.attemptId!);
+          const attemptId = p.attemptId;
+          if (!attemptId) return;
+          const attemptInfo = await this.instanceRepository.getAttemptContextInfo(attemptId);
           if (!attemptInfo || attemptInfo.status !== 'started') {
             return;
           }
-          await this.attemptCommandService!.completeAttempt(p.attemptId!, {
-            sub: p.userId,
-            role: 'user',
-          });
+          await attemptApp.completeAttemptForSystem(attemptId, p.userId);
         }),
     );
   }
@@ -871,7 +864,7 @@ export class InstanceService {
 
   async listInstances(params: {
     limit: number;
-    cursor?: string | null;
+    cursor?: InstanceCursorPayload | null;
     filters?: {
       status?: string;
       difficulty?: string;
@@ -885,20 +878,16 @@ export class InstanceService {
     nextCursor: string | null;
   }> {
     const limit = params.limit ?? 20;
-    const cursorValue = typeof params.cursor === 'string' ? params.cursor : undefined;
 
     if (params.filters?.status) {
-      const validStatuses = ['open', 'countdown', 'running', 'closed', 'finished'] as const;
-      if (!validStatuses.includes(params.filters.status as (typeof validStatuses)[number])) {
+      if (!INSTANCE_STATUSES.includes(params.filters.status as QuizInstanceStatus)) {
         throw new Error(
-          `Invalid status filter: '${params.filters.status}'. Valid values: ${validStatuses.join(', ')}`,
+          `Invalid status filter: '${params.filters.status}'. Valid values: ${INSTANCE_STATUSES.join(', ')}`,
         );
       }
     }
 
-    const cursor: InstanceCursorPayload | null = cursorValue
-      ? decodeInstanceCursor(cursorValue)
-      : null;
+    const cursor: InstanceCursorPayload | null = params.cursor ?? null;
 
     const rows = await this.instanceRepository.listInstances({
       limit,
@@ -923,12 +912,10 @@ export class InstanceService {
       hasNextPage,
       nextCursor:
         hasNextPage && lastItem
-          ? Buffer.from(
-              JSON.stringify({
-                createdAt: new Date(lastItem.createdAt).toISOString(),
-                instanceId: lastItem.instanceId,
-              }),
-            ).toString('base64url')
+          ? encodeBase64JsonCursor({
+              createdAt: new Date(lastItem.createdAt).toISOString(),
+              instanceId: lastItem.instanceId,
+            })
           : null,
     };
   }
@@ -959,89 +946,12 @@ export class InstanceService {
     const lastItem = items.at(-1);
     const nextCursor =
       hasNextPage && lastItem
-        ? Buffer.from(
-            JSON.stringify({
-              joinedAt: new Date(lastItem.joinedAt).toISOString(),
-              instancePlayerId: lastItem.instancePlayerId,
-            }),
-            'utf8',
-          ).toString('base64url')
+        ? encodeBase64JsonCursor({
+            joinedAt: new Date(lastItem.joinedAt).toISOString(),
+            instancePlayerId: lastItem.instancePlayerId,
+          })
         : null;
 
     return { items, hasNextPage, nextCursor };
-  }
-
-  async notifyHostPlayerJoined(params: {
-    instanceId: string;
-    hostUserId: string;
-    joiningUserId: string;
-    totalPlayers: number;
-  }): Promise<void> {
-    await this.sendHostNotification({
-      userId: params.hostUserId,
-      title: 'Player Joined',
-      body: `A player joined your quiz instance (${params.totalPlayers} player${params.totalPlayers !== 1 ? 's' : ''} online).`,
-      metadata: {
-        instanceId: params.instanceId,
-        joiningUserId: params.joiningUserId,
-        event: 'player_joined',
-        errorCode: 'PLAYER_JOINED',
-      },
-    });
-  }
-
-  async notifyHostPlayerDisconnected(params: {
-    instanceId: string;
-    hostUserId: string;
-    leavingUserId: string;
-    totalPlayers: number;
-  }): Promise<void> {
-    await this.sendHostNotification({
-      userId: params.hostUserId,
-      title: 'Player Left',
-      body: `A player left your quiz instance (${params.totalPlayers} player${params.totalPlayers !== 1 ? 's' : ''} online).`,
-      metadata: {
-        instanceId: params.instanceId,
-        leavingUserId: params.leavingUserId,
-        event: 'player_disconnected',
-        errorCode: 'PLAYER_DISCONNECTED',
-      },
-    });
-  }
-
-  private async sendHostNotification(params: {
-    userId: string;
-    title: string;
-    body: string;
-    metadata: Record<string, unknown>;
-  }): Promise<void> {
-    if (!this.instanceNotifications) {
-      this.logger.warn({
-        event: 'instance_notification_port_unavailable',
-        message: 'INSTANCE_NOTIFICATION_PORT not injected; skipping notification',
-      });
-      return;
-    }
-
-    try {
-      await this.instanceNotifications.notifyHostSystemAnnouncement({
-        userId: params.userId,
-        title: params.title,
-        body: params.body,
-        metadata: params.metadata,
-      });
-
-      this.logger.debug({
-        event: 'host_notification_sent',
-        userId: params.userId,
-        title: params.title,
-      });
-    } catch (error) {
-      this.logger.error({
-        event: 'host_notification_failed',
-        userId: params.userId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
   }
 }

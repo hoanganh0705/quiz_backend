@@ -178,7 +178,8 @@ export class CountdownCancelledEvent {
   constructor(
     public readonly instanceId: string,
     public readonly hostUserId: string,
-    public readonly reason: 'host_cancelled' | 'host_disconnected' | 'instance_closed',
+    public readonly reason:
+      'host_cancelled' | 'host_disconnected' | 'instance_closed' | 'min_players_not_met',
     public readonly nowIso: string,
   ) {}
 

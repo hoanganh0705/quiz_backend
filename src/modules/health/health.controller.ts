@@ -1,22 +1,49 @@
-import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
-import { SkipThrottle } from '@nestjs/throttler';
-import type { Response } from 'express';
+import { Controller, Get, HttpStatus, Inject, Optional, Res } from '@nestjs/common';
 import { ApiOperation, ApiServiceUnavailableResponse, ApiTags } from '@nestjs/swagger';
+import { SkipThrottle } from '@nestjs/throttler';
+
+import { sql } from 'drizzle-orm';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { RedisService } from '@/core/redis/redis.service';
+import { STORAGE_PORT } from '@/core/storage';
+
 import { Public } from '@/common/decorators/public.decorator';
 import { ApiOkResource } from '@/common/swagger/api-ok';
-import { sql } from 'drizzle-orm';
-import { STORAGE_PORT } from '@/core/storage';
-import type { StoragePort } from '@/core/storage';
-import {
-  HealthStatusDto,
-  type HealthStatusValue,
-  type ProbeResultDto,
-} from './dto/health-status.dto';
-import { HealthPresenter } from './health.presenter';
+
+import { HealthStatusDto } from './dto/health-status.dto';
 import { HealthQueueProbe } from './health-queue-probe';
+import { HealthPresenter } from './health.presenter';
+
+import type { Response } from 'express';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { StoragePort } from '@/core/storage';
+import type { HealthStatusValue, ProbeResultDto } from './dto/health-status.dto';
+
+const HEALTH_PROBE_TIMEOUT_MS = 2_500;
+
+class ProbeTimeoutError extends Error {
+  constructor(label: string, timeoutMs: number) {
+    super(`${label} probe timed out after ${timeoutMs}ms`);
+    this.name = 'ProbeTimeoutError';
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new ProbeTimeoutError(label, timeoutMs)), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 @Public()
 @SkipThrottle()
@@ -29,6 +56,9 @@ export class HealthController {
     @Inject(STORAGE_PORT) private readonly storage: StoragePort,
     private readonly presenter: HealthPresenter,
     private readonly queueProbe: HealthQueueProbe,
+    @Optional()
+    @InjectPinoLogger(HealthController.name)
+    private readonly logger?: PinoLogger,
   ) {}
 
   @Get()
@@ -87,35 +117,47 @@ export class HealthController {
 
   private async probeDb(): Promise<'up' | 'down'> {
     try {
-      await this.db.execute(sql`SELECT 1`);
+      await withTimeout(this.db.execute(sql`SELECT 1`), HEALTH_PROBE_TIMEOUT_MS, 'database');
       return 'up';
-    } catch {
+    } catch (error) {
+      this.logger?.warn({
+        event: 'health_probe_database_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
       return 'down';
     }
   }
 
   private async probeRedis(): Promise<ProbeResultDto> {
     try {
-      const reply = await this.redisService.ping();
+      const reply = await withTimeout(this.redisService.ping(), HEALTH_PROBE_TIMEOUT_MS, 'redis');
       return reply === 'PONG' || typeof reply === 'string'
         ? { status: 'up', detail: null }
-        : { status: 'degraded', detail: `unexpected reply: ${reply as string}` };
+        : { status: 'degraded', detail: 'unexpected_reply' };
     } catch (error) {
+      this.logger?.warn({
+        event: 'health_probe_redis_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
       return {
         status: 'down',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: error instanceof ProbeTimeoutError ? 'timeout' : 'unavailable',
       };
     }
   }
 
   private async probeStorage(): Promise<ProbeResultDto> {
     try {
-      await this.storage.ping();
+      await withTimeout(this.storage.ping(), HEALTH_PROBE_TIMEOUT_MS, 'storage');
       return { status: 'up', detail: null };
     } catch (error) {
+      this.logger?.warn({
+        event: 'health_probe_storage_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
       return {
         status: 'down',
-        detail: error instanceof Error ? error.message : String(error),
+        detail: error instanceof ProbeTimeoutError ? 'timeout' : 'unavailable',
       };
     }
   }

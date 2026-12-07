@@ -2,7 +2,7 @@ import type { CoinReason } from '../types/coin.types';
 
 export interface CoinEventInput {
   userId: string;
-  source: 'attempt' | 'daily' | 'streak' | 'badge' | 'tournament';
+  source: 'attempt' | 'daily' | 'streak' | 'badge' | 'tournament' | 'admin';
   amount: number;
   reason: CoinReason;
   referenceId: string;

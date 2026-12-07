@@ -21,6 +21,7 @@ import {
   type ListCommentsParamsForPort,
 } from '../../domain/ports/comment-repository.port';
 import { MAX_REPLIES_PER_COMMENT } from '../../domain/constants';
+import { CommentForbiddenError, CommentNotFoundError } from '../../domain/errors';
 import type {
   AuthorView,
   CommentView,
@@ -145,7 +146,7 @@ export class CommentRepository implements CommentRepositoryPort {
       .leftJoin(users, eq(commentRows.authorId, users.userId))
       .leftJoin(userProfiles, eq(commentRows.authorId, userProfiles.userId))
       .where(eq(commentRows.commentId, commentId))
-      .for('update')
+      .for('update', { of: commentRows })
       .limit(1);
 
     if (!row) return null;
@@ -224,22 +225,6 @@ export class CommentRepository implements CommentRepositoryPort {
       userVotes.set(v.commentId, v.value);
     }
 
-    if (params.viewerId && repliesResult.length > 0) {
-      const replyIds = repliesResult.map((r) => r.id);
-      const replyVoteRows = await this.db
-        .select({
-          commentId: commentVotes.commentId,
-          value: commentVotes.value,
-        })
-        .from(commentVotes)
-        .where(
-          and(eq(commentVotes.userId, params.viewerId), inArray(commentVotes.commentId, replyIds)),
-        );
-      for (const v of replyVoteRows) {
-        userVotes.set(v.commentId, v.value);
-      }
-    }
-
     return trimmedTopLevel.map((comment) => ({
       ...comment,
       replies: repliesByParent.get(comment.id) ?? [],
@@ -255,7 +240,11 @@ export class CommentRepository implements CommentRepositoryPort {
     });
   }
 
-  async editComment(params: import('../../domain/types').EditCommentParams): Promise<CommentView> {
+  async editComment(
+    params: import('../../domain/types').EditCommentParams,
+    tx?: Db,
+  ): Promise<CommentView> {
+    const client = this.asDrizzle(tx);
     const where = [
       eq(commentRows.commentId, params.commentId),
       eq(commentRows.authorId, params.authorId),
@@ -265,22 +254,22 @@ export class CommentRepository implements CommentRepositoryPort {
       where.push(eq(commentRows.updatedAt, params.expectedUpdatedAt));
     }
 
-    const [updated] = await this.db
+    const [updated] = await client
       .update(commentRows)
       .set({ body: params.body, updatedAt: new Date().toISOString() })
       .where(and(...where))
       .returning();
 
     if (!updated) {
-      const exists = await this.db
+      const exists = await client
         .select({ authorId: commentRows.authorId })
         .from(commentRows)
         .where(and(eq(commentRows.commentId, params.commentId), notDeleted(commentRows.deletedAt)))
         .limit(1);
       if (exists.length === 0) {
-        throw new Error('Comment not found');
+        throw new CommentNotFoundError(params.commentId);
       }
-      throw new Error('Comment not found or not authorized');
+      throw new CommentForbiddenError();
     }
     const author = await this.getAuthorById(updated.authorId);
     return commentAuthorForView({ row: updated, author });
@@ -334,13 +323,13 @@ export class CommentRepository implements CommentRepositoryPort {
   }> {
     const client = this.asDrizzle(tx);
     const now = new Date().toISOString();
-    const totalDelta = deltaUpvotes + deltaDownvotes;
+    const netDelta = deltaUpvotes - deltaDownvotes;
     const [row] = await client
       .update(commentRows)
       .set({
         upvotesCount: sql`GREATEST(0, ${commentRows.upvotesCount} + ${deltaUpvotes})`,
         downvotesCount: sql`GREATEST(0, ${commentRows.downvotesCount} + ${deltaDownvotes})`,
-        votesCount: sql`GREATEST(0, ${commentRows.votesCount} + ${totalDelta})`,
+        votesCount: sql`${commentRows.votesCount} + ${netDelta}`,
         updatedAt: now,
       })
       .where(eq(commentRows.commentId, commentId))
@@ -362,14 +351,15 @@ export class CommentRepository implements CommentRepositoryPort {
     await client
       .update(commentRows)
       .set({
-        repliesCount: sql`${commentRows.repliesCount} + ${delta}`,
+        repliesCount: sql`GREATEST(0, ${commentRows.repliesCount} + ${delta})`,
         updatedAt: new Date().toISOString(),
       })
       .where(eq(commentRows.commentId, commentId));
   }
 
-  async countReplies(parentCommentId: string): Promise<number> {
-    const [result] = await this.db
+  async countReplies(parentCommentId: string, tx?: Db): Promise<number> {
+    const client = this.asDrizzle(tx);
+    const [result] = await client
       .select({ count: count() })
       .from(commentRows)
       .where(
@@ -516,25 +506,56 @@ export class CommentRepository implements CommentRepositoryPort {
     const result = await this.db.transaction(async (tx) => {
       const repliesResult = await tx.execute(sql`
         UPDATE comments AS c
-        SET replies_count = counts.cnt,
+        SET replies_count = actual.cnt,
             updated_at    = NOW()
         FROM (
-          SELECT parent_comment_id AS comment_id, COUNT(*)::int AS cnt
-          FROM comments
-          WHERE deleted_at IS NULL
-            AND parent_comment_id IS NOT NULL
-          GROUP BY parent_comment_id
-        ) AS counts
-        WHERE c.comment_id = counts.comment_id
-          AND c.replies_count IS DISTINCT FROM counts.cnt
+          SELECT p.comment_id,
+                 COALESCE(COUNT(r.comment_id), 0)::int AS cnt
+          FROM comments AS p
+          LEFT JOIN comments AS r
+            ON r.parent_comment_id = p.comment_id
+           AND r.deleted_at IS NULL
+          WHERE p.deleted_at IS NULL
+            AND p.parent_comment_id IS NULL
+          GROUP BY p.comment_id
+        ) AS actual
+        WHERE c.comment_id = actual.comment_id
+          AND c.replies_count IS DISTINCT FROM actual.cnt
+        RETURNING 1
+      `);
+
+      const votesResult = await tx.execute(sql`
+        UPDATE comments AS c
+        SET upvotes_count   = actual.upvotes,
+            downvotes_count = actual.downvotes,
+            votes_count     = actual.upvotes - actual.downvotes,
+            updated_at      = NOW()
+        FROM (
+          SELECT p.comment_id,
+                 COALESCE(COUNT(*) FILTER (WHERE v.value = 'upvote'), 0)::int   AS upvotes,
+                 COALESCE(COUNT(*) FILTER (WHERE v.value = 'downvote'), 0)::int AS downvotes
+          FROM comments AS p
+          LEFT JOIN comment_votes AS v
+            ON v.comment_id = p.comment_id
+          WHERE p.deleted_at IS NULL
+          GROUP BY p.comment_id
+        ) AS actual
+        WHERE c.comment_id = actual.comment_id
+          AND (
+            c.upvotes_count IS DISTINCT FROM actual.upvotes
+            OR c.downvotes_count IS DISTINCT FROM actual.downvotes
+            OR c.votes_count IS DISTINCT FROM (actual.upvotes - actual.downvotes)
+          )
         RETURNING 1
       `);
 
       const repliesRows = (repliesResult as unknown as { rows?: { length?: number } }).rows;
+      const votesRows = (votesResult as unknown as { rows?: { length?: number } }).rows;
       const replies = typeof repliesRows?.length === 'number' ? repliesRows.length : 0;
+      const comments = typeof votesRows?.length === 'number' ? votesRows.length : 0;
 
       return {
-        comments: 0,
+        comments,
         replies,
       };
     });
@@ -556,24 +577,6 @@ export class CommentRepository implements CommentRepositoryPort {
 
     if (!row) return null;
     return this.getAuthorById(row.authorId, tx);
-  }
-
-  async getUsername(userId: string): Promise<string | null> {
-    const [row] = await this.db
-      .select({ username: users.username })
-      .from(users)
-      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
-      .limit(1);
-    return row?.username ?? null;
-  }
-
-  async getUsernamesForUsers(userIds: string[]): Promise<Map<string, string>> {
-    if (userIds.length === 0) return new Map();
-    const rows = await this.db
-      .select({ userId: users.userId, username: users.username })
-      .from(users)
-      .where(and(inArray(users.userId, userIds), notDeleted(users.deletedAt)));
-    return new Map(rows.map((r) => [r.userId, r.username]));
   }
 
   async transactionally<T>(fn: (tx: Db) => Promise<T>): Promise<T> {

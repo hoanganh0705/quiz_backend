@@ -4,7 +4,10 @@ import { notDeleted } from '@/common/database/soft-delete.helper';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { tournaments, tournamentParticipants, users, userProfiles } from '@/core/database/schema';
-import type { TournamentParticipantStatus } from '@/modules/tournament/types/tournament.types';
+import type {
+  TournamentParticipantStatus,
+  TournamentStatus,
+} from '@/modules/tournament/types/tournament.types';
 import type {
   TournamentParticipantRow,
   TournamentParticipantListItemRow,
@@ -178,12 +181,13 @@ export class TournamentParticipantRepository {
     nowIso: string;
     tx?: unknown;
   }): Promise<{ participant: TournamentParticipantRow; inserted: boolean; reactivated: boolean }> {
-    return (params.tx != null ? (params.tx as DrizzleDB) : this.db).transaction(async (tx) => {
+    const run = async (tx: DrizzleDB) => {
       const [tournament] = await tx
         .select({
           tournamentId: tournaments.tournamentId,
           maxParticipants: tournaments.maxParticipants,
           status: tournaments.status,
+          startAt: tournaments.startAt,
         })
         .from(tournaments)
         .where(
@@ -193,60 +197,11 @@ export class TournamentParticipantRepository {
         .for('update');
 
       if (!tournament) {
-        throw new Error('Tournament not found');
+        throw new Error('TOURNAMENT_NOT_FOUND');
       }
 
-      if (tournament.maxParticipants !== null) {
-        const activeCountResult = await tx
-          .select({ activeCount: count() })
-          .from(tournamentParticipants)
-          .where(
-            and(
-              eq(tournamentParticipants.tournamentId, params.tournamentId),
-              eq(tournamentParticipants.status, 'active' as TournamentParticipantStatus),
-            ),
-          )
-          .limit(1);
-
-        const activeCount = activeCountResult[0]?.activeCount ?? 0;
-        if (activeCount >= tournament.maxParticipants) {
-          throw new Error('TOURNAMENT_FULL');
-        }
-      }
-
-      const inserted = await tx
-        .insert(tournamentParticipants)
-        .values({
-          tournamentId: params.tournamentId,
-          userId: params.userId,
-          registeredAt: params.nowIso,
-          totalScore: 0,
-          totalTimeMs: 0,
-          status: 'active' as TournamentParticipantStatus,
-          updatedAt: params.nowIso,
-        })
-        .onConflictDoNothing({
-          target: [tournamentParticipants.tournamentId, tournamentParticipants.userId],
-        })
-        .returning({
-          participantId: tournamentParticipants.participantId,
-          tournamentId: tournamentParticipants.tournamentId,
-          userId: tournamentParticipants.userId,
-          registeredAt: tournamentParticipants.registeredAt,
-          totalScore: tournamentParticipants.totalScore,
-          totalTimeMs: tournamentParticipants.totalTimeMs,
-          rankFinal: tournamentParticipants.rankFinal,
-          status: tournamentParticipants.status,
-          withdrawnAt: tournamentParticipants.withdrawnAt,
-          updatedAt: tournamentParticipants.updatedAt,
-        });
-
-      if (inserted.length > 0) {
-        return {
-          participant: inserted[0],
-          inserted: true,
-          reactivated: false,
-        };
+      if (tournament.status !== 'registration' || tournament.startAt <= params.nowIso) {
+        throw new Error('TOURNAMENT_REGISTRATION_CLOSED');
       }
 
       const [existing] = await tx
@@ -271,15 +226,38 @@ export class TournamentParticipantRepository {
         )
         .limit(1);
 
-      if (!existing) {
-        throw new Error('Participant not found after registration conflict');
+      if (existing) {
+        if (existing.status === 'active') {
+          return {
+            participant: existing,
+            inserted: false,
+            reactivated: false,
+          };
+        }
+        if (existing.status === 'completed') {
+          throw new Error('TOURNAMENT_PARTICIPANT_STATE:completed');
+        }
       }
 
-      if (existing.status === 'completed') {
-        throw new Error('TOURNAMENT_PARTICIPANT_STATE:completed');
+      if (tournament.maxParticipants !== null) {
+        const activeCountResult = await tx
+          .select({ activeCount: count() })
+          .from(tournamentParticipants)
+          .where(
+            and(
+              eq(tournamentParticipants.tournamentId, params.tournamentId),
+              eq(tournamentParticipants.status, 'active' as TournamentParticipantStatus),
+            ),
+          )
+          .limit(1);
+
+        const activeCount = Number(activeCountResult[0]?.activeCount ?? 0);
+        if (activeCount >= tournament.maxParticipants) {
+          throw new Error('TOURNAMENT_FULL');
+        }
       }
 
-      if (existing.status === 'withdrawn') {
+      if (existing && existing.status === 'withdrawn') {
         const [reactivated] = await tx
           .update(tournamentParticipants)
           .set({
@@ -308,24 +286,55 @@ export class TournamentParticipantRepository {
         };
       }
 
+      const [inserted] = await tx
+        .insert(tournamentParticipants)
+        .values({
+          tournamentId: params.tournamentId,
+          userId: params.userId,
+          registeredAt: params.nowIso,
+          totalScore: 0,
+          totalTimeMs: 0,
+          status: 'active' as TournamentParticipantStatus,
+          updatedAt: params.nowIso,
+        })
+        .returning({
+          participantId: tournamentParticipants.participantId,
+          tournamentId: tournamentParticipants.tournamentId,
+          userId: tournamentParticipants.userId,
+          registeredAt: tournamentParticipants.registeredAt,
+          totalScore: tournamentParticipants.totalScore,
+          totalTimeMs: tournamentParticipants.totalTimeMs,
+          rankFinal: tournamentParticipants.rankFinal,
+          status: tournamentParticipants.status,
+          withdrawnAt: tournamentParticipants.withdrawnAt,
+          updatedAt: tournamentParticipants.updatedAt,
+        });
+
       return {
-        participant: existing,
-        inserted: false,
+        participant: inserted,
+        inserted: true,
         reactivated: false,
       };
-    });
+    };
+
+    if (params.tx != null) {
+      return run(params.tx as DrizzleDB);
+    }
+
+    return this.db.transaction((tx) => run(tx as unknown as DrizzleDB));
   }
 
-  // Locks the tournament row with `SELECT … FOR UPDATE`, then conditionally updates the participant to `status='withdrawn'` only when they are currently `active`. This prevents the TOCTOU race described in the port interface.
+  // Locks the tournament row with `SELECT … FOR UPDATE`, verifies allowed status if provided, then conditionally updates the participant to `status='withdrawn'` only when they are currently `active`.
   async atomicWithdraw(params: {
     tournamentId: string;
     userId: string;
     nowIso: string;
+    allowedStatuses?: readonly TournamentStatus[];
     tx?: unknown;
   }): Promise<TournamentParticipantRow | null> {
-    return (params.tx != null ? (params.tx as DrizzleDB) : this.db).transaction(async (tx) => {
+    const run = async (tx: DrizzleDB) => {
       const [tournament] = await tx
-        .select({ tournamentId: tournaments.tournamentId })
+        .select({ tournamentId: tournaments.tournamentId, status: tournaments.status })
         .from(tournaments)
         .where(
           and(eq(tournaments.tournamentId, params.tournamentId), notDeleted(tournaments.deletedAt)),
@@ -335,6 +344,14 @@ export class TournamentParticipantRepository {
 
       if (!tournament) {
         return null;
+      }
+
+      if (
+        params.allowedStatuses &&
+        params.allowedStatuses.length > 0 &&
+        !params.allowedStatuses.includes(tournament.status)
+      ) {
+        throw new Error('TOURNAMENT_WITHDRAW_CLOSED');
       }
 
       const [withdrawn] = await tx
@@ -365,7 +382,13 @@ export class TournamentParticipantRepository {
         });
 
       return withdrawn ?? null;
-    });
+    };
+
+    if (params.tx != null) {
+      return run(params.tx as DrizzleDB);
+    }
+
+    return this.db.transaction((tx) => run(tx as unknown as DrizzleDB));
   }
 
   async countParticipants(tournamentId: string): Promise<number> {
@@ -499,9 +522,11 @@ export class TournamentParticipantRepository {
     const totalResult = await this.db
       .select({ count: count() })
       .from(tournamentParticipants)
+      .innerJoin(users, eq(tournamentParticipants.userId, users.userId))
       .where(
         and(
           eq(tournamentParticipants.tournamentId, params.tournamentId),
+          notDeleted(users.deletedAt),
           or(
             eq(tournamentParticipants.status, 'active'),
             eq(tournamentParticipants.status, 'completed'),
@@ -528,7 +553,9 @@ export class TournamentParticipantRepository {
         avatarUrl: userProfiles.avatarUrl,
         rank: sql<number>`RANK() OVER (
           ORDER BY ${tournamentParticipants.totalScore} DESC, ${tournamentParticipants.totalTimeMs} ASC
-        )`.as('rank'),
+        )`
+          .mapWith(Number)
+          .as('rank'),
       })
       .from(tournamentParticipants)
       .innerJoin(users, eq(tournamentParticipants.userId, users.userId))
@@ -536,6 +563,7 @@ export class TournamentParticipantRepository {
       .where(
         and(
           eq(tournamentParticipants.tournamentId, params.tournamentId),
+          notDeleted(users.deletedAt),
           or(
             eq(tournamentParticipants.status, 'active'),
             eq(tournamentParticipants.status, 'completed'),
@@ -636,11 +664,6 @@ export class TournamentParticipantRepository {
         SELECT tp.participant_id
         FROM tournament_participants tp
         WHERE tp.updated_at > NOW() - INTERVAL '7 days'
-      ),
-      before_totals AS (
-        SELECT tp.participant_id, tp.total_score, tp.total_time_ms
-        FROM tournament_participants tp
-        INNER JOIN recent_active ra ON ra.participant_id = tp.participant_id
       ),
       agg AS (
         SELECT

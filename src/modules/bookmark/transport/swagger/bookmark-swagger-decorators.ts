@@ -276,6 +276,7 @@ export const ApiCollectionAnalyticsResponse = (): MethodDecorator =>
     ),
     ApiBadRequestResponse(problem.badRequest(analyticsBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(analyticsUnauthorizedExample)),
+    ApiForbiddenResponse(problem.forbidden(addBookmarkForbiddenExample)),
     ApiNotFoundResponse(problem.notFound(analyticsNotFoundExample)),
     ApiInternalServerErrorResponse(problem.internalError(analyticsInternalErrorExample)),
   );
@@ -333,7 +334,7 @@ export const ApiBulkRemoveBookmarksResponse = (): MethodDecorator =>
 
 export const ApiRemoveBookmarkResponse = (): MethodDecorator =>
   applyDecorators(
-    ApiNoContent('Bookmark removed. Returns 204 even if the bookmark did not exist (idempotent).'),
+    ApiNoContent('Bookmark removed. Returns 404 if the bookmark does not exist.'),
     ApiBadRequestResponse(problem.badRequest(removeBookmarkBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(removeBookmarkUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(removeBookmarkForbiddenExample)),
@@ -409,7 +410,7 @@ export const ApiMyBookmarkStatsResponse = (): MethodDecorator =>
 export const ApiDeleteCollectionResponse = (): MethodDecorator =>
   applyDecorators(
     ApiNoContent(
-      'Collection deleted (hard delete — not recoverable via the API). Returns 204 even if the collection did not exist (idempotent).',
+      'Collection deleted (hard delete — not recoverable via the API). Returns 404 if the collection does not exist and 403 if not owned by the caller.',
     ),
     ApiBadRequestResponse(problem.badRequest(deleteCollectionBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(deleteCollectionUnauthorizedExample)),

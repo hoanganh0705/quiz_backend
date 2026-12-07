@@ -76,11 +76,44 @@ export class RankHistoryRepository {
     return existing as RankHistoryRow;
   }
 
+  async createRankHistoryBatch(
+    entries: ReadonlyArray<{
+      userId: string;
+      period: RankingPeriod;
+      snapshotDate: Date;
+      rank: number;
+      xp: number;
+      recordedAt?: Date;
+    }>,
+  ): Promise<number> {
+    if (entries.length === 0) return 0;
+
+    const nowIso = new Date().toISOString();
+    const values = entries.map((entry) => ({
+      userId: entry.userId,
+      period: entry.period,
+      snapshotDate: entry.snapshotDate.toISOString(),
+      rank: entry.rank,
+      xp: entry.xp,
+      recordedAt: entry.recordedAt ? entry.recordedAt.toISOString() : nowIso,
+    }));
+
+    const result = (await this.db
+      .insert(rankHistory)
+      .values(values)
+      .onConflictDoNothing({
+        target: [rankHistory.userId, rankHistory.period, rankHistory.snapshotDate],
+      })) as unknown as { rowCount?: number | null };
+
+    return result.rowCount ?? 0;
+  }
+
   async getUserRankingHistory(params: {
     userId: string;
     period: RankingPeriod;
     from?: Date;
     to?: Date;
+    limit?: number;
   }): Promise<RankHistoryRow[]> {
     const conditions = [
       eq(rankHistory.userId, params.userId),
@@ -95,9 +128,12 @@ export class RankHistoryRepository {
       conditions.push(lte(rankHistory.snapshotDate, params.to.toISOString()));
     }
 
+    const effectiveLimit = Math.min(Math.max(params.limit ?? 365, 1), 1000);
+
     const results = await this.db.query.rankHistory.findMany({
       where: and(...conditions),
       orderBy: [asc(rankHistory.snapshotDate), asc(rankHistory.recordedAt)],
+      limit: effectiveLimit,
     });
 
     return results as RankHistoryRow[];
@@ -129,36 +165,51 @@ export class RankHistoryRepository {
     }
 
     const tupleChunks: ReturnType<typeof sql>[] = params.tuples.map((t) => {
-      return sql`(${t.userId}::text, ${t.period}::text)`;
+      return sql`(${t.userId}::uuid, ${t.period}::text)`;
     });
     const valuePlaceholders = sql.join(tupleChunks, sql`, `);
 
     const statement = sql`
-      WITH latest AS (
-        SELECT user_id, period, MAX(snapshot_date) AS max_date
-          FROM ${rankHistory}
-         WHERE (user_id, period) IN (${valuePlaceholders})
-         GROUP BY user_id, period
-      )
-      SELECT rh.user_id        AS "userId",
-             rh.period         AS "period",
-             rh.rank           AS "rank",
-             rh.xp             AS "xp",
-             rh.snapshot_date  AS "snapshotDate"
+      WITH ranked_snapshots AS (
+        SELECT
+          rh.history_id    AS "historyId",
+          rh.user_id       AS "userId",
+          rh.period        AS "period",
+          rh.rank          AS "rank",
+          rh.xp            AS "xp",
+          rh.snapshot_date AS "snapshotDate",
+          rh.recorded_at   AS "recordedAt",
+          ROW_NUMBER() OVER (
+            PARTITION BY rh.user_id, rh.period
+            ORDER BY rh.snapshot_date DESC, rh.recorded_at DESC
+          ) AS rn
         FROM ${rankHistory} rh
-        JOIN latest l
-          ON l.user_id = rh.user_id
-         AND l.period  = rh.period
-         AND l.max_date = rh.snapshot_date
+        WHERE (rh.user_id, rh.period) IN (${valuePlaceholders})
+      )
+      SELECT
+        "historyId",
+        "userId",
+        "period",
+        "rank",
+        "xp",
+        "snapshotDate",
+        "recordedAt",
+        rn
+      FROM ranked_snapshots
+      WHERE rn <= 2
+      ORDER BY "userId", "period", rn ASC
     `;
 
     const rows = (await this.db.execute(statement)) as unknown as {
       rows: Array<{
+        historyId: string;
         userId: string;
         period: string;
-        rank: number;
-        xp: number;
+        rank: number | string;
+        xp: number | string;
         snapshotDate: string;
+        recordedAt: string;
+        rn: number | string;
       }>;
     };
 
@@ -181,19 +232,18 @@ export class RankHistoryRepository {
       }
 
       const snapshot: RankHistoryRow = {
-        historyId: '',
+        historyId: row.historyId ?? '',
         userId: row.userId,
         period,
         snapshotDate: row.snapshotDate,
-        rank: row.rank,
-        xp: row.xp,
-        recordedAt: row.snapshotDate,
+        rank: Number(row.rank),
+        xp: Number(row.xp),
+        recordedAt: row.recordedAt ?? row.snapshotDate,
       };
 
-      if (pair.current === null || row.snapshotDate >= pair.current.snapshotDate) {
-        pair.previous = pair.current;
+      if (Number(row.rn) === 1) {
         pair.current = snapshot;
-      } else if (pair.previous === null || row.snapshotDate >= pair.previous.snapshotDate) {
+      } else {
         pair.previous = snapshot;
       }
     }

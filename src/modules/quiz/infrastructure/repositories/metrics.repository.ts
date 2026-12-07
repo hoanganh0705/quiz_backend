@@ -69,7 +69,7 @@ export class MetricsRepository implements MetricsRepositoryPort {
         and(
           // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
           eq(quizVersions.quizId, quizId),
-          sql`${quizAttempts.status} IN ('started', 'completed')`,
+          sql`${quizAttempts.status} IN ('started', 'completed', 'abandoned')`,
         ),
       );
 
@@ -147,8 +147,17 @@ export class MetricsRepository implements MetricsRepositoryPort {
     since: Date,
     weight: number,
   ): Promise<number> {
-    const attempts = await this.db
-      .select({ createdAt: quizAttempts.createdAt })
+    const [row] = await this.db
+      .select({
+        score: sql<number>`COALESCE(SUM(
+          CASE
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizAttempts.createdAt})) / 3600.0 > 72 THEN 0.1
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizAttempts.createdAt})) / 3600.0 > 48 THEN 0.25
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizAttempts.createdAt})) / 3600.0 > 24 THEN 0.5
+            ELSE 1.0
+          END
+        ) * ${weight}, 0)::float8`,
+      })
       .from(quizAttempts)
       // eslint-disable-next-line @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-member-access
       .innerJoin(quizVersions, eq(quizAttempts.quizVersionId, quizVersions.quizVersionId))
@@ -157,10 +166,7 @@ export class MetricsRepository implements MetricsRepositoryPort {
         and(eq(quizVersions.quizId, quizId), gte(quizAttempts.createdAt, since.toISOString())),
       );
 
-    return this.applyTimeDecay(
-      attempts.map((a) => a.createdAt),
-      weight,
-    );
+    return Number(row?.score ?? 0);
   }
 
   private async calculateRecentBookmarksScore(
@@ -168,8 +174,17 @@ export class MetricsRepository implements MetricsRepositoryPort {
     since: Date,
     weight: number,
   ): Promise<number> {
-    const bookmarks = await this.db
-      .select({ bookmarkedAt: bookmarkedQuizzes.bookmarkedAt })
+    const [row] = await this.db
+      .select({
+        score: sql<number>`COALESCE(SUM(
+          CASE
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${bookmarkedQuizzes.bookmarkedAt})) / 3600.0 > 72 THEN 0.1
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${bookmarkedQuizzes.bookmarkedAt})) / 3600.0 > 48 THEN 0.25
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${bookmarkedQuizzes.bookmarkedAt})) / 3600.0 > 24 THEN 0.5
+            ELSE 1.0
+          END
+        ) * ${weight}, 0)::float8`,
+      })
       .from(bookmarkedQuizzes)
       .where(
         and(
@@ -178,10 +193,7 @@ export class MetricsRepository implements MetricsRepositoryPort {
         ),
       );
 
-    return this.applyTimeDecay(
-      bookmarks.map((b) => b.bookmarkedAt),
-      weight,
-    );
+    return Number(row?.score ?? 0);
   }
 
   private async calculateRecentReviewsScore(
@@ -189,8 +201,17 @@ export class MetricsRepository implements MetricsRepositoryPort {
     since: Date,
     weight: number,
   ): Promise<number> {
-    const reviews = await this.db
-      .select({ createdAt: quizReviews.createdAt })
+    const [row] = await this.db
+      .select({
+        score: sql<number>`COALESCE(SUM(
+          CASE
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizReviews.createdAt})) / 3600.0 > 72 THEN 0.1
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizReviews.createdAt})) / 3600.0 > 48 THEN 0.25
+            WHEN EXTRACT(EPOCH FROM (NOW() - ${quizReviews.createdAt})) / 3600.0 > 24 THEN 0.5
+            ELSE 1.0
+          END
+        ) * ${weight}, 0)::float8`,
+      })
       .from(quizReviews)
       .where(
         and(
@@ -200,35 +221,7 @@ export class MetricsRepository implements MetricsRepositoryPort {
         ),
       );
 
-    return this.applyTimeDecay(
-      reviews.map((r) => r.createdAt),
-      weight,
-    );
-  }
-
-  private applyTimeDecay(timestamps: (string | null)[], baseWeight: number): number {
-    const now = Date.now();
-    let totalScore = 0;
-
-    for (const timestamp of timestamps) {
-      if (!timestamp) continue;
-
-      const ageMs = now - new Date(timestamp).getTime();
-      const ageHours = ageMs / (1000 * 60 * 60);
-
-      let multiplier = 1.0;
-      if (ageHours > 72) {
-        multiplier = 0.1;
-      } else if (ageHours > 48) {
-        multiplier = 0.25;
-      } else if (ageHours > 24) {
-        multiplier = 0.5;
-      }
-
-      totalScore += baseWeight * multiplier;
-    }
-
-    return totalScore;
+    return Number(row?.score ?? 0);
   }
 
   async calculatePopularityScore(

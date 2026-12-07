@@ -6,15 +6,19 @@
  * event bus and related event infrastructure live in domain/events/.
  */
 
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { ExternalXpEarnedEvent } from './ranking-domain.events';
-import { XpIngestionService } from '../services/xp-ingestion.service';
+
 import { EXTERNAL_EVENT_BUS_CONSUMER_PORT } from '@/common/events';
+
+import { XpIngestionService } from '../services/xp-ingestion.service';
+
 import type { ExternalEventBusConsumerPort } from '@/common/events/common-external-event-bus';
+import type { ExternalXpEarnedEvent } from './ranking-domain.events';
 
 @Injectable()
-export class RankingEventHandler implements OnModuleInit {
+export class RankingEventHandler implements OnModuleInit, OnModuleDestroy {
   private unsubscribeFn?: () => void;
 
   constructor(
@@ -27,6 +31,11 @@ export class RankingEventHandler implements OnModuleInit {
 
   onModuleInit(): void {
     this.subscribeToExternalEvents();
+  }
+
+  onModuleDestroy(): void {
+    this.unsubscribeFn?.();
+    this.unsubscribeFn = undefined;
   }
 
   private subscribeToExternalEvents(): void {
@@ -78,6 +87,7 @@ export class RankingEventHandler implements OnModuleInit {
         correlationId: event.correlationId,
         error: error instanceof Error ? error.message : 'Unknown error',
       });
+      throw error;
     }
   }
 }

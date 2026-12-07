@@ -1,11 +1,15 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  REVIEW_DOMAIN_EVENT_BUS,
-  type PublishedReviewDomainEvent,
-  type ReviewDomainEventBusPort,
+
+import { REVIEW_DOMAIN_EVENT_BUS } from '@/modules/review/domain/events';
+
+import { QuizCacheService } from '../../application/quiz-cache.service';
+
+import type {
+  PublishedReviewDomainEvent,
+  ReviewDomainEventBusPort,
 } from '@/modules/review/domain/events';
-import { QUIZ_ANALYTICS_PORT, type QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
 
 @Injectable()
 export class ReviewEventCacheInvalidator implements OnModuleInit, OnModuleDestroy {
@@ -14,8 +18,7 @@ export class ReviewEventCacheInvalidator implements OnModuleInit, OnModuleDestro
   constructor(
     @Inject(forwardRef(() => REVIEW_DOMAIN_EVENT_BUS))
     private readonly reviewEventBus: ReviewDomainEventBusPort,
-    @Inject(QUIZ_ANALYTICS_PORT)
-    private readonly quizAnalytics: QuizAnalyticsPort,
+    private readonly quizCache: QuizCacheService,
     @InjectPinoLogger(ReviewEventCacheInvalidator.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -34,7 +37,11 @@ export class ReviewEventCacheInvalidator implements OnModuleInit, OnModuleDestro
   private async handleEvent(event: PublishedReviewDomainEvent): Promise<void> {
     try {
       const quizId = event.payload.quizId;
-      await this.quizAnalytics.invalidateQuizMetrics(quizId);
+      await Promise.all([
+        this.quizCache.invalidateStats(quizId),
+        this.quizCache.invalidateAggregate(quizId),
+        this.quizCache.invalidateList(),
+      ]);
       this.logger.debug({
         event: 'review_event_cache_invalidated',
         eventType: event.eventType,

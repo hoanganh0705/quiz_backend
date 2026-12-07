@@ -1,19 +1,32 @@
-import { Cron, CronExpression } from '@nestjs/schedule';
-import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull, lte } from 'drizzle-orm';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+
+import { and, eq, inArray, isNotNull, isNull, lte, type SQL } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
-import { BaseOutboxProcessor, type BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
-import { AuthAuditLogService } from '../audit/auth-audit-log.service';
+
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
 import {
-  AUTH_SECURITY_NOTIFICATION_PORT,
-  type AuthSecurityNotificationPort,
-} from '@/modules/notification/domain/ports/notification-ports';
+  BaseOutboxProcessor,
+  computeNextAttemptIso,
+  type BaseOutboxRow,
+} from '@/common/outbox/base-outbox-processor';
+
+import { AUTH_SECURITY_NOTIFICATION_PORT } from '@/modules/notification/domain/ports/notification-ports';
+
+import { SecurityConfig } from '../../config/security.config';
+import { AuthAuditLogService } from '../audit/auth-audit-log.service';
+
+import { AUTH_OUTBOX_AGGREGATE_TYPES } from './auth-outbox.contracts';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { AuthSecurityNotificationPort } from '@/modules/notification/domain/ports/notification-ports';
 
 const AUTH_OUTBOX_BATCH_SIZE = 100;
+const DEFAULT_MAX_RETRIES = 8;
+const DEFAULT_BASE_DELAY_SECONDS = 30;
 
 type OutboxEventRow = BaseOutboxRow & {
   userId?: string | null;
@@ -23,16 +36,18 @@ type OutboxEventRow = BaseOutboxRow & {
   provider?: string;
   sessionId?: string;
 };
+
 @Injectable()
 export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> {
   protected readonly batchSize = AUTH_OUTBOX_BATCH_SIZE;
   protected readonly logPrefix = 'auth';
 
   protected get maxRetries(): number {
-    return this.authAuditLogService.maxOutboxRetries;
+    return this.securityConfig?.outboxMaxRetries ?? DEFAULT_MAX_RETRIES;
   }
+
   protected get baseDelaySeconds(): number {
-    return this.authAuditLogService['securityConfig'].outboxBaseDelaySeconds;
+    return this.securityConfig?.outboxBaseDelaySeconds ?? DEFAULT_BASE_DELAY_SECONDS;
   }
 
   protected readonly aggregateType = 'auth';
@@ -43,19 +58,29 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
     @Inject(AUTH_SECURITY_NOTIFICATION_PORT)
     private readonly authSecurityNotificationService: AuthSecurityNotificationPort,
     @InjectPinoLogger(OutboxProcessorService.name) private readonly logger: PinoLogger,
+    @Optional() private readonly securityConfig?: SecurityConfig,
   ) {
     super();
   }
 
-  protected override buildPendingWhere(nowIso: string) {
+  protected override buildPendingWhere(nowIso: string): SQL {
     return and(
+      inArray(outboxEvents.aggregateType, [...AUTH_OUTBOX_AGGREGATE_TYPES]),
       isNull(outboxEvents.processedAt),
       isNull(outboxEvents.failedAt),
       lte(outboxEvents.nextAttemptAt, nowIso),
     )!;
   }
 
-  @Cron('*/30 * * * * *')
+  protected override buildDlqWhere(): SQL {
+    return and(
+      inArray(outboxEvents.aggregateType, [...AUTH_OUTBOX_AGGREGATE_TYPES]),
+      isNull(outboxEvents.processedAt),
+      isNotNull(outboxEvents.failedAt),
+      isNotNull(outboxEvents.dlqReason),
+    )!;
+  }
+
   async processPendingEvents(): Promise<void> {
     const result = await this.runProcessPendingEvents(this.db);
     this.logger.info({
@@ -68,24 +93,10 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
     });
   }
 
-  @Cron(CronExpression.EVERY_DAY_AT_3AM)
-  async purgeExpiredAuditLogs(): Promise<void> {
-    const purgedCount = await this.authAuditLogService.purgeExpired();
-    if (purgedCount > 0) {
-      this.logger.info({
-        event: 'auth_audit_logs_purged',
-        purgedCount,
-      });
-    }
-  }
-
   /**
-   * DLQ monitor: scan the outbox for events that have been moved to
-   * the dead-letter queue (`failedAt IS NOT NULL AND dlqReason IS NOT
-   * NULL`) and emit a high-severity alert. Runs every five minutes so
-   * a poisoned event that slips past the cron filter is surfaced
-   * within a few minutes of being marked, well before it can
-   * accumulate and start filling the outbox.
+   * DLQ monitor: scan the outbox for auth events moved to the dead-letter
+   * queue (`failedAt IS NOT NULL AND dlqReason IS NOT NULL`) and emit a
+   * high-severity alert. Runs every five minutes.
    */
   @Cron('*/5 * * * *')
   async monitorDeadLetterQueue(): Promise<void> {
@@ -106,7 +117,7 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
   ): Promise<'retried' | 'dlq'> {
     const nextAttemptCount = (row.attemptCount ?? 0) + 1;
     const lastError = error instanceof Error ? error.message : 'Unknown error';
-    const retriesExhausted = nextAttemptCount >= this.authAuditLogService.maxOutboxRetries;
+    const retriesExhausted = nextAttemptCount >= this.maxRetries;
 
     const updateValues: Record<string, unknown> = retriesExhausted
       ? {
@@ -120,7 +131,7 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
       : {
           attemptCount: nextAttemptCount,
           lastAttemptAt: nowIso,
-          nextAttemptAt: this.authAuditLogService.buildNextAttemptIso(nextAttemptCount, nowIso),
+          nextAttemptAt: computeNextAttemptIso(nextAttemptCount, nowIso, this.baseDelaySeconds),
           lastError,
         };
 
@@ -174,6 +185,7 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
             case 'session:all_other_sessions_revoked':
             case 'oauth_account:oauth_account_created':
             case 'oauth_account:oauth_account_linked':
+            case 'oauth_account:oauth_account_unlinked':
             case 'oauth_login:oauth_login':
             case 'oauth_login:oauth_login_failed': {
               await this.authAuditLogService.record({
@@ -280,15 +292,16 @@ export class OutboxProcessorService extends BaseOutboxProcessor<OutboxEventRow> 
           break;
         }
 
-        case 'oauth_account:oauth_account_linked': {
+        case 'oauth_account:oauth_account_linked':
+        case 'oauth_account:oauth_account_created': {
           const provider = this.readString(event.payload['provider']) ?? 'unknown';
           await this.authSecurityNotificationService.notifyOAuthLinked({ userId, provider });
           break;
         }
 
-        case 'oauth_account:oauth_account_created': {
+        case 'oauth_account:oauth_account_unlinked': {
           const provider = this.readString(event.payload['provider']) ?? 'unknown';
-          await this.authSecurityNotificationService.notifyOAuthLinked({ userId, provider });
+          await this.authSecurityNotificationService.notifyOAuthUnlinked({ userId, provider });
           break;
         }
       }

@@ -153,6 +153,7 @@ export class TournamentRepository implements TournamentRepositoryPort {
     tournamentId: string;
     userId: string;
     nowIso: string;
+    allowedStatuses?: readonly TournamentStatus[];
     tx?: unknown;
   }): Promise<TournamentParticipantRow | null> {
     return this.participant.atomicWithdraw(params);
@@ -302,6 +303,21 @@ export class TournamentRepository implements TournamentRepositoryPort {
     windowEndIso: string;
   }): Promise<TournamentRow[]> {
     return this.crud.listTournamentsStartingSoon(params);
+  }
+
+  async markStartingSoonNotified(params: {
+    tournamentId: string;
+    nowIso: string;
+    tx?: unknown;
+  }): Promise<TournamentRow | null> {
+    return this.crud.markStartingSoonNotified(params);
+  }
+
+  async listDueTournamentFinalizations(params: {
+    limit: number;
+    nowIso: string;
+  }): Promise<TournamentRow[]> {
+    return this.crud.listDueTournamentFinalizations(params);
   }
 
   async listTournamentsStartingPlay(params: { nowIso: string }): Promise<TournamentRow[]> {

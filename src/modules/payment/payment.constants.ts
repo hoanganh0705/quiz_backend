@@ -19,12 +19,15 @@ export const PAYMENT_CRON_LOCK_KEYS = Object.freeze({
   EXPIRY: 'payment:cron:expiry',
   RECONCILE: 'payment:cron:reconcile',
   AUDIT: 'payment:cron:audit',
+  OUTBOX_PROCESSOR: 'payment:outbox:processor:lock',
+  OUTBOX_DLQ: 'payment:outbox:dlq:lock',
 } as const);
 
 export const PAYMENT_CRON_LOCK_TTL_MS = Object.freeze({
   EXPIRY: 55_000,
   RECONCILE: 5 * 60 * 1_000,
   AUDIT: 5 * 60 * 1_000,
+  OUTBOX_PROCESSOR: 25_000,
 } as const);
 
 export const PAYMENT_OUTBOX_EVENT_TYPES = Object.freeze({

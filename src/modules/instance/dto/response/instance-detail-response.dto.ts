@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import type { QuizDifficulty } from '@/modules/quiz/types/quiz.types';
+import { QUIZ_DIFFICULTIES, type QuizDifficulty } from '@/modules/quiz/types/quiz.types';
 import { INSTANCE_STATUSES, type QuizInstanceStatus } from '../../types/instance.types';
 import { InstancePlayerResponseDto } from './instance-player-response.dto';
 
@@ -44,7 +44,7 @@ export class InstanceDetailResponseDto {
 
   @ApiProperty({
     description: 'Quiz difficulty',
-    enum: ['easy', 'medium', 'hard'],
+    enum: QUIZ_DIFFICULTIES,
     example: 'medium',
   })
   difficulty!: QuizDifficulty;

@@ -1,4 +1,14 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+
+import { PaymentSignatureInvalidError } from '../../domain/errors/payment-domain.errors';
+import { PAYMENT_CONSTANTS } from '../../payment.constants';
+
+import type { VerifyWebhookParams } from '../../domain/ports/payment-gateway.port';
+import type {
+  NormalizedProviderStatus,
+  NormalizedWebhookEvent,
+  PaymentProvider,
+} from '../../domain/types/payment.types';
 
 /**
  * Recursively sorts object keys alphabetically so nested structures serialize
@@ -107,4 +117,79 @@ export function verifyPayosWebhookSignature(
   }
 
   return timingSafeEqual(providedBuf, expectedBuf);
+}
+
+/**
+ * Shared PayOS-format webhook verification & normalization used by both
+ * `PayosGatewayAdapter` and `FakePaymentGatewayAdapter`.
+ */
+export function verifyAndParsePayosWebhook(
+  provider: Extract<PaymentProvider, 'payos' | 'fake'>,
+  params: VerifyWebhookParams,
+  checksumKey: string,
+): NormalizedWebhookEvent {
+  const body = params.body;
+  const rawData = body.data;
+  if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
+    throw new PaymentSignatureInvalidError(provider);
+  }
+
+  const data = rawData as Record<string, unknown>;
+  const valid = verifyPayosWebhookSignature(data, body.signature, checksumKey);
+  if (!valid) {
+    throw new PaymentSignatureInvalidError(provider);
+  }
+
+  const orderCode = Number(data.orderCode);
+  const amountMinor = Number(data.amount ?? 0);
+  const currency =
+    typeof data.currency === 'string' && data.currency.trim().length === 3
+      ? data.currency.trim().toUpperCase()
+      : 'VND';
+  const paymentLinkId =
+    typeof data.paymentLinkId === 'string' && data.paymentLinkId.trim().length > 0
+      ? data.paymentLinkId.trim()
+      : null;
+  const reference =
+    typeof data.reference === 'string' && data.reference.trim().length > 0
+      ? data.reference.trim()
+      : null;
+  const transactionDateTime =
+    typeof data.transactionDateTime === 'string' && data.transactionDateTime.trim().length > 0
+      ? data.transactionDateTime.trim()
+      : null;
+
+  const isProbe = orderCode === PAYMENT_CONSTANTS.PAYOS_WEBHOOK_PROBE_ORDER_CODE;
+  const isSuccess = body.code === '00' && (body.success === undefined || body.success === true);
+  const status: NormalizedProviderStatus = isSuccess ? 'PAID' : 'FAILED';
+
+  const bodyCode = typeof body.code === 'string' ? body.code : '';
+  const providerEventId = reference
+    ? `${provider}:ref:${reference}`
+    : `${provider}:hash:${createHash('sha256')
+        .update(`${orderCode}:${amountMinor}:${transactionDateTime ?? ''}:${bodyCode}`)
+        .digest('hex')}`;
+
+  return {
+    provider,
+    providerEventId,
+    eventType: isProbe
+      ? `${provider}.webhook.probe`
+      : isSuccess
+        ? `${provider}.payment.paid`
+        : `${provider}.payment.failed`,
+    isProbe,
+    providerOrderCode: Number.isFinite(orderCode) ? orderCode : null,
+    providerPaymentId: paymentLinkId,
+    status,
+    amountMinor: Number.isFinite(amountMinor) ? amountMinor : 0,
+    currency,
+    occurredAt: transactionDateTime,
+    rawPayload: {
+      code: body.code,
+      desc: body.desc,
+      success: body.success,
+      data,
+    },
+  };
 }

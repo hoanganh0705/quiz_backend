@@ -1,6 +1,10 @@
 import { Injectable } from '@nestjs/common';
 
-export type SessionRevocationChecker = (sessionId: string, userId?: string) => boolean;
+export type SessionRevocationChecker = (
+  sessionId: string,
+  userId?: string,
+  tokenIssuedAtSeconds?: number,
+) => boolean;
 
 /**
  * Lightweight global bridge between `CommonModule`'s `JwtGuard` and
@@ -24,7 +28,7 @@ export class SessionRevocationRegistry {
     }
   }
 
-  isSessionRevoked(sessionId: string, userId?: string): boolean {
-    return this.checker ? this.checker(sessionId, userId) : false;
+  isSessionRevoked(sessionId: string, userId?: string, tokenIssuedAtSeconds?: number): boolean {
+    return this.checker ? this.checker(sessionId, userId, tokenIssuedAtSeconds) : false;
   }
 }

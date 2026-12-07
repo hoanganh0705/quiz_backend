@@ -1,18 +1,27 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { DRIZZLE } from '@/core/database/drizzle.constants';
 import * as schema from '@/core/database/schema';
-import { COIN_OUTBOX_PORT, type CoinOutboxPort } from '../ports/coin-outbox.port';
-import { COIN_REPOSITORY_PORT, type CoinRepositoryPort } from '../ports/coin-repository.port';
-import type { CoinEventInput } from '../ports/coin-ingestion.port';
-import { DAILY_CAP_REASONS, type CoinReason } from '../types/coin.types';
+
+import { asReferencedEntity } from '@/common/database/references.types';
+import { ReferentialValidatorService } from '@/common/database/referential-validator.service';
+
 import { COIN_ECONOMY_LIMITS } from '../../coin.constants';
 import { CoinEventValidationError } from '../errors/coin-spend.errors';
+import { COIN_OUTBOX_PORT } from '../ports/coin-outbox.port';
+import { COIN_REPOSITORY_PORT } from '../ports/coin-repository.port';
+import { DAILY_CAP_REASONS } from '../types/coin.types';
 import { startOfUtcDay } from '../utils/utc-day';
 import { CoinMetricsService } from './coin-metrics.service';
-import { ReferentialValidatorService } from '@/common/database/referential-validator.service';
-import { asReferencedEntity, type ReferencedEntity } from '@/common/database/references.types';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { ReferencedEntity } from '@/common/database/references.types';
+import type { CoinEventInput } from '../ports/coin-ingestion.port';
+import type { CoinOutboxPort } from '../ports/coin-outbox.port';
+import type { CoinReferenceType, CoinRepositoryPort, CoinTx } from '../ports/coin-repository.port';
+import type { CoinReason } from '../types/coin.types';
 
 @Injectable()
 export class CoinIngestionService {
@@ -61,28 +70,23 @@ export class CoinIngestionService {
       idempotencyKey,
     });
 
-    const appliedDelta = await this.computeAppliedDelta(event, now);
-
-    if (appliedDelta === 0) {
-      const wallet = await this.coinRepository.getWallet(event.userId);
-      this.logger.info({
-        event: 'coin_daily_cap_truncated',
-        userId: event.userId,
-        reason: event.reason,
-        requestedAmount: event.amount,
-        newBalance: wallet?.balance ?? 0,
-      });
-      this.metrics.recordEventTruncatedByCap(event.reason);
-      return {
-        userId: event.userId,
-        appliedDelta: 0,
-        newBalance: wallet?.balance ?? 0,
-      };
-    }
-
     const referenceType = mapReferenceType(event.source);
 
-    const { wallet, transactionId } = await this.db.transaction(async (tx) => {
+    const outcome = await this.db.transaction(async (tx) => {
+      if (typeof this.coinRepository.acquireAdvisoryLockInTx === 'function') {
+        await this.coinRepository.acquireAdvisoryLockInTx(tx, `coin:user:${event.userId}`);
+      }
+
+      const appliedDelta = await this.computeAppliedDeltaInTx(tx, event, now);
+
+      if (appliedDelta === 0) {
+        const wallet = await this.coinRepository.getWallet(event.userId);
+        return {
+          truncated: true as const,
+          newBalance: wallet?.balance ?? 0,
+        };
+      }
+
       const result = await this.coinRepository.applyDeltaInTx(tx, {
         userId: event.userId,
         delta: appliedDelta,
@@ -95,31 +99,54 @@ export class CoinIngestionService {
         metadata: event.metadata ?? {},
       });
 
-      await this.outbox.scheduleCoinEvent(
-        {
-          eventType: 'coin.added',
-          payload: {
+      if (!result.isReplay && result.appliedDelta > 0) {
+        await this.outbox.scheduleCoinEvent(
+          {
             eventType: 'coin.added',
-            userId: event.userId,
-            reason: event.reason,
-            amount: appliedDelta,
-            newBalance: result.wallet.balance,
-            transactionId: result.transactionId,
-            balanceAfter: result.wallet.balance,
-            referenceType,
-            referenceId: event.referenceId,
-            metadata: event.metadata ?? {},
-            ledgerCreatedAt: result.createdAt,
-            occurredAt: nowIso,
+            payload: {
+              eventType: 'coin.added',
+              userId: event.userId,
+              reason: event.reason,
+              amount: result.appliedDelta,
+              newBalance: result.wallet.balance,
+              transactionId: result.transactionId,
+              balanceAfter: result.wallet.balance,
+              referenceType,
+              referenceId: event.referenceId,
+              metadata: event.metadata ?? {},
+              ledgerCreatedAt: result.createdAt,
+              occurredAt: nowIso,
+            },
+            nowIso,
+            idempotencyKey,
           },
-          nowIso,
-          idempotencyKey,
-        },
-        tx,
-      );
+          tx,
+        );
+      }
 
-      return result;
+      return {
+        truncated: false as const,
+        wallet: result.wallet,
+        appliedDelta: result.appliedDelta,
+        transactionId: result.transactionId || undefined,
+      };
     });
+
+    if (outcome.truncated) {
+      this.logger.info({
+        event: 'coin_daily_cap_truncated',
+        userId: event.userId,
+        reason: event.reason,
+        requestedAmount: event.amount,
+        newBalance: outcome.newBalance,
+      });
+      this.metrics.recordEventTruncatedByCap(event.reason);
+      return {
+        userId: event.userId,
+        appliedDelta: 0,
+        newBalance: outcome.newBalance,
+      };
+    }
 
     this.logger.info({
       event: 'coin_event_processed',
@@ -127,9 +154,9 @@ export class CoinIngestionService {
       source: event.source,
       reason: event.reason,
       requestedAmount: event.amount,
-      appliedAmount: appliedDelta,
-      newBalance: wallet.balance,
-      transactionId,
+      appliedAmount: outcome.appliedDelta,
+      newBalance: outcome.wallet.balance,
+      transactionId: outcome.transactionId,
       idempotencyKey,
     });
 
@@ -137,9 +164,9 @@ export class CoinIngestionService {
 
     return {
       userId: event.userId,
-      appliedDelta,
-      newBalance: wallet.balance,
-      transactionId,
+      appliedDelta: outcome.appliedDelta,
+      newBalance: outcome.wallet.balance,
+      transactionId: outcome.transactionId,
     };
   }
 
@@ -160,12 +187,19 @@ export class CoinIngestionService {
     }
   }
 
-  private async computeAppliedDelta(event: CoinEventInput, now: Date): Promise<number> {
+  private async computeAppliedDeltaInTx(
+    tx: CoinTx,
+    event: CoinEventInput,
+    now: Date,
+  ): Promise<number> {
     const applyCap = event.applyDailyCap ?? DAILY_CAP_REASONS.has(event.reason);
     if (!applyCap) return event.amount;
 
     const todayMidnight = startOfUtcDay(now);
-    const earnedSoFar = await this.coinRepository.getDailyEarnCapSum(event.userId, todayMidnight);
+    const earnedSoFar =
+      typeof this.coinRepository.getDailyEarnCapSumInTx === 'function'
+        ? await this.coinRepository.getDailyEarnCapSumInTx(tx, event.userId, todayMidnight)
+        : await this.coinRepository.getDailyEarnCapSum(event.userId, todayMidnight);
 
     const cap = COIN_ECONOMY_LIMITS.DAILY_QUIZ_EARNINGS_CAP;
     const remaining = Math.max(0, cap - earnedSoFar);
@@ -185,9 +219,7 @@ export class CoinIngestionService {
   }
 }
 
-function mapReferenceType(
-  source: CoinEventInput['source'],
-): 'attempt' | 'daily_challenge' | 'streak' | 'badge' | 'tournament' {
+function mapReferenceType(source: CoinEventInput['source']): CoinReferenceType {
   switch (source) {
     case 'attempt':
       return 'attempt';
@@ -199,6 +231,8 @@ function mapReferenceType(
       return 'badge';
     case 'tournament':
       return 'tournament';
+    case 'admin':
+      return 'admin';
   }
 }
 
@@ -207,7 +241,7 @@ function isValidCoinReason(reason: string): reason is CoinReason {
 }
 
 function deriveIdempotencyKey(event: CoinEventInput): string {
-  return `coin:${event.userId}:${event.source}:${event.referenceId}`;
+  return `coin:${event.userId}:${event.source}:${event.reason}:${event.referenceId}`;
 }
 
 function sourceToReferencedEntity(
@@ -225,5 +259,7 @@ function sourceToReferencedEntity(
       return { kind: 'badge', id };
     case 'tournament':
       return { kind: 'tournament', id };
+    case 'admin':
+      return { kind: 'admin', id };
   }
 }

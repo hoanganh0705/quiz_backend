@@ -66,12 +66,16 @@ export class UserActivityServiceImpl implements UserActivityService {
     }
 
     const activityEventTypeValue = ACTIVITY_TYPE_MAP[params.eventType] ?? 'attempt_completed';
+    const metadata =
+      params.metadata && Object.keys(params.metadata).length > 0
+        ? params.metadata
+        : { eventType: params.eventType };
 
     try {
       await this.db.insert(userActivityEvents).values({
         userId: params.userId,
         eventType: activityEventTypeValue,
-        metadata: params.metadata ?? {},
+        metadata,
         visibility: 'public' as const,
         occurredAt: params.occurredAt.toISOString(),
         createdAt: new Date().toISOString(),

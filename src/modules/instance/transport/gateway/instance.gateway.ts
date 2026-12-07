@@ -1,27 +1,43 @@
+import { UseFilters, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
-  WebSocketGateway,
-  WebSocketServer,
-  SubscribeMessage,
-  OnGatewayInit,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
   ConnectedSocket,
   MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+  WsException,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { UseFilters, UseGuards } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { Server, Socket } from 'socket.io';
+
+import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
+import { WsThrottle } from '@/common/decorators/ws-throttle.decorator';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
 import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
-import { WsThrottle } from '@/common/decorators/ws-throttle.decorator';
-import { INSTANCE_WS_RATE_LIMITS as WS_RATE_LIMITS } from './instance-ws-rate-limits';
-import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { WsExceptionFilter } from '../filters/ws-exception.filter';
 import { resolveWsCorsOrigins } from '@/common/utils/ws-cors.util';
+
 import { InstanceApplicationService } from '../../application/instance.application.service';
 import { PlayerAlreadyJoinedError } from '../../domain/errors';
-const ERR_NOT_HOST = { code: 'NOT_HOST', message: 'Only the host can perform this action' };
+import {
+  AnswerSubmittedWsDto,
+  InstanceIdWsDto,
+  PlayerFinishedWsDto,
+  QuestionRevealedWsDto,
+} from '../../dto/request';
+
+import { INSTANCE_WS_RATE_LIMITS as WS_RATE_LIMITS } from './instance-ws-rate-limits';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+
+const ERR_NOT_HOST = {
+  code: 'INSTANCE_NOT_HOST',
+  message: 'Only the host can perform this action',
+};
 const ERR_FORBIDDEN = { code: 'FORBIDDEN', message: 'You do not have permission for this action' };
 
 @WebSocketGateway({
@@ -33,6 +49,22 @@ const ERR_FORBIDDEN = { code: 'FORBIDDEN', message: 'You do not have permission 
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
+@UsePipes(
+  new ValidationPipe({
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    transform: true,
+    exceptionFactory: (errors) =>
+      new WsException({
+        code: 'MALFORMED_EVENT',
+        message:
+          errors
+            .map((e) => Object.values(e.constraints ?? {}).join(', '))
+            .filter(Boolean)
+            .join('; ') || 'Invalid WebSocket payload',
+      }),
+  }),
+)
 export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server!: Server;
@@ -82,15 +114,26 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     this.logger.info({ event: 'client_disconnected', socketId: client.id });
 
     const authClient = client as AuthenticatedSocket;
-    const rooms = Array.from(client.rooms).filter((r) => r !== client.id);
-    const instanceId = client.data.instanceId ?? (rooms.length > 0 ? rooms[0] : '');
+    const trackedIds =
+      client.data.instanceIds instanceof Set
+        ? Array.from(client.data.instanceIds as Set<string>)
+        : [];
+    const activeRooms = Array.from(client.rooms).filter((r) => r !== client.id);
+    const allRooms = Array.from(
+      new Set([
+        ...trackedIds,
+        ...activeRooms,
+        ...(client.data.instanceId ? [String(client.data.instanceId)] : []),
+      ]),
+    );
+    const primaryInstanceId = allRooms[0] ?? '';
     const userId = authClient.user?.sub;
 
     void Promise.allSettled([
-      ...rooms.map((roomId) => client.leave(roomId)),
+      ...activeRooms.map((roomId) => client.leave(roomId)),
       this.instanceAppService.handlePlayerLeftSocket({
         socketId: client.id,
-        instanceId,
+        instanceId: primaryInstanceId,
         userId,
         isExplicitLeave: false,
       }),
@@ -113,25 +156,31 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('join_instance')
   async handleJoinInstance(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const { instanceId } = data;
 
-    await client.join(instanceId);
-    client.data.instanceId = instanceId;
-    this.instanceAppService.handlePlayerJoinedSocket({ socketId: client.id, instanceId, user });
-
+    // Validate membership/join BEFORE joining the Socket.IO room so rejected
+    // or unauthorized clients never receive room broadcasts.
     try {
       await this.instanceAppService.joinInstance(instanceId, user);
     } catch (err) {
       if (!(err instanceof PlayerAlreadyJoinedError)) {
-        this.logger.warn({
-          event: 'ws_join_instance_warning',
+        // Allow already-registered players to reconnect to an in-progress/countdown instance.
+        const isExistingMember = await this.instanceAppService.isExistingInstanceMember(
           instanceId,
-          userId: user.sub,
-          error: err instanceof Error ? err.message : String(err),
-        });
+          user.sub,
+        );
+        if (!isExistingMember) {
+          this.logger.warn({
+            event: 'ws_join_instance_rejected',
+            instanceId,
+            userId: user.sub,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          throw err;
+        }
       }
     }
 
@@ -144,6 +193,20 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       ...(client.data.hostInstances ?? {}),
       [instanceId]: isHost,
     };
+
+    await client.join(instanceId);
+    client.data.instanceId = instanceId;
+    if (!(client.data.instanceIds instanceof Set)) {
+      client.data.instanceIds = new Set<string>();
+    }
+    (client.data.instanceIds as Set<string>).add(instanceId);
+
+    this.instanceAppService.handlePlayerJoinedSocket({
+      socketId: client.id,
+      instanceId,
+      user,
+      isHost,
+    });
 
     this.logger.info({
       event: 'ws_player_joined',
@@ -166,7 +229,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('leave_instance')
   async handleLeaveInstance(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const { instanceId } = data;
@@ -174,6 +237,9 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
     await client.leave(instanceId);
     if (client.data.instanceId === instanceId) {
       delete client.data.instanceId;
+    }
+    if (client.data.instanceIds instanceof Set) {
+      (client.data.instanceIds as Set<string>).delete(instanceId);
     }
     await this.instanceAppService.handlePlayerLeftSocket({
       socketId: client.id,
@@ -199,7 +265,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('start_game')
   async handleStartGame(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const { instanceId } = data;
@@ -224,7 +290,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('start_countdown')
   async handleStartCountdown(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const { instanceId } = data;
@@ -252,7 +318,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('cancel_countdown')
   async handleCancelCountdown(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const { instanceId } = data;
@@ -280,13 +346,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('answer_submitted')
   async handleAnswerSubmitted(
     @ConnectedSocket() client: Socket,
-    @MessageBody()
-    data: {
-      instanceId: string;
-      questionId: string;
-      selectedOptionId: string | null;
-      timeTakenMs: number;
-    },
+    @MessageBody() data: AnswerSubmittedWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const result = await this.instanceAppService.handleAnswerSubmittedSocket(data, user);
@@ -327,7 +387,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('question_revealed')
   async handleQuestionRevealed(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string; questionNumber: number; totalQuestions: number },
+    @MessageBody() data: QuestionRevealedWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const isHost = await this.isHostCached(client, data.instanceId, user);
@@ -335,22 +395,11 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
       return { event: 'error', data: ERR_NOT_HOST };
     }
 
-    this.server.to(data.instanceId).emit(
-      'question_revealed',
-      {
-        questionNumber: data.questionNumber,
-        totalQuestions: data.totalQuestions,
-        timestamp: new Date().toISOString(),
-      },
-      (ack: unknown) => {
-        if (ack === undefined) return;
-        this.logger.debug({
-          event: 'ws_question_revealed_acked',
-          instanceId: data.instanceId,
-          socketId: client.id,
-        });
-      },
-    );
+    this.server.to(data.instanceId).emit('question_revealed', {
+      questionNumber: data.questionNumber,
+      totalQuestions: data.totalQuestions,
+      timestamp: new Date().toISOString(),
+    });
 
     return { event: 'ack', data: { received: true } };
   }
@@ -359,7 +408,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('update_leaderboard')
   async handleUpdateLeaderboard(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const isHost = await this.isHostCached(client, data.instanceId, user);
@@ -374,7 +423,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('player_finished')
   async handlePlayerFinished(
     @ConnectedSocket() _client: Socket,
-    @MessageBody() data: { instanceId: string; attemptId?: string | null },
+    @MessageBody() data: PlayerFinishedWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const result = await this.instanceAppService.handlePlayerFinishedSocket(
@@ -405,7 +454,7 @@ export class InstanceGateway implements OnGatewayInit, OnGatewayConnection, OnGa
   @SubscribeMessage('end_game')
   async handleEndGame(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { instanceId: string },
+    @MessageBody() data: InstanceIdWsDto,
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ event: string; data: Record<string, unknown> }> {
     const isHost = await this.isHostCached(client, data.instanceId, user);

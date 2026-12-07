@@ -1,18 +1,24 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { LoginCommand } from './types/auth-commands';
-import type { SessionRequestContext } from '../types/auth-context.types';
-import { toAuthIdentity } from '../types/auth-context.types';
-import type { LoginResult } from '../types/auth-result.types';
-import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
-import { TOKEN_PROVIDER, type TokenProvider } from './ports/token.provider';
-import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
-import { SessionService } from './session.service';
-import { SecurityService } from './security.service';
-import { normalizeEmail } from './utils/normalization.utils';
-import { InvalidCredentialsError } from './errors';
-import { VerificationTokenService } from './verification-token.service';
+
 import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
+
+import { SessionConfig } from '../config/session.config';
+import { toAuthIdentity } from '../types/auth-context.types';
+
+import { InvalidCredentialsError } from './errors';
+import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
+import { TOKEN_PROVIDER, type TokenProvider } from './ports/token.provider';
+import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { SecurityService } from './security.service';
+import { SessionService } from './session.service';
+import { normalizeEmail } from './utils/normalization.utils';
+import { VerificationTokenService } from './verification-token.service';
+
+import type { SessionRequestContext } from '../types/auth-context.types';
+import type { LoginResult } from '../types/auth-result.types';
+import type { LoginCommand } from './types/auth-commands';
 
 @Injectable()
 export class AuthLoginService {
@@ -26,12 +32,13 @@ export class AuthLoginService {
     private readonly sessionService: SessionService,
     private readonly securityService: SecurityService,
     private readonly verificationTokenService: VerificationTokenService,
+    private readonly sessionConfig: SessionConfig,
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGeneratorPort,
     @InjectPinoLogger(AuthLoginService.name) private readonly logger: PinoLogger,
   ) {}
 
   async login(loginCommand: LoginCommand, context: SessionRequestContext): Promise<LoginResult> {
-    await this.securityService.enforceLoginRateLimit(context);
+    await this.securityService.enforceLoginIpRateLimit(context);
 
     const normalizedEmail = normalizeEmail(loginCommand.email);
     const foundUser = await this.userRepository.findActiveByEmailWithPassword(normalizedEmail);
@@ -45,7 +52,7 @@ export class AuthLoginService {
       throw new InvalidCredentialsError();
     }
 
-    await this.securityService.enforceLoginRateLimit(context, foundUser.userId);
+    await this.securityService.enforceLoginUserRateLimit(foundUser.userId);
 
     if (!foundUser.isVerified) {
       await this.passwordProvider.verify(
@@ -83,9 +90,10 @@ export class AuthLoginService {
 
     const identity = toAuthIdentity(foundUser);
     const sessionId = this.idGenerator.generate();
-    const tokens = await this.tokenService.issueTokens(identity, sessionId);
-
     const rememberMe = Boolean(loginCommand.rememberMe);
+    const refreshTtlSeconds = this.sessionConfig.getRefreshTtlSeconds(rememberMe);
+    const tokens = await this.tokenService.issueTokens(identity, sessionId, refreshTtlSeconds);
+
     await this.sessionService.createSession(
       identity.userId,
       tokens.refreshToken,

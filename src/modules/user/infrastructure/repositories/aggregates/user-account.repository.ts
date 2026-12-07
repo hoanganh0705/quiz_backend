@@ -124,7 +124,7 @@ export class UserAccountRepository {
       SET
         current_streak  = src.new_current,
         longest_streak  = src.new_longest,
-        last_streak_day = GREATEST(u.last_streak_day, ${dayIso}::date)
+        last_streak_day = GREATEST(u.last_streak_day, (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date)
       FROM (
         SELECT
           u.user_id,
@@ -132,17 +132,17 @@ export class UserAccountRepository {
           u.longest_streak,
           u.last_streak_day,
           CASE
-            WHEN ${dayIso}::date < u.last_streak_day                            THEN u.current_streak
-            WHEN ${dayIso}::date = u.last_streak_day                            THEN u.current_streak
-            WHEN ${dayIso}::date = u.last_streak_day + INTERVAL '1 day'         THEN u.current_streak + 1
+            WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date < u.last_streak_day                    THEN u.current_streak
+            WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date = u.last_streak_day                    THEN u.current_streak
+            WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date = u.last_streak_day + INTERVAL '1 day' THEN u.current_streak + 1
             ELSE 1
           END AS new_current,
           GREATEST(
             u.longest_streak,
             CASE
-              WHEN ${dayIso}::date < u.last_streak_day                            THEN u.current_streak
-              WHEN ${dayIso}::date = u.last_streak_day                            THEN u.current_streak
-              WHEN ${dayIso}::date = u.last_streak_day + INTERVAL '1 day'         THEN u.current_streak + 1
+              WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date < u.last_streak_day                    THEN u.current_streak
+              WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date = u.last_streak_day                    THEN u.current_streak
+              WHEN (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date = u.last_streak_day + INTERVAL '1 day' THEN u.current_streak + 1
               ELSE 1
             END
           ) AS new_longest
@@ -152,7 +152,7 @@ export class UserAccountRepository {
       WHERE u.user_id = src.user_id
         AND (u.current_streak  IS DISTINCT FROM src.new_current
           OR u.longest_streak  IS DISTINCT FROM src.new_longest
-          OR u.last_streak_day IS DISTINCT FROM GREATEST(u.last_streak_day, ${dayIso}::date))
+          OR u.last_streak_day IS DISTINCT FROM GREATEST(u.last_streak_day, (${dayIso}::timestamptz AT TIME ZONE 'UTC')::date))
       RETURNING u.current_streak, u.longest_streak, u.last_streak_day
     `)) as { rows: UserStreakRawRow[] };
 

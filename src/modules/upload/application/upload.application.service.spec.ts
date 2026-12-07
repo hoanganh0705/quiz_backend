@@ -2,6 +2,7 @@
 
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   InternalServerErrorException,
   NotFoundException,
@@ -423,21 +424,27 @@ describe('UploadApplicationService', () => {
   });
 
   describe('bindAsset', () => {
+    const ownerUuid = '0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1a';
+    const otherUuid = '0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1c';
+    const assetUuid = '0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1b';
+    const avatarPublicId = `quiz-app/avatars/${ownerUuid}/${assetUuid}`;
+    const quizPublicId = `quiz-app/quizzes/${ownerUuid}/${assetUuid}`;
+
     it('binds the (publicId, ownerId, purpose) row when the object exists in storage', async () => {
       const { service, storage, ownership } = makeService();
-      storage.storedObjects.set('quiz-app/avatars/u1/some-uuid', {
+      storage.storedObjects.set(avatarPublicId, {
         contentType: 'image/png',
         contentLength: 1024,
       });
       await service.bindAsset({
-        ownerId: 'u1',
-        publicId: 'quiz-app/avatars/u1/some-uuid',
+        ownerId: ownerUuid,
+        publicId: avatarPublicId,
         purpose: 'avatar',
       });
       expect(ownership.binds).toEqual([
         {
-          publicId: 'quiz-app/avatars/u1/some-uuid',
-          ownerId: 'u1',
+          publicId: avatarPublicId,
+          ownerId: ownerUuid,
           purpose: 'avatar',
         },
       ]);
@@ -447,8 +454,8 @@ describe('UploadApplicationService', () => {
       const { service } = makeService();
       await expect(
         service.bindAsset({
-          ownerId: 'u1',
-          publicId: 'quiz-app/avatars/u2/stolen-uuid',
+          ownerId: ownerUuid,
+          publicId: `quiz-app/avatars/${otherUuid}/${assetUuid}`,
           purpose: 'avatar',
         }),
       ).rejects.toBeInstanceOf(ForbiddenException);
@@ -458,8 +465,8 @@ describe('UploadApplicationService', () => {
       const { service, ownership } = makeService();
       const err = await service
         .bindAsset({
-          ownerId: 'u1',
-          publicId: 'quiz-app/avatars/u1/forged',
+          ownerId: ownerUuid,
+          publicId: avatarPublicId,
           purpose: 'avatar',
         })
         .catch((e: unknown) => e);
@@ -470,31 +477,31 @@ describe('UploadApplicationService', () => {
       expect(ownership.binds).toEqual([]);
     });
 
-    it('maps ownership-bind failures (e.g. UNIQUE collision) to InternalServerErrorException', async () => {
+    it('maps ownership-bind failures (e.g. UNIQUE collision) to ConflictException', async () => {
       const { service, storage, ownership } = makeService();
-      storage.storedObjects.set('quiz-app/avatars/u1/some-uuid', {
+      storage.storedObjects.set(avatarPublicId, {
         contentType: 'image/png',
         contentLength: 1024,
       });
       ownership.bindError = new StorageOwnershipBindFailedError('collision');
       await expect(
         service.bindAsset({
-          ownerId: 'u1',
-          publicId: 'quiz-app/avatars/u1/some-uuid',
+          ownerId: ownerUuid,
+          publicId: avatarPublicId,
           purpose: 'avatar',
         }),
-      ).rejects.toBeInstanceOf(InternalServerErrorException);
+      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     it('maps the wire purpose literal through to the storage enum', async () => {
       const { service, storage, ownership } = makeService();
-      storage.storedObjects.set('quiz-app/quizzes/u1/some-uuid', {
+      storage.storedObjects.set(quizPublicId, {
         contentType: 'image/webp',
         contentLength: 2048,
       });
       await service.bindAsset({
-        ownerId: 'u1',
-        publicId: 'quiz-app/quizzes/u1/some-uuid',
+        ownerId: ownerUuid,
+        publicId: quizPublicId,
         purpose: 'quiz',
       });
       expect(ownership.binds[0].purpose).toBe('quiz');

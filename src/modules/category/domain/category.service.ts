@@ -1,38 +1,44 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { buildSlug, normalizeSlugOrThrow } from '@/common/utils/slug.util';
+
 import { hasOwn } from '@/common/utils/object.util';
+import { buildSlug, normalizeSlugOrThrow } from '@/common/utils/slug.util';
 import { normalizeNullableText } from '@/common/utils/text.util';
+
 import { CATEGORY_SLUG_EMPTY_MESSAGE, CATEGORY_SLUG_INVALID_MESSAGE } from '../category.constants';
 import {
-  CATEGORY_DOMAIN_EVENT_BUS,
-  CATEGORY_REPOSITORY_PORT,
-  CATEGORY_FOLLOW_REPOSITORY_PORT,
-  CATEGORY_RANKING_REPOSITORY_PORT,
-  type CategoryDomainEventBusPort,
-  type CategoryRepositoryPort,
-  type CategoryFollowRepositoryPort,
-  type CategoryRankingRepositoryPort,
-  type CategoryRow,
-  type FollowedCategoryRow,
-  type RankedCategoryRow,
-} from '../domain/ports';
-import {
   CategoryAlreadyActiveError,
-  CategoryFollowNotFoundError,
   CategoryNotFoundError,
   CategoryRestoreInvariantError,
 } from '../domain/errors';
+import {
+  CATEGORY_DOMAIN_EVENT_BUS,
+  CATEGORY_FOLLOW_REPOSITORY_PORT,
+  CATEGORY_RANKING_REPOSITORY_PORT,
+  CATEGORY_REPOSITORY_PORT,
+} from '../domain/ports';
+import { CategoryRankingCache } from '../infrastructure/cache/category-ranking-cache.service';
+
+import type {
+  CategoryDomainEventBusPort,
+  CategoryFollowRepositoryPort,
+  CategoryRankingRepositoryPort,
+  CategoryRepositoryPort,
+  CategoryRow,
+  CategorySortSpec,
+  FollowedCategoryRow,
+  RankedCategoryRow,
+} from '../domain/ports';
 import type {
   CategoryPatch,
+  CategoryRankingQuery,
   CreateCategoryCommand,
   ListCategoriesQuery,
   ListFollowedCategoriesQuery,
-  CategoryRankingQuery,
   RelatedCategoriesQuery,
   UpdateCategoryCommand,
 } from './types/category-commands';
-import { CategoryRankingCache } from '../infrastructure/cache/category-ranking-cache.service';
 
 @Injectable()
 export class CategoryDomainService {
@@ -60,11 +66,12 @@ export class CategoryDomainService {
     items: CategoryRow[];
     limit: number;
     hasNextPage: boolean;
-    nextCursor: Pick<CategoryRow, 'createdAt' | 'categoryId'> | null;
+    nextCursor: Pick<CategoryRow, 'createdAt' | 'categoryId' | 'name'> | null;
+    sort: CategorySortSpec;
   }> {
     const limit = query.limit ?? 20;
     const cursor = query.cursor ?? null;
-    const sort = query.sort ?? { field: 'createdAt', direction: 'desc' };
+    const sort: CategorySortSpec = query.sort ?? { field: 'createdAt', direction: 'desc' };
 
     const rows = await this.categoryRepository.findMany({ limit, cursor, sort });
 
@@ -77,6 +84,7 @@ export class CategoryDomainService {
       limit,
       hasNextPage,
       nextCursor: hasNextPage && lastItem ? lastItem : null,
+      sort,
     };
   }
 
@@ -146,6 +154,7 @@ export class CategoryDomainService {
 
     this.logger.info({ event: 'category_created', categoryId: category.categoryId, slug });
     this.eventBus.emitCategoryCreated({ categoryId: category.categoryId, slug, nowIso });
+    await this.categoryRankingCache.invalidateAll();
 
     return category;
   }
@@ -153,19 +162,19 @@ export class CategoryDomainService {
   async updateCategory(categoryId: string, payload: UpdateCategoryCommand): Promise<CategoryRow> {
     const patch: CategoryPatch = {};
 
-    if (hasOwn(payload, 'name') && payload.name !== undefined) {
+    if (hasOwn(payload, 'name') && typeof payload.name === 'string') {
       patch.name = payload.name.trim();
     }
 
-    if (hasOwn(payload, 'description')) {
+    if (hasOwn(payload, 'description') && payload.description !== undefined) {
       patch.description = normalizeNullableText(payload.description);
     }
 
-    if (hasOwn(payload, 'slug') && payload.slug !== undefined) {
+    if (hasOwn(payload, 'slug') && typeof payload.slug === 'string') {
       patch.slug = this.normalizeSlug(payload.slug);
     }
 
-    if (hasOwn(payload, 'imageUrl')) {
+    if (hasOwn(payload, 'imageUrl') && payload.imageUrl !== undefined) {
       patch.imageUrl = normalizeNullableText(payload.imageUrl);
     }
 
@@ -194,21 +203,28 @@ export class CategoryDomainService {
 
     this.logger.info({ event: 'category_updated', categoryId });
     this.eventBus.emitCategoryUpdated({ categoryId, slug: updated.slug, nowIso });
+    await this.categoryRankingCache.invalidateAll();
 
     return updated;
   }
 
   async deleteCategory(categoryId: string): Promise<void> {
-    const category = await this.categoryRepository.findByIdIncludingDeleted(categoryId);
+    const category = await this.categoryRepository.findById(categoryId);
     if (!category) {
       this.logger.warn({ event: 'category_delete_not_found', categoryId });
       throw new CategoryNotFoundError();
     }
 
     const nowIso = new Date().toISOString();
-    await this.categoryRepository.softDelete(categoryId, nowIso);
+    const deleted = await this.categoryRepository.softDelete(categoryId, nowIso);
+    if (!deleted) {
+      this.logger.warn({ event: 'category_delete_not_found', categoryId });
+      throw new CategoryNotFoundError();
+    }
+
     this.logger.info({ event: 'category_deleted', categoryId });
     this.eventBus.emitCategoryDeleted({ categoryId, slug: category.slug, nowIso });
+    await this.categoryRankingCache.invalidateAll();
   }
 
   async restoreCategory(categoryId: string): Promise<CategoryRow> {
@@ -234,6 +250,7 @@ export class CategoryDomainService {
 
     this.logger.info({ event: 'category_restored', categoryId });
     this.eventBus.emitCategoryRestored({ categoryId, slug: restored.slug, nowIso });
+    await this.categoryRankingCache.invalidateAll();
     return restored;
   }
 
@@ -264,11 +281,6 @@ export class CategoryDomainService {
 
   async unfollowCategory(userId: string, categoryId: string): Promise<void> {
     const nowIso = new Date().toISOString();
-
-    const follow = await this.categoryFollowRepository.findActiveFollow({ userId, categoryId });
-    if (!follow) {
-      throw new CategoryFollowNotFoundError();
-    }
 
     try {
       await this.categoryFollowRepository.unfollow({ userId, categoryId, nowIso });
@@ -318,13 +330,13 @@ export class CategoryDomainService {
   }
 
   async getPopularCategories(query: CategoryRankingQuery): Promise<RankedCategoryRow[]> {
-    return this.categoryRankingCache.getOrSetPopular(async () =>
+    return this.categoryRankingCache.getOrSetPopular(query.limit, async () =>
       this.categoryRankingRepository.getPopularCategories(query.limit),
     );
   }
 
   async getTrendingCategories(query: CategoryRankingQuery): Promise<RankedCategoryRow[]> {
-    return this.categoryRankingCache.getOrSetTrending(async () =>
+    return this.categoryRankingCache.getOrSetTrending(query.limit, async () =>
       this.categoryRankingRepository.getTrendingCategories(query.limit),
     );
   }

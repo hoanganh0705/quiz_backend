@@ -197,7 +197,7 @@ describe('HealthController', () => {
     const payload = ctx.presenter.check.mock.calls[0][0];
     expect(payload.status).toBe('degraded');
     expect(payload.redis.status).toBe('degraded');
-    expect(payload.redis.detail).toMatch(/42/);
+    expect(payload.redis.detail).toBe('unexpected_reply');
   });
 
   it('reports degraded (200) when redis ping throws', async () => {
@@ -213,7 +213,7 @@ describe('HealthController', () => {
     const payload = ctx.presenter.check.mock.calls[0][0];
     expect(payload.status).toBe('degraded');
     expect(payload.redis.status).toBe('down');
-    expect(payload.redis.detail).toBe('boom');
+    expect(payload.redis.detail).toBe('unavailable');
   });
 
   it('reports degraded (200) when storage ping throws', async () => {
@@ -228,7 +228,7 @@ describe('HealthController', () => {
     const payload = ctx.presenter.check.mock.calls[0][0];
     expect(payload.status).toBe('degraded');
     expect(payload.storage.status).toBe('down');
-    expect(payload.storage.detail).toBe('storage down');
+    expect(payload.storage.detail).toBe('unavailable');
   });
 
   it('reports down and 503 when the database probe throws', async () => {

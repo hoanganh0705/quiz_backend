@@ -111,6 +111,7 @@ export const userSessions = pgTable(
     deviceOs: text('device_os'),
     deviceType: text('device_type').default('unknown').notNull(),
     ipAddress: text('ip_address'),
+    rememberMe: boolean('remember_me').default(false).notNull(),
     expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
@@ -122,17 +123,11 @@ export const userSessions = pgTable(
   },
   (table) => [
     unique('uq_user_sessions_jti').on(table.jti),
-    index('idx_user_sessions_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
-    index('idx_user_sessions_jti_user').using(
-      'btree',
-      table.jti.asc().nullsLast().op('uuid_ops'),
-      table.userId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_user_sessions_active')
       .using('btree', table.userId.asc().nullsLast().op('uuid_ops'))
+      .where(sql`revoked_at IS NULL`),
+    index('idx_user_sessions_refresh_token_hash_active')
+      .using('btree', table.refreshTokenHash.asc().nullsLast().op('text_ops'))
       .where(sql`revoked_at IS NULL`),
     index('idx_user_sessions_expires_at').using(
       'btree',
@@ -289,6 +284,7 @@ export const authAuditLogs = pgTable(
       table.userId.asc().nullsLast().op('uuid_ops'),
       table.createdAt.asc().nullsLast().op('timestamptz_ops'),
     ),
+    index('idx_auth_audit_logs_metadata_gin').using('gin', table.metadata.op('jsonb_path_ops')),
     foreignKey({
       columns: [table.userId],
       foreignColumns: [users.userId],
@@ -334,10 +330,6 @@ export const oauthAccounts = pgTable(
       'btree',
       table.userId.asc().nullsLast().op('uuid_ops'),
       table.provider.asc().nullsLast().op('text_ops'),
-    ),
-    index('idx_oauth_accounts_user_id').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
     ),
     foreignKey({
       columns: [table.userId],

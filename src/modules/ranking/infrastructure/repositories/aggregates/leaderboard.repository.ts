@@ -66,7 +66,15 @@ export class LeaderboardRepository {
       OFFSET ${offset}
     `);
 
-    return results.rows;
+    return results.rows.map((row) => ({
+      userId: row.userId,
+      displayName: row.displayName,
+      username: row.username,
+      avatarUrl: row.avatarUrl,
+      xp: Number(row.xp),
+      rank: Number(row.rank),
+      denseRank: Number(row.denseRank),
+    }));
   }
 
   async getLeaderboardKeyset(params: {
@@ -203,24 +211,21 @@ export class LeaderboardRepository {
     const result = await this.executeRaw<{ xp: number | string | null }>(sql`
       WITH ranked_users AS (
         SELECT
-          ${sql.raw(xpColumn)} AS xp,
-          RANK() OVER (ORDER BY ${sql.raw(xpColumn)} DESC, user_id ASC) AS rank
-        FROM user_ranking
-        WHERE ${sql.raw(xpColumn)} > 0
-          AND user_id IN (
-            SELECT user_id FROM users WHERE deleted_at IS NULL
-          )
+          ur.${sql.raw(xpColumn)} AS xp,
+          RANK() OVER (ORDER BY ur.${sql.raw(xpColumn)} DESC, u.created_at ASC) AS rank
+        FROM user_ranking ur
+        INNER JOIN users u ON u.user_id = ur.user_id
+        WHERE ur.${sql.raw(xpColumn)} > 0
+          AND u.deleted_at IS NULL
       ),
       target_user AS (
-        SELECT xp FROM ranked_users WHERE rank = ${currentRank}
-      ),
-      next_rank_users AS (
-        SELECT MIN(xp) AS xp
-        FROM ranked_users
-        WHERE rank < ${currentRank}
-          AND xp > (SELECT xp FROM target_user)
+        SELECT MAX(xp) AS xp FROM ranked_users WHERE rank = ${currentRank}
       )
-      SELECT xp FROM next_rank_users
+      SELECT MIN(r.xp) AS xp
+      FROM ranked_users r
+      CROSS JOIN target_user t
+      WHERE t.xp IS NOT NULL
+        AND r.xp > t.xp
     `);
 
     const xp = result.rows[0]?.xp;
@@ -332,8 +337,9 @@ export class LeaderboardRepository {
     if (params.userIds.length === 0) return [];
 
     const xpColumn = getXpColumn(params.period);
-    const userIdsArray = sql.raw(
-      `ARRAY[${params.userIds.map((id) => `'${id.replace(/'/g, "''")}'::uuid`).join(',')}]`,
+    const userIdParams = sql.join(
+      params.userIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
     );
 
     const result = await this.executeRaw<{
@@ -342,22 +348,16 @@ export class LeaderboardRepository {
       rank: number | string;
       denseRank: number | string;
     }>(sql`
-      WITH target_users AS (
-        SELECT ur.user_id, ur.${sql.raw(xpColumn)} as xp
+      WITH global_ranks AS (
+        SELECT
+          ur.user_id,
+          ur.${sql.raw(xpColumn)} as xp,
+          RANK() OVER (ORDER BY ur.${sql.raw(xpColumn)} DESC, u.created_at ASC) as rank,
+          DENSE_RANK() OVER (ORDER BY ur.${sql.raw(xpColumn)} DESC, u.created_at ASC) as dense_rank
         FROM user_ranking ur
         INNER JOIN users u ON u.user_id = ur.user_id
-        WHERE ur.user_id = ANY(${userIdsArray})
-          AND ur.${sql.raw(xpColumn)} > 0
+        WHERE ur.${sql.raw(xpColumn)} > 0
           AND u.deleted_at IS NULL
-      ),
-      global_ranks AS (
-        SELECT
-          tu.user_id,
-          tu.xp,
-          RANK() OVER (ORDER BY tu.xp DESC, u.created_at ASC) as rank,
-          DENSE_RANK() OVER (ORDER BY tu.xp DESC, u.created_at ASC) as dense_rank
-        FROM target_users tu
-        INNER JOIN users u ON u.user_id = tu.user_id
       )
       SELECT
         user_id as "userId",
@@ -365,6 +365,7 @@ export class LeaderboardRepository {
         rank,
         dense_rank as "denseRank"
       FROM global_ranks
+      WHERE user_id IN (${userIdParams})
     `);
 
     return result.rows.map((row) => ({

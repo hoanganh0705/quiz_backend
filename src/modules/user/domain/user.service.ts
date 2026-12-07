@@ -20,18 +20,14 @@ import {
   PROFILE_AVATAR_URL_MAX_LENGTH,
   PROFILE_BIO_MAX_LENGTH,
   PROFILE_DISPLAY_NAME_MAX_LENGTH,
-  XP_PER_LEVEL,
 } from './constants/user.domain-constants';
+import { projectLevel } from './types/level.types';
 import {
   USER_DOMAIN_EVENT_BUS,
   type UserDomainEventBusPort,
 } from './events/user-domain-event-bus.port';
 import { UserProfileUpdatedEvent, UserSettingsUpdatedEvent } from './events/user-domain.events';
 import { AuditLogService } from '@/common/audit/audit-log.service';
-
-function calculateLevel(totalXp: number): number {
-  return Math.floor(totalXp / XP_PER_LEVEL) + 1;
-}
 
 export const USER_DOMAIN_SERVICE = Symbol('USER_DOMAIN_SERVICE');
 
@@ -74,12 +70,16 @@ export class UserDomainService {
     return settings?.isPublic ?? true;
   }
 
-  async assertProfileVisible(targetUserId: string, requesterId: string): Promise<void> {
+  async getUserPrivacyFlags(targetUserId: string) {
+    return this.userRepository.findUserPrivacyFlags(targetUserId);
+  }
+
+  async assertProfileVisible(targetUserId: string, requesterId: string | null): Promise<void> {
     const user = await this.userRepository.findMeById(targetUserId);
     if (!user) {
       throw new UserNotFoundError();
     }
-    if (requesterId === targetUserId) return;
+    if (requesterId !== null && requesterId === targetUserId) return;
 
     const isPublic = await this.isUserProfilePublic(targetUserId);
     if (!isPublic) {
@@ -89,14 +89,14 @@ export class UserDomainService {
 
   async assertPrivacyFlag(
     targetUserId: string,
-    requesterId: string,
+    requesterId: string | null,
     flag: 'showStatistics' | 'showAchievements' | 'showActivity' | 'showTournamentActivity',
   ): Promise<void> {
     const user = await this.userRepository.findMeById(targetUserId);
     if (!user) {
       throw new UserNotFoundError();
     }
-    if (requesterId === targetUserId) return;
+    if (requesterId !== null && requesterId === targetUserId) return;
 
     const flags = await this.userRepository.findUserPrivacyFlags(targetUserId);
     // Schema defaults apply when no settings row exists.
@@ -106,7 +106,7 @@ export class UserDomainService {
     }
   }
 
-  async getUserRanking(userId: string, requesterId: string): Promise<UserRankingSummary> {
+  async getUserRanking(userId: string, requesterId: string | null): Promise<UserRankingSummary> {
     await this.assertPrivacyFlag(userId, requesterId, 'showStatistics');
 
     let ranking = await this.userRepository.getUserRanking(userId);
@@ -121,12 +121,12 @@ export class UserDomainService {
       userId: ranking.userId,
       globalRank: ranking.globalRank,
       totalScore: ranking.totalScore,
-      level: calculateLevel(ranking.totalScore),
+      level: projectLevel(ranking.totalScore).level,
       updatedAt: ranking.updatedAt,
     };
   }
 
-  async getUserAnalytics(userId: string, requesterId: string): Promise<UserAnalytics> {
+  async getUserAnalytics(userId: string, requesterId: string | null): Promise<UserAnalytics> {
     await this.assertPrivacyFlag(userId, requesterId, 'showStatistics');
 
     return await this.userRepository.getUserAnalytics(userId);
@@ -144,15 +144,15 @@ export class UserDomainService {
       patch.displayName = command.displayName?.trim() ?? null;
     }
 
-    if ('bio' in command) {
+    if ('bio' in command && command.bio !== undefined) {
       patch.bio = command.bio?.trim() ?? null;
     }
 
-    if ('avatarPublicId' in command) {
+    if ('avatarPublicId' in command && command.avatarPublicId !== undefined) {
       patch.avatarPublicId = command.avatarPublicId?.trim() ?? null;
     }
 
-    if ('avatarUrl' in command) {
+    if ('avatarUrl' in command && command.avatarUrl !== undefined) {
       patch.avatarUrl = command.avatarUrl?.trim() ?? null;
     }
 

@@ -42,7 +42,7 @@ describe('UploadController', () => {
       const controller = new UploadController(appService);
       const result = await controller.upload(user, { purpose: 'avatar' }, makeFile());
 
-      expect(result).toEqual({
+      expect(result.data).toEqual({
         publicId: 'quiz-app/avatars/u1/abc',
         url: 'https://cdn.test/quiz-app/avatars/u1/abc',
         bytes: 2048,
@@ -72,7 +72,7 @@ describe('UploadController', () => {
       const controller = new UploadController(appService);
       const result = await controller.upload(user, { purpose: 'quiz' }, makeFile());
 
-      expect(result.purpose).toBe('quiz');
+      expect(result.data.purpose).toBe('quiz');
       expect(appService.uploadAvatarOrQuizCover).toHaveBeenCalledWith({
         ownerId: 'u1',
         purpose: 'quiz',
@@ -101,9 +101,9 @@ describe('UploadController', () => {
         expiresInSeconds: 300,
       });
 
-      expect(result.publicId).toBe('quiz-app/avatars/u1/signed');
-      expect(result.contentType).toBe('image/webp');
-      expect(result.contentLength).toBe(1024);
+      expect(result.data.publicId).toBe('quiz-app/avatars/u1/signed');
+      expect(result.data.contentType).toBe('image/webp');
+      expect(result.data.contentLength).toBe(1024);
       expect(appService.signUpload).toHaveBeenCalledWith({
         ownerId: 'u1',
         purpose: 'avatar',
@@ -156,7 +156,7 @@ describe('UploadController', () => {
         user,
       );
 
-      expect(result).toEqual({
+      expect(result.data).toEqual({
         publicId: 'quiz-app/avatars/u1/some-id',
         bound: true,
         purpose: 'avatar',

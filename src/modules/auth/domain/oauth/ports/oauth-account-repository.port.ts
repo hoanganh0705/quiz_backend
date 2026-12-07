@@ -24,6 +24,7 @@ export interface OAuthAccountRepositoryPort {
    * Writes `oauth_account_created` to the outbox inside the same transaction.
    */
   createOAuthUserWithLink(params: {
+    userId?: string;
     provider: OAuthProvider;
     providerUserId: string;
     email: string;

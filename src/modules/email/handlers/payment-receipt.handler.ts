@@ -1,11 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { Resend } from 'resend';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { emailConfig, type EmailConfig } from '@/core/config';
-import { EMAIL_JOB_NAMES, EMAIL_QUEUE_TOKENS } from '../email.constants';
-import type { SendPaymentReceiptEmailJobData } from '../email.types';
+
+import { emailConfig } from '@/core/config';
+
+import { EMAIL_TRANSPORT_PORT, classifyEmailError } from '../domain/ports/email-transport.port';
+import { EMAIL_JOB_NAMES } from '../email.constants';
 import { EmailResilienceRunner } from '../resilience/email-resilience.runner';
 import { renderPaymentReceiptEmail } from '../templates/payment-receipt.template';
+
+import type { EmailConfig } from '@/core/config';
+import type { EmailTransportPort } from '../domain/ports/email-transport.port';
+import type { SendPaymentReceiptEmailJobData } from '../email.types';
 import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
 @Injectable()
@@ -13,17 +19,15 @@ export class PaymentReceiptEmailHandler implements EmailJobHandler<SendPaymentRe
   readonly jobName = EMAIL_JOB_NAMES.SEND_PAYMENT_RECEIPT_EMAIL;
 
   private readonly provider: string;
-  private readonly fromAddress: string;
   private readonly fromName: string;
 
   constructor(
     @Inject(emailConfig.KEY) private readonly email: EmailConfig,
-    @Inject(EMAIL_QUEUE_TOKENS.RESEND_CLIENT) private readonly resend: Resend,
+    @Inject(EMAIL_TRANSPORT_PORT) private readonly transport: EmailTransportPort,
     private readonly resilience: EmailResilienceRunner,
     @InjectPinoLogger(PaymentReceiptEmailHandler.name) private readonly logger: PinoLogger,
   ) {
     this.provider = this.email.provider;
-    this.fromAddress = this.email.fromAddress;
     this.fromName = this.email.fromName;
   }
 
@@ -40,38 +44,35 @@ export class PaymentReceiptEmailHandler implements EmailJobHandler<SendPaymentRe
       occurredAt: data.occurredAt,
     });
 
-    await this.resilience.runWithResilience((signal) =>
-      this.sendViaProvider(data.email, subject, html, signal),
-    );
-
-    this.logger.info({
-      event: 'email_send_payment_receipt_success',
-      provider: this.provider,
-      kind: data.kind,
-      orderId: data.orderId,
-      userId: data.userId,
-      jobId,
-      correlationId,
-    });
-  }
-
-  private async sendViaProvider(
-    email: string,
-    subject: string,
-    html: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const response = await this.resend.emails.send(
-      {
-        from: `${this.fromName} <${this.fromAddress}>`,
-        to: email,
+    try {
+      await this.transport.send({
+        to: data.email,
         subject,
         html,
-      },
-      { signal },
-    );
-    if (response.error) {
-      throw new Error('Email provider returned an error');
+        idempotencyKey: `payment-${data.kind}-${data.orderId}`,
+      });
+
+      this.logger.info({
+        event: 'email_send_payment_receipt_success',
+        provider: this.provider,
+        kind: data.kind,
+        orderId: data.orderId,
+        userId: data.userId,
+        jobId,
+        correlationId,
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'email_send_payment_receipt_error',
+        errorCode: classifyEmailError(error),
+        kind: data.kind,
+        orderId: data.orderId,
+        jobId,
+        userId: data.userId,
+        circuitState: this.resilience.getCircuitState(),
+        correlationId,
+      });
+      throw error;
     }
   }
 }

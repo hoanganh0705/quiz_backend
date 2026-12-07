@@ -9,7 +9,6 @@ import type {
 import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
 import type { QuizQuestionPlayerDto } from '../dto/response/quiz-question-player.dto';
 import type { QuizTagDto } from '../dto/response/quiz-tag.dto';
-import type { QuizVersionResponseDto } from '../dto/response/quiz-version-response.dto';
 import type { AuthorSummaryDto } from '../dto/response/author-summary.dto';
 import type { QuizResponseDto } from '../dto/response/quiz-response.dto';
 import type { QuizListItemDto } from '../dto/response/quiz-list-item.dto';
@@ -114,35 +113,71 @@ export class QuizResponseMapper {
       };
     }
 
-    const questionCount = row.publishedVersionQuizVersionId
-      ? (context.questionCountByVersionId?.get(row.publishedVersionQuizVersionId) ?? 0)
-      : 0;
+    const {
+      publishedVersionQuizVersionId,
+      publishedVersionVersionNumber,
+      publishedVersionStatus,
+      publishedVersionDifficulty,
+      publishedVersionDurationMs,
+      publishedVersionPassingScorePercent,
+      publishedVersionRewardXp,
+      publishedVersionCreatedAt,
+      publishedVersionUpdatedAt,
+    } = row;
 
-    const publishedVersion: QuizVersionResponseDto = {
-      quizVersionId: row.publishedVersionQuizVersionId!,
+    if (
+      !publishedVersionQuizVersionId ||
+      publishedVersionVersionNumber === null ||
+      !publishedVersionStatus ||
+      !publishedVersionDifficulty ||
+      publishedVersionDurationMs === null ||
+      publishedVersionPassingScorePercent === null ||
+      publishedVersionRewardXp === null ||
+      !publishedVersionCreatedAt ||
+      !publishedVersionUpdatedAt
+    ) {
+      return {
+        quizId: row.quizId,
+        creatorId: row.creatorId,
+        creator: resolveAuthor(row, context, this.storage),
+        title: row.title,
+        description: row.description,
+        slug: row.slug,
+        requirements: row.requirements,
+        imageUrl,
+        categoryId: row.categoryId,
+        categoryName: resolveCategoryName(context, row),
+        categorySlug: resolveCategorySlug(context, row),
+        isFeatured: row.isFeatured,
+        isHidden: row.isHidden,
+        isVerified: row.isVerified,
+        publishedVersionId: row.publishedVersionId,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        publishedVersion: null,
+        tags,
+      };
+    }
+
+    const questionCount = context.questionCountByVersionId?.get(publishedVersionQuizVersionId) ?? 0;
+
+    const publishedVersion = {
+      quizVersionId: publishedVersionQuizVersionId,
       quizId: row.quizId,
-      versionNumber: row.publishedVersionVersionNumber!,
-      status: row.publishedVersionStatus!,
-      difficulty: row.publishedVersionDifficulty!,
-      durationMs: row.publishedVersionDurationMs!,
-      passingScorePercent: row.publishedVersionPassingScorePercent!,
-      rewardXp: row.publishedVersionRewardXp!,
+      versionNumber: publishedVersionVersionNumber,
+      status: publishedVersionStatus,
+      difficulty: publishedVersionDifficulty,
+      durationMs: publishedVersionDurationMs,
+      passingScorePercent: publishedVersionPassingScorePercent,
+      rewardXp: publishedVersionRewardXp,
       questionCount,
       creatorId: row.publishedVersionCreatedByUserId,
-      createdAt: row.publishedVersionCreatedAt!,
+      createdAt: publishedVersionCreatedAt,
       publishedAt: row.publishedVersionPublishedAt,
       archivedAt: row.publishedVersionArchivedAt,
-      updatedAt: row.publishedVersionUpdatedAt!,
+      updatedAt: publishedVersionUpdatedAt,
+      ...(publishedQuestions ? { questions: publishedQuestions } : {}),
     };
-
-    if (publishedQuestions) {
-      // `QuizVersionResponseDto.questions` is typed as `QuizQuestionAuthorDto[]?`
-      // — both author and player DTOs share the same questionId/quizVersionId/
-      // position/questionText/imageUrl/createdAt/updatedAt/answerOptions shape,
-      // so the assignment is structurally safe. Author DTOs add `isCorrect`
-      // to each option; player DTOs omit it.
-      publishedVersion.questions = publishedQuestions as QuizQuestionAuthorDto[];
-    }
 
     return {
       quizId: row.quizId,

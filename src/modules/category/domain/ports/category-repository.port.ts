@@ -1,3 +1,4 @@
+import type { CategoryCursorPayload } from '../../types/category.types';
 import type { CategoryRow, CategoryRowWithDeleted } from './category-repository.types';
 
 export type CategorySortField = 'name' | 'createdAt';
@@ -14,7 +15,7 @@ export interface CategoryRepositoryPort {
   findBySlug(slug: string): Promise<CategoryRow | null>;
   findMany(params: {
     limit: number;
-    cursor?: { createdAt: string; categoryId: string } | null;
+    cursor?: CategoryCursorPayload | null;
     sort?: CategorySortSpec;
   }): Promise<CategoryRow[]>;
   create(params: {

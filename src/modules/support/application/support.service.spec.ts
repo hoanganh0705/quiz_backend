@@ -51,8 +51,8 @@ describe('SupportService', () => {
   });
 
   describe('submitContact', () => {
-    it('generates a ticketId and returns a confirmation message', () => {
-      const res = service.submitContact({
+    it('generates a ticketId and returns a confirmation message', async () => {
+      const res = await service.submitContact({
         name: 'Jane Doe',
         email: 'jane@example.com',
         subject: 'Need help with scoring',

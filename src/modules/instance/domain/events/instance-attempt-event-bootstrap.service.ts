@@ -149,20 +149,21 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
   }
 
   private async handleAttemptFinished(event: AttemptCompletedEvent): Promise<void> {
-    const attempt = await this.instanceRepository.getAttemptContextInfo(event.attemptId);
-
-    if (
-      !attempt ||
-      !attempt.contextRefId ||
-      (attempt.contextType !== 'instance' && attempt.contextType !== 'solo')
-    ) {
-      return;
-    }
-
-    const instanceId = attempt.contextRefId;
-    const nowIso = new Date().toISOString();
-
+    let instanceId: string | undefined;
     try {
+      const attempt = await this.instanceRepository.getAttemptContextInfo(event.attemptId);
+
+      if (
+        !attempt ||
+        !attempt.contextRefId ||
+        (attempt.contextType !== 'instance' && attempt.contextType !== 'solo')
+      ) {
+        return;
+      }
+
+      instanceId = attempt.contextRefId;
+      const nowIso = new Date().toISOString();
+
       const player = await this.instanceRepository.getPlayer(instanceId, event.userId);
       if (!player) {
         return;

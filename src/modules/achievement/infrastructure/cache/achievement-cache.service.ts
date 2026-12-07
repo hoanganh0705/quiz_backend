@@ -1,27 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+
+import { ACHIEVEMENT_REPOSITORY_PORT } from '../../domain/ports/achievement-repository.port';
+
 import type { CacheProvider } from '@/common/ports/cache.provider';
-import type { AchievementRepositoryPort } from '../../infrastructure/repositories/achievement.repository';
-import { ACHIEVEMENT_REPOSITORY_PORT } from '../../infrastructure/repositories/achievement.repository';
+import type {
+  AchievementCachePort,
+  BadgeCacheEntry,
+  RuleCacheEntry,
+} from '../../domain/ports/achievement-cache.port';
+import type { AchievementRepositoryPort } from '../../domain/ports/achievement-repository.port';
 
-export interface BadgeCacheEntry {
-  badgeId: string;
-  slug: string;
-  name: string;
-  type: string;
-  category: string;
-  isActive: boolean;
-  isValid: boolean;
-}
-
-export interface RuleCacheEntry {
-  ruleId: string;
-  badgeId: string;
-  ruleType: string;
-  priority: number;
-  config: Record<string, unknown>;
-}
+export type { BadgeCacheEntry, RuleCacheEntry };
 
 export interface CachedBadgeData {
   badges: Record<string, BadgeCacheEntry>;
@@ -31,7 +24,7 @@ export interface CachedBadgeData {
 }
 
 @Injectable()
-export class AchievementCacheService {
+export class AchievementCacheService implements AchievementCachePort {
   private static readonly CACHE_KEY_PREFIX = 'achievement:cache';
   private static readonly BADGE_CACHE_KEY = `${AchievementCacheService.CACHE_KEY_PREFIX}:badges`;
   private static readonly RULES_CACHE_KEY = `${AchievementCacheService.CACHE_KEY_PREFIX}:rules`;
@@ -196,7 +189,7 @@ export class AchievementCacheService {
   }
 
   private async refreshBadgeCache(): Promise<Record<string, BadgeCacheEntry>> {
-    const badges = await this.repository.getAllActiveBadges();
+    const badges = await this.repository.getAllActiveBadges({ includeHidden: true });
     const now = new Date();
 
     const cacheEntries: Record<string, BadgeCacheEntry> = {};

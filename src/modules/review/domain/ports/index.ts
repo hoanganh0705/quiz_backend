@@ -7,6 +7,7 @@ export {
   type ReviewDashboardRow,
   type ReviewCursor,
   type ReviewHelpfulCursor,
+  type ReviewRatingCursor,
   type ReviewListCursor,
   ReviewSort,
   type ReviewRepositoryPort,

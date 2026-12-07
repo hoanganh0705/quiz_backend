@@ -93,13 +93,21 @@ export const userRanking = pgTable(
       'btree',
       table.dailyRank.asc().nullsLast().op('int4_ops'),
     ),
-    index('idx_user_ranking_dirty').using('btree', table.isDirty.asc().nullsLast().op('bool_ops')),
-    index('idx_user_ranking_user_dirty_updated').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-      table.isDirty.asc().nullsLast().op('bool_ops'),
-      table.updatedAt.desc().nullsLast().op('timestamptz_ops'),
-    ),
+    index('idx_user_ranking_all_time_xp_pos')
+      .using('btree', table.allTimeXp.desc().nullsLast().op('int4_ops'))
+      .where(sql`all_time_xp > 0`),
+    index('idx_user_ranking_weekly_xp_pos')
+      .using('btree', table.weeklyXp.desc().nullsLast().op('int4_ops'))
+      .where(sql`weekly_xp > 0`),
+    index('idx_user_ranking_monthly_xp_pos')
+      .using('btree', table.monthlyXp.desc().nullsLast().op('int4_ops'))
+      .where(sql`monthly_xp > 0`),
+    index('idx_user_ranking_daily_xp_pos')
+      .using('btree', table.dailyXp.desc().nullsLast().op('int4_ops'))
+      .where(sql`daily_xp > 0`),
+    index('idx_user_ranking_dirty')
+      .using('btree', table.isDirty.asc().nullsLast().op('bool_ops'))
+      .where(sql`is_dirty = true`),
     foreignKey({
       columns: [table.userId],
       foreignColumns: [users.userId],
@@ -186,13 +194,7 @@ export const rankHistory = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_rank_history_user_id').using('btree', table.userId.asc().nullsLast().op('uuid_ops')),
     index('idx_rank_history_period').using('btree', table.period.asc().nullsLast().op('text_ops')),
-    index('idx_rank_history_user_period').using(
-      'btree',
-      table.userId.asc().nullsLast().op('uuid_ops'),
-      table.period.asc().nullsLast().op('text_ops'),
-    ),
     index('idx_rank_history_user_period_recorded_desc').using(
       'btree',
       table.userId.asc().nullsLast().op('uuid_ops'),

@@ -1,12 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import {
-  COIN_REPOSITORY_PORT,
-  type CoinRepositoryPort,
-} from '../../domain/ports/coin-repository.port';
+
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
+import { COIN_REPOSITORY_PORT } from '../../domain/ports/coin-repository.port';
 import { CoinMetricsService } from '../../domain/services/coin-metrics.service';
+
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+import type { CoinRepositoryPort } from '../../domain/ports/coin-repository.port';
 
 const RECONCILE_LOCK_KEY = 'coin:cron:reconcile';
 const RECONCILE_LOCK_TTL_MS = 5 * 60 * 1000;
@@ -18,6 +25,8 @@ export class CoinReconciliationSchedulerService {
     private readonly coinRepository: CoinRepositoryPort,
     @Inject(CACHE_PROVIDER)
     private readonly cache: CacheProvider,
+    @Inject(REDIS_CIRCUIT_PORT)
+    private readonly circuit: RedisCircuitPort,
     private readonly metrics: CoinMetricsService,
     @InjectPinoLogger(CoinReconciliationSchedulerService.name)
     private readonly logger: PinoLogger,
@@ -25,15 +34,20 @@ export class CoinReconciliationSchedulerService {
 
   @Cron('0 2 * * *')
   async reconcileWallets(): Promise<void> {
-    const lockToken = await this.cache.acquireAdvisoryLock(
-      RECONCILE_LOCK_KEY,
-      RECONCILE_LOCK_TTL_MS,
-    );
+    const lockResult = await acquireSchedulerLockOrRecordSkip({
+      cache: this.cache,
+      circuit: this.circuit,
+      metrics: undefined,
+      lockKey: RECONCILE_LOCK_KEY,
+      lockTtlMs: RECONCILE_LOCK_TTL_MS,
+      job: 'coin_reconciliation_scheduler',
+    });
 
-    if (lockToken === null) {
+    if (!lockResult.acquired) {
       this.logger.debug({
         event: 'coin_reconciliation_skipped_lock_held',
         job: 'reconcileWallets',
+        reason: lockResult.reason,
       });
       return;
     }
@@ -71,7 +85,12 @@ export class CoinReconciliationSchedulerService {
         error: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      await this.cache.releaseAdvisoryLock(RECONCILE_LOCK_KEY, lockToken);
+      await this.cache.releaseAdvisoryLock(RECONCILE_LOCK_KEY, lockResult.token).catch((err) => {
+        this.logger.warn({
+          event: 'coin_reconciliation_lock_release_failed',
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
     }
   }
 }

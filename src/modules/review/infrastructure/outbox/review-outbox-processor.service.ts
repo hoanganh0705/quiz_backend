@@ -1,30 +1,50 @@
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+
+import { asc } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { and, asc, eq, isNotNull, isNull, lte, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
+import { TracingProvider } from '@/core/observability/tracing.provider';
+
+import { BaseOutboxProcessor, type BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
+import { OutboxPayloadValidationError } from '@/common/outbox/payload-schema';
+
 import {
   REVIEW_DOMAIN_EVENT_BUS,
+  ReviewDeletedEvent,
+  ReviewHelpfulChangedEvent,
   ReviewSubmittedEvent,
-  type ReviewDomainEventBusPort,
-} from '@/modules/review/domain/events';
+} from '../../domain/events';
 
-const POISON_THRESHOLD = 10;
-const BASE_BACKOFF_MS = 30_000;
-const MAX_BACKOFF_MS = 15 * 60_000;
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { ReviewDomainEventBusPort } from '../../domain/events';
 
-export class ReviewOutboxPayloadError extends Error {
+export class ReviewOutboxPayloadError extends OutboxPayloadValidationError {
   constructor(message: string) {
-    super(message);
+    super('review', message);
     this.name = 'ReviewOutboxPayloadError';
   }
 }
 
+function readStringField(payload: Record<string, unknown>, key: string): string {
+  const val = payload[key];
+  return typeof val === 'string' ? val : '';
+}
+
 @Injectable()
-export class ReviewOutboxProcessorService implements OnModuleDestroy {
-  private static readonly BATCH_SIZE = 100;
+export class ReviewOutboxProcessorService
+  extends BaseOutboxProcessor<BaseOutboxRow>
+  implements OnModuleDestroy
+{
+  protected readonly batchSize = 50;
+  protected readonly maxRetries = 5;
+  protected readonly baseDelaySeconds = 10;
+  protected readonly aggregateType = 'review';
+  protected readonly logPrefix = 'review';
+
+  private isShuttingDown = false;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -32,172 +52,109 @@ export class ReviewOutboxProcessorService implements OnModuleDestroy {
     private readonly reviewEventBus: ReviewDomainEventBusPort,
     @InjectPinoLogger(ReviewOutboxProcessorService.name)
     private readonly logger: PinoLogger,
-  ) {}
-
-  onModuleDestroy(): void {}
-
-  async processPendingEvents(): Promise<{ processed: number; failed: number }> {
-    const nowIso = new Date().toISOString();
-
-    const events = await this.db
-      .select({
-        eventId: outboxEvents.eventId,
-        eventType: outboxEvents.eventType,
-        payload: outboxEvents.payload,
-        attemptCount: outboxEvents.attemptCount,
-      })
-      .from(outboxEvents)
-      .where(
-        and(
-          eq(outboxEvents.aggregateType, 'review'),
-          isNull(outboxEvents.processedAt),
-          lte(outboxEvents.nextAttemptAt, nowIso),
-        ),
-      )
-      .orderBy(asc(outboxEvents.createdAt))
-      .limit(ReviewOutboxProcessorService.BATCH_SIZE)
-      .for('update', { skipLocked: true });
-
-    if (events.length === 0) {
-      return { processed: 0, failed: 0 };
-    }
-
-    let processed = 0;
-    let failed = 0;
-
-    for (const event of events) {
-      try {
-        await this.dispatchEvent(event);
-        await this.db
-          .update(outboxEvents)
-          .set({ processedAt: nowIso, lastAttemptAt: nowIso, lastError: null })
-          .where(and(eq(outboxEvents.eventId, event.eventId), isNull(outboxEvents.processedAt)));
-
-        processed += 1;
-        this.logger.debug({
-          event: 'review_outbox_processed',
-          eventType: event.eventType,
-        });
-      } catch (error) {
-        failed += 1;
-        const message = error instanceof Error ? error.message : 'unknown';
-        const attemptCount = Number(event.attemptCount ?? 0) + 1;
-
-        if (error instanceof ReviewOutboxPayloadError || attemptCount >= POISON_THRESHOLD) {
-          await this.db
-            .update(outboxEvents)
-            .set({
-              lastError: message,
-              lastAttemptAt: nowIso,
-              nextAttemptAt: sql`NULL`,
-              failedAt: nowIso,
-              dlqReason: `poison_threshold_exceeded:${message}`,
-              attemptCount,
-            })
-            .where(eq(outboxEvents.eventId, event.eventId));
-
-          this.logger.error({
-            event: 'review_outbox_dlq',
-            eventType: event.eventType,
-            eventId: event.eventId,
-            attemptCount,
-            message,
-          });
-          continue;
-        }
-
-        const retryIso = new Date(Date.now() + computeBackoffMs(attemptCount)).toISOString();
-        await this.db
-          .update(outboxEvents)
-          .set({
-            lastError: message,
-            lastAttemptAt: nowIso,
-            nextAttemptAt: retryIso,
-            attemptCount,
-          })
-          .where(eq(outboxEvents.eventId, event.eventId));
-
-        this.logger.error({
-          event: 'review_outbox_process_failed',
-          eventType: event.eventType,
-          eventId: event.eventId,
-          attemptCount,
-          message,
-        });
-      }
-    }
-
-    return { processed, failed };
+    @Optional() tracing?: TracingProvider,
+  ) {
+    super();
+    this.tracing = tracing;
   }
 
-  private async dispatchEvent(event: {
-    eventId: string;
-    eventType: string;
-    payload: unknown;
-  }): Promise<void> {
-    const quizId = readQuizId(event.payload);
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
+  }
+
+  async processPendingEvents(): Promise<{ processed: number; failed: number }> {
+    if (this.isShuttingDown) {
+      return { processed: 0, failed: 0 };
+    }
+    const result = await this.runProcessPendingEvents(this.db);
+    return { processed: result.processed, failed: result.failed };
+  }
+
+  protected async dispatch(row: BaseOutboxRow): Promise<void> {
+    const payload = row.payload ?? {};
+    const quizId = readStringField(payload, 'quizId');
     if (!quizId) {
       throw new ReviewOutboxPayloadError('payload missing quizId');
     }
 
-    const payload = (event.payload ?? {}) as Record<string, unknown>;
-    await this.reviewEventBus.dispatchStrict(
-      new ReviewSubmittedEvent({
-        quizId,
+    switch (row.eventType) {
+      case 'review.submitted': {
+        const reviewId = readStringField(payload, 'reviewId');
+        const userId = readStringField(payload, 'userId');
+        const rating = typeof payload['rating'] === 'number' ? payload['rating'] : 0;
+        await this.reviewEventBus.dispatchStrict(
+          new ReviewSubmittedEvent({
+            quizId,
+            quizTitle: readStringField(payload, 'quizTitle'),
+            quizCreatorId: readStringField(payload, 'quizCreatorId'),
+            reviewId,
+            userId,
+            rating,
+          }),
+        );
+        return;
+      }
 
-        quizTitle: typeof payload['quizTitle'] === 'string' ? payload['quizTitle'] : '',
-        quizCreatorId: typeof payload['quizCreatorId'] === 'string' ? payload['quizCreatorId'] : '',
+      case 'review.deleted': {
+        const reviewId = readStringField(payload, 'reviewId');
+        await this.reviewEventBus.dispatchStrict(
+          new ReviewDeletedEvent({
+            quizId,
+            quizTitle: readStringField(payload, 'quizTitle'),
+            quizCreatorId: readStringField(payload, 'quizCreatorId'),
+            reviewId,
+          }),
+        );
+        return;
+      }
 
-        reviewId: '',
-        userId: '',
-        rating: 0,
-      }),
-    );
+      case 'review.helpful_changed': {
+        const reviewId = readStringField(payload, 'reviewId');
+        const delta = payload['delta'] === -1 ? -1 : 1;
+        await this.reviewEventBus.dispatchStrict(
+          new ReviewHelpfulChangedEvent({
+            quizId,
+            reviewId,
+            delta,
+          }),
+        );
+        return;
+      }
+
+      default:
+        throw new ReviewOutboxPayloadError(`unsupported review eventType: ${row.eventType}`);
+    }
   }
 
   @Cron('*/5 * * * *')
   async monitorDeadLetterQueue(): Promise<void> {
+    if (this.isShuttingDown) {
+      return;
+    }
+
     const rows = await this.db
       .select({
         eventId: outboxEvents.eventId,
-        aggregateType: outboxEvents.aggregateType,
         eventType: outboxEvents.eventType,
+        dlqReason: outboxEvents.dlqReason,
         attemptCount: outboxEvents.attemptCount,
         failedAt: outboxEvents.failedAt,
-        dlqReason: outboxEvents.dlqReason,
-        lastError: outboxEvents.lastError,
       })
       .from(outboxEvents)
-      .where(
-        and(
-          eq(outboxEvents.aggregateType, 'review'),
-          isNull(outboxEvents.processedAt),
-          isNotNull(outboxEvents.failedAt),
-          isNotNull(outboxEvents.dlqReason),
-        ),
-      )
-      .limit(1000);
+      .where(this.buildDlqWhere())
+      .orderBy(asc(outboxEvents.failedAt))
+      .limit(100);
 
     if (rows.length === 0) {
       return;
     }
 
+    const oldest = rows[0]?.failedAt ?? null;
     this.logger.error({
       event: 'review_outbox_dlq_alert',
       totalDlqEvents: rows.length,
-      sampleEventIds: rows.slice(0, 5).map((e) => e.eventId),
+      oldestFailedAt: oldest,
+      sampleEventIds: rows.slice(0, 5).map((r) => r.eventId),
     });
   }
-}
-
-function computeBackoffMs(attemptCount: number): number {
-  const exponential = BASE_BACKOFF_MS * 2 ** Math.max(0, attemptCount - 1);
-  return Math.min(exponential, MAX_BACKOFF_MS);
-}
-
-function readQuizId(payload: unknown): string | null {
-  if (payload == null || typeof payload !== 'object') return null;
-  const record = payload as Record<string, unknown>;
-  const value = record['quizId'];
-  return typeof value === 'string' && value.length > 0 ? value : null;
 }

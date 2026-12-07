@@ -33,6 +33,11 @@ describe('attempt-state-machine', () => {
     expect(canTransitionAttempt('cancelled', 'amount_mismatch')).toBe(true);
   });
 
+  it('allows initiated orphan attempts to settle directly to succeeded or amount_mismatch', () => {
+    expect(canTransitionAttempt('initiated', 'succeeded')).toBe(true);
+    expect(canTransitionAttempt('initiated', 'amount_mismatch')).toBe(true);
+  });
+
   it('keeps succeeded, late_succeeded, failed, and amount_mismatch strictly terminal', () => {
     const terminals: PaymentAttemptStatus[] = [
       'succeeded',

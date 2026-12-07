@@ -1,16 +1,26 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, or, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { and, asc, desc, eq, gt, lt, or, sql, type SQL } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { categories } from '@/core/database/schema';
-import { CategorySlugConflictError } from '../../domain/errors';
-import type { CategoryRepositoryPort } from '../../domain/ports/category-repository.port';
-import type { CategorySortField, SortDirection } from '../../domain/ports/category-repository.port';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+import { resolvePgError } from '@/common/utils/db-error.util';
+
+import { CategoryNameConflictError, CategorySlugConflictError } from '../../domain/errors';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type {
+  CategoryRepositoryPort,
+  CategorySortField,
+  SortDirection,
+} from '../../domain/ports/category-repository.port';
 import type {
   CategoryRow,
   CategoryRowWithDeleted,
 } from '../../domain/ports/category-repository.types';
+import type { CategoryCursorPayload } from '../../types/category.types';
 
 const CATEGORY_COLUMNS = {
   categoryId: categories.categoryId,
@@ -31,6 +41,17 @@ const CATEGORY_READ_COLUMNS = {
 const CATEGORY_COLUMNS_WITH_DELETED = {
   ...CATEGORY_COLUMNS,
   deletedAt: categories.deletedAt,
+};
+
+const rethrowCategoryConstraintError = (error: unknown): never => {
+  const { code, constraint } = resolvePgError(error);
+  if (code === '23505') {
+    if (constraint === 'uq_categories_name_active') {
+      throw new CategoryNameConflictError();
+    }
+    throw new CategorySlugConflictError();
+  }
+  throw error;
 };
 
 @Injectable()
@@ -69,24 +90,35 @@ export class CategoryRepository implements CategoryRepositoryPort {
 
   async findMany(params: {
     limit: number;
-    cursor?: { createdAt: string; categoryId: string } | null;
+    cursor?: CategoryCursorPayload | null;
     sort?: { field: CategorySortField; direction: SortDirection };
   }): Promise<CategoryRow[]> {
     const { limit, cursor } = params;
     const sortSpec = params.sort ?? { field: 'createdAt', direction: 'desc' };
-
-    const cursorCondition = cursor
-      ? or(
-          sql`${categories.createdAt} < ${cursor.createdAt}`,
-          and(
-            eq(categories.createdAt, cursor.createdAt),
-            sql`${categories.categoryId} < ${cursor.categoryId}`,
-          ),
-        )
-      : undefined;
+    const isAsc = sortSpec.direction === 'asc';
+    const compare = isAsc ? gt : lt;
 
     const primaryColumn = sortSpec.field === 'name' ? categories.name : categories.createdAt;
-    const primaryOrder = sortSpec.direction === 'asc' ? asc(primaryColumn) : desc(primaryColumn);
+    const primaryOrder = isAsc ? asc(primaryColumn) : desc(primaryColumn);
+    const tieBreakerOrder = isAsc ? asc(categories.categoryId) : desc(categories.categoryId);
+
+    let cursorCondition: SQL | undefined;
+    if (cursor) {
+      if (sortSpec.field === 'name' && cursor.name !== undefined) {
+        cursorCondition = or(
+          compare(categories.name, cursor.name),
+          and(eq(categories.name, cursor.name), compare(categories.categoryId, cursor.categoryId)),
+        );
+      } else {
+        cursorCondition = or(
+          compare(categories.createdAt, cursor.createdAt),
+          and(
+            eq(categories.createdAt, cursor.createdAt),
+            compare(categories.categoryId, cursor.categoryId),
+          ),
+        );
+      }
+    }
 
     const rows = await this.db
       .select(CATEGORY_READ_COLUMNS)
@@ -96,7 +128,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
           ? and(notDeleted(categories.deletedAt), cursorCondition)
           : notDeleted(categories.deletedAt),
       )
-      .orderBy(primaryOrder, desc(categories.categoryId))
+      .orderBy(primaryOrder, tieBreakerOrder)
       .limit(limit + 1);
 
     return rows;
@@ -124,11 +156,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
 
       return row;
     } catch (error: unknown) {
-      const pg = error as { code?: string };
-      if (pg.code === '23505') {
-        throw new CategorySlugConflictError();
-      }
-      throw error;
+      return rethrowCategoryConstraintError(error);
     }
   }
 
@@ -151,11 +179,7 @@ export class CategoryRepository implements CategoryRepositoryPort {
 
       return row ?? null;
     } catch (error: unknown) {
-      const pg = error as { code?: string };
-      if (pg.code === '23505') {
-        throw new CategorySlugConflictError();
-      }
-      throw error;
+      return rethrowCategoryConstraintError(error);
     }
   }
 
@@ -170,13 +194,16 @@ export class CategoryRepository implements CategoryRepositoryPort {
   }
 
   async restore(categoryId: string, nowIso: string): Promise<CategoryRow | null> {
-    // eslint-disable-next-line local/no-soft-delete-leak
-    const [row] = await this.db
-      .update(categories)
-      .set({ deletedAt: null, updatedAt: nowIso })
-      .where(and(eq(categories.categoryId, categoryId), sql`${categories.deletedAt} IS NOT NULL`))
-      .returning(CATEGORY_COLUMNS);
+    try {
+      const [row] = await this.db
+        .update(categories)
+        .set({ deletedAt: null, updatedAt: nowIso })
+        .where(and(eq(categories.categoryId, categoryId), sql`${categories.deletedAt} IS NOT NULL`))
+        .returning(CATEGORY_COLUMNS);
 
-    return row ?? null;
+      return row ?? null;
+    } catch (error: unknown) {
+      return rethrowCategoryConstraintError(error);
+    }
   }
 }

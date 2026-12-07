@@ -1,14 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
+import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+
+import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { HomeBundleResponseDto } from '../dto/response/home-bundle-response.dto';
 
 export const HOME_CACHE_KEY = 'home:v1';
 export const HOME_CACHE_TTL_MS = 5 * 60 * 1000;
-
-const STAMPEDE_LOCK_TTL_MS = 5_000;
-const STAMPEDE_RETRY_DELAY_MS = 50;
-const STAMPEDE_MAX_RETRIES = 10;
 
 @Injectable()
 export class HomeCacheService {
@@ -22,13 +23,11 @@ export class HomeCacheService {
   async getOrSetBundle(
     fetcher: () => Promise<HomeBundleResponseDto>,
   ): Promise<HomeBundleResponseDto> {
-    return this.cache.getOrSetWithStampedeProtection<HomeBundleResponseDto>(
+    return stampedeProtectedGetOrSet<HomeBundleResponseDto>(
+      this.cache,
       HOME_CACHE_KEY,
       HOME_CACHE_TTL_MS,
       fetcher,
-      STAMPEDE_LOCK_TTL_MS,
-      STAMPEDE_RETRY_DELAY_MS,
-      STAMPEDE_MAX_RETRIES,
     );
   }
 

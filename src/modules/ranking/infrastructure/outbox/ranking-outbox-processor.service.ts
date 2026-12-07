@@ -19,15 +19,22 @@
  *     read it via getCorrelationId() instead of generating a new one
  */
 
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { BaseOutboxProcessor, type BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
-import type { RankingDomainEvent } from '../../domain/events/ranking-domain.events';
-import { RankingDomainEventBus } from '../../domain/events/ranking-domain.event-bus';
+import { TracingProvider } from '@/core/observability/tracing.provider';
+
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
+import { BaseOutboxProcessor } from '@/common/outbox/base-outbox-processor';
+
+import { RankingDomainEventBus } from '../../domain/events/ranking-domain.event-bus';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
+import type { RankingDomainEvent } from '../../domain/events/ranking-domain.events';
 
 const RANKING_OUTBOX_MAX_RETRIES = 8;
 const RANKING_OUTBOX_BASE_DELAY_SECONDS = 30;
@@ -48,8 +55,10 @@ export class RankingOutboxProcessorService extends BaseOutboxProcessor<RankingOu
     private readonly eventBus: RankingDomainEventBus,
     @InjectPinoLogger(RankingOutboxProcessorService.name)
     private readonly logger: PinoLogger,
+    @Optional() tracing?: TracingProvider,
   ) {
     super();
+    this.tracing = tracing;
   }
 
   @Cron(CronExpression.EVERY_MINUTE)

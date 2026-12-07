@@ -108,18 +108,30 @@ describe('Upload request DTOs', () => {
   });
 
   describe('BindUploadRequestDto', () => {
+    const validPublicId =
+      'quiz-app/avatars/0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1a/0190f6a5-d2c4-7b3e-a8e9-2b9f7e2b8b1b';
+
     it('accepts a valid publicId and purpose', async () => {
       const dto = plainToInstance(BindUploadRequestDto, {
-        publicId: 'quiz-app/avatars/u1/abc',
+        publicId: validPublicId,
         purpose: 'avatar',
       });
       const errors = await validate(dto);
       expect(errors).toHaveLength(0);
     });
 
-    it('rejects an unknown purpose', async () => {
+    it('rejects a malformed publicId', async () => {
       const dto = plainToInstance(BindUploadRequestDto, {
         publicId: 'quiz-app/avatars/u1/abc',
+        purpose: 'avatar',
+      });
+      const errors = await validate(dto);
+      expect(errors.length).toBeGreaterThan(0);
+    });
+
+    it('rejects an unknown purpose', async () => {
+      const dto = plainToInstance(BindUploadRequestDto, {
+        publicId: validPublicId,
         purpose: 'unknown',
       });
       const errors = await validate(dto);

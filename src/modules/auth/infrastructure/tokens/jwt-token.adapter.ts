@@ -1,5 +1,12 @@
-import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+
+import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
+
+import { TokenConfig } from '../../config/token.config';
+import { InvalidRefreshTokenError } from '../../domain/errors';
+
+import type { TokenProvider } from '../../domain/ports/token.provider';
 import type {
   AccessTokenClaims,
   AuthIdentity,
@@ -7,9 +14,6 @@ import type {
   RefreshTokenClaims,
   RefreshTokenPayload,
 } from '../../types/auth-context.types';
-import type { TokenProvider } from '@/modules/auth/domain/ports/token.provider';
-import { TokenConfig } from '../../config/token.config';
-import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
 
 @Injectable()
 export class JwtTokenAdapter implements TokenProvider {
@@ -19,7 +23,11 @@ export class JwtTokenAdapter implements TokenProvider {
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGeneratorPort,
   ) {}
 
-  async issueTokens(identity: AuthIdentity, sessionId?: string): Promise<AuthTokens> {
+  async issueTokens(
+    identity: AuthIdentity,
+    sessionId?: string,
+    refreshExpiresInSeconds?: number,
+  ): Promise<AuthTokens> {
     const refreshTokenJti = this.idGenerator.generate();
     const accessTokenPayload: AccessTokenClaims = {
       sub: identity.userId,
@@ -37,11 +45,12 @@ export class JwtTokenAdapter implements TokenProvider {
     const refreshTokenPayload: RefreshTokenClaims = {
       sub: identity.userId,
       jti: refreshTokenJti,
+      ...(sessionId ? { sessionId } : {}),
     };
 
     const refreshToken = await this.jwtService.signAsync(refreshTokenPayload, {
       secret: this.tokenConfig.refresh.secret,
-      expiresIn: this.tokenConfig.refresh.expiresInSeconds,
+      expiresIn: refreshExpiresInSeconds ?? this.tokenConfig.refresh.expiresInSeconds,
       issuer: this.tokenConfig.refresh.issuer,
       audience: this.tokenConfig.refresh.audience,
     });
@@ -67,9 +76,11 @@ export class JwtTokenAdapter implements TokenProvider {
       return false;
     }
 
+    const sessionIdOk =
+      candidate.sessionId === undefined || typeof candidate.sessionId === 'string';
     const expOk = candidate.exp === undefined || typeof candidate.exp === 'number';
     const iatOk = candidate.iat === undefined || typeof candidate.iat === 'number';
-    return expOk && iatOk;
+    return sessionIdOk && expOk && iatOk;
   }
 
   async verifyRefreshToken(refreshToken: string): Promise<RefreshTokenPayload> {
@@ -81,11 +92,14 @@ export class JwtTokenAdapter implements TokenProvider {
       });
 
       if (!this.isRefreshTokenPayload(decodedPayload)) {
-        throw new UnauthorizedException('Invalid refresh token payload');
+        throw new InvalidRefreshTokenError('Invalid refresh token payload');
       }
       return decodedPayload;
-    } catch {
-      throw new UnauthorizedException('Invalid or expired refresh token');
+    } catch (error) {
+      if (error instanceof InvalidRefreshTokenError) {
+        throw error;
+      }
+      throw new InvalidRefreshTokenError('Invalid or expired refresh token');
     }
   }
 

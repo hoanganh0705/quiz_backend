@@ -1,17 +1,20 @@
 import { Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { sql } from 'drizzle-orm';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
-import {
-  DAILY_CHALLENGE_REPOSITORY_PORT,
-  type DailyChallengeRepositoryPort,
-} from '../../domain/ports/daily-challenge-repository.port';
+
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
+import { shiftUtcDate } from '../../domain/daily-challenge-streak.util';
+import { DAILY_CHALLENGE_REPOSITORY_PORT } from '../../domain/ports/daily-challenge-repository.port';
+
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+import type { DailyChallengeRepositoryPort } from '../../domain/ports/daily-challenge-repository.port';
 
 const ROTATION_LOCK_KEY = 'daily-challenge:rotation:lock';
 const ROTATION_LOCK_TTL_MS = 60_000;
@@ -24,7 +27,6 @@ export class DailyChallengeSchedulerService implements OnModuleInit {
   constructor(
     @Inject(DAILY_CHALLENGE_REPOSITORY_PORT)
     private readonly repository: DailyChallengeRepositoryPort,
-    @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(CACHE_PROVIDER) private readonly cache: CacheProvider,
     @Inject(REDIS_CIRCUIT_PORT) private readonly redisCircuit: RedisCircuitPort,
     @Optional() private readonly metrics: MetricsRegistry | undefined,
@@ -82,9 +84,9 @@ export class DailyChallengeSchedulerService implements OnModuleInit {
     try {
       const now = new Date();
       const challengeDate = now.toISOString().slice(0, 10);
-      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      const expiresAt = `${shiftUtcDate(challengeDate, 1)}T00:00:00.000Z`;
 
-      const selected = await this.pickFeaturedQuiz();
+      const selected = await this.repository.pickFeaturedQuizForRotation();
       if (!selected) {
         this.logger.warn({
           event: 'daily_challenge_rotation_skipped',
@@ -119,52 +121,5 @@ export class DailyChallengeSchedulerService implements OnModuleInit {
     } finally {
       this.isRunning = false;
     }
-  }
-
-  private async pickFeaturedQuiz(): Promise<{
-    quizId: string;
-    quizVersionId: string;
-    difficulty: 'easy' | 'medium' | 'hard';
-    questionCount: number;
-    rewardXp: number;
-  } | null> {
-    const rows = await this.db.execute(sql<{
-      quiz_id: string;
-      quiz_version_id: string;
-      difficulty: 'easy' | 'medium' | 'hard';
-      question_count: number;
-      reward_xp: number;
-    }>`
- SELECT
- q.quiz_id,
- qv.quiz_version_id,
- qv.difficulty,
- (SELECT COUNT(*)::int FROM quiz_questions WHERE quiz_version_id = qv.quiz_version_id) AS question_count,
- qv.reward_xp
- FROM quizzes q
- INNER JOIN quiz_versions qv ON qv.quiz_id = q.quiz_id AND qv.status = 'published'
- WHERE q.is_hidden = false
- AND q.deleted_at IS NULL
- ORDER BY q.is_featured DESC, qv.published_at DESC NULLS LAST, q.created_at DESC
- LIMIT 1
- `);
-
-    type Row = {
-      quiz_id: string;
-      quiz_version_id: string;
-      difficulty: 'easy' | 'medium' | 'hard';
-      question_count: number;
-      reward_xp: number;
-    };
-    const list = (rows as unknown as { rows?: Row[] }).rows ?? [];
-    const row = list[0];
-    if (!row) return null;
-    return {
-      quizId: row.quiz_id,
-      quizVersionId: row.quiz_version_id,
-      difficulty: row.difficulty,
-      questionCount: row.question_count,
-      rewardXp: row.reward_xp,
-    };
   }
 }

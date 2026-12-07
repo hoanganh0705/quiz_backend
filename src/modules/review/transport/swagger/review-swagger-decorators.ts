@@ -375,6 +375,10 @@ export const ApiUpdateReportStatusResponses = (): MethodDecorator =>
     ApiUnauthorizedResponse(problem.unauthorized(reviewUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(reviewForbiddenPermissionExample)),
     ApiBadRequestResponse(problem.badRequest(reviewBadRequestExample)),
+    ApiNotFoundResponse(problem.notFound(reviewNotFoundExample, 'Review report not found')),
+    ApiConflictResponse(
+      problem.conflict(reviewConflictExample, 'Invalid report status transition'),
+    ),
     ApiInternalServerErrorResponse(problem.internalError(reviewInternalErrorExample)),
   );
 

@@ -11,7 +11,7 @@
  * - application/: Orchestration (query handlers)
  */
 
-import { forwardRef, Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { NotificationModule } from '@/modules/notification/notification.module';
 import { AttemptModule } from '@/modules/attempt/attempt.module';
 import { RedisModule } from '@/core/redis/redis.module';
@@ -74,7 +74,7 @@ import { RankingAdminController } from './transport/controller/ranking-admin.con
 import { RankingPresenter } from './transport/presenters/ranking.presenter';
 
 @Module({
-  imports: [RedisModule, NotificationModule, forwardRef(() => AttemptModule)],
+  imports: [RedisModule, NotificationModule, AttemptModule],
   providers: [
     // Infrastructure
     RankingRepository,
@@ -91,7 +91,7 @@ import { RankingPresenter } from './transport/presenters/ranking.presenter';
     // Ports
     {
       provide: RANKING_REPOSITORY_PORT,
-      useClass: RankingRepository,
+      useExisting: RankingRepository,
     },
     {
       provide: RANKING_DOMAIN_EVENT_BUS,
@@ -105,11 +105,11 @@ import { RankingPresenter } from './transport/presenters/ranking.presenter';
       provide: RANKING_OUTBOX_PORT,
       useClass: RankingOutboxAdapter,
     },
+    RedisRankingDedupeAdapter,
     {
       provide: RANKING_DEDUPE_PORT,
-      useClass: RedisRankingDedupeAdapter,
+      useExisting: RedisRankingDedupeAdapter,
     },
-    RedisRankingDedupeAdapter,
 
     // Domain Services
     XpIngestionService,
@@ -153,31 +153,14 @@ import { RankingPresenter } from './transport/presenters/ranking.presenter';
   ],
   controllers: [RankingController, RankingAdminController],
   exports: [
-    // Ports
+    // Cross-module contracts
     RANKING_REPOSITORY_PORT,
     RANKING_DOMAIN_EVENT_BUS,
-    RANKING_OUTBOX_PORT,
     SHARED_RANKING_EVENT_BUS,
 
-    // Domain Services
+    // Services consumed by HomeModule / external callers
     XpIngestionService,
-    RankCalculationService,
     LeaderboardService,
-    UserRankService,
-    PeriodResetService,
-    RankingCacheVersionService,
-
-    // Application Services
-    GetLeaderboardDistributionQueryHandler,
-    GetMyPeakRanksQueryHandler,
-    GetMyPercentileQueryHandler,
-    GetMyRankMovementQueryHandler,
-    GetMyRankingHistoryQueryHandler,
-    GetMyRankingMilestonesQueryHandler,
-    GetNearbyRanksQueryHandler,
-    GetTopMoversQueryHandler,
-    GetUserRankingHistoryQueryHandler,
-    RankingApplicationService,
     RecentWinnersService,
   ],
 })

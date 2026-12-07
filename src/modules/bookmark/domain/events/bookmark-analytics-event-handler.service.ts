@@ -1,7 +1,7 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { QUIZ_ANALYTICS_PORT } from '@/modules/quiz/domain/analytics';
-import type { QuizAnalyticsService } from '@/modules/quiz/domain/analytics';
+import type { QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
 import { BOOKMARK_DOMAIN_EVENT_BUS } from './bookmark-domain-event-bus.port';
 import type { BookmarkDomainEventBusPort } from './bookmark-domain-event-bus.port';
 import { BookmarkAddedEvent, BookmarkRemovedEvent } from './bookmark-domain.events';
@@ -22,7 +22,7 @@ export class BookmarkAnalyticsEventHandler implements OnModuleInit, OnModuleDest
     @Inject(BOOKMARK_DOMAIN_EVENT_BUS)
     private readonly eventBus: BookmarkDomainEventBusPort,
     @Inject(QUIZ_ANALYTICS_PORT)
-    private readonly quizAnalyticsService: QuizAnalyticsService,
+    private readonly quizAnalyticsService: QuizAnalyticsPort,
     @InjectPinoLogger(BookmarkAnalyticsEventHandler.name)
     private readonly logger: PinoLogger,
   ) {}

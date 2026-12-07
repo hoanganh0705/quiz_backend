@@ -1,21 +1,44 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 import { and, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import { authAuditLogs, quizAttempts, quizzes, tournaments, users } from '@/core/database/schema';
 
+import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+
 import type { DrizzleDB } from '@/core/database/database.module';
+import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { AdminDashboardStatsDto } from '../dto/admin-dashboard-stats.dto';
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const ADMIN_DASHBOARD_CACHE_KEY = 'admin:dashboard:stats:v1';
+const ADMIN_DASHBOARD_CACHE_TTL_MS = 30_000;
 
 @Injectable()
 export class AdminDashboardService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional()
+    @Inject(CACHE_PROVIDER)
+    private readonly cache?: CacheProvider,
+  ) {}
 
   async getStats(): Promise<AdminDashboardStatsDto> {
+    if (this.cache) {
+      return stampedeProtectedGetOrSet(
+        this.cache,
+        ADMIN_DASHBOARD_CACHE_KEY,
+        ADMIN_DASHBOARD_CACHE_TTL_MS,
+        () => this.computeStats(),
+      );
+    }
+    return this.computeStats();
+  }
+
+  private async computeStats(): Promise<AdminDashboardStatsDto> {
     const now = new Date();
     const sevenDaysAgoIso = new Date(now.getTime() - SEVEN_DAYS_MS).toISOString();
     const oneDayAgoIso = new Date(now.getTime() - TWENTY_FOUR_HOURS_MS).toISOString();
@@ -50,7 +73,7 @@ export class AdminDashboardService {
         .where(
           and(
             isNull(tournaments.deletedAt),
-            inArray(tournaments.status, ['upcoming', 'registration', 'ongoing']),
+            inArray(tournaments.status, ['registration', 'ongoing']),
           ),
         ),
       this.db

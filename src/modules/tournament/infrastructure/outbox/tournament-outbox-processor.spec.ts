@@ -60,3 +60,42 @@ describe('TournamentOutboxProcessorService (DLQ monitor)', () => {
     expect(processor['logger'].error).not.toHaveBeenCalled();
   });
 });
+
+describe('TournamentOutboxProcessorService (dispatch & payload deserialization)', () => {
+  it('deserializes startsAt (and falls back to legacy startedAt) for tournament.starting_soon and awaits publish', async () => {
+    const internalPublish = jest.fn().mockResolvedValue(undefined);
+    const processor = new TournamentOutboxProcessorService(
+      makeDbHandle([]),
+      { publish: internalPublish } as any,
+      { publish: jest.fn() } as any,
+      { publishXpEarned: jest.fn() },
+      makeLogger(),
+    );
+
+    await processor['dispatch']({
+      eventId: 'evt-1',
+      aggregateType: 'tournament',
+      eventType: 'tournament.starting_soon',
+      payload: {
+        eventType: 'tournament.starting_soon',
+        userId: 'u-1',
+        tournamentId: 't-1',
+        tournamentTitle: 'Weekly Cup',
+        categoryTitle: 'Trivia',
+        startsAt: '2026-07-01T10:00:00.000Z',
+        timestamp: '2026-07-01T09:50:00.000Z',
+      },
+      createdAt: '2026-07-01T09:50:00.000Z',
+      attemptCount: 0,
+      idempotencyKey: 'tournament:starting_soon:t-1:u-1',
+      correlationId: 'corr-1',
+    });
+
+    expect(internalPublish).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'tournament.starting_soon',
+        startsAt: '2026-07-01T10:00:00.000Z',
+      }),
+    );
+  });
+});

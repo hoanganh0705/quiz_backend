@@ -1,8 +1,12 @@
-import { desc, eq, and, or, sql, inArray, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+
 import { quizStats, quizTags, quizVersions } from '@/core/database/schema';
+
+import { QUIZ_COLUMNS } from './quiz.repository.columns';
+
+import type { SQL } from 'drizzle-orm';
 import type { QuizListFilters } from '@/modules/quiz/domain/ports';
 import type { QuizCursor } from '@/modules/quiz/domain/ports/quiz-repository.port';
-import { QUIZ_COLUMNS } from './quiz.repository.columns';
 
 export type ListQuerySortKey = 'newest' | 'popular' | 'top_rated' | 'trending';
 
@@ -10,21 +14,26 @@ export type ListQueryPlan = {
   filters: SQL[];
   orderBy: SQL[];
   sortKey: ListQuerySortKey;
+  sortMetricExpr?: SQL<number>;
 };
+
+function getSortMetricExpr(sortKey: ListQuerySortKey): SQL<number> | undefined {
+  if (sortKey === 'popular') {
+    return sql<number>`coalesce(${quizStats.popularityScore}::numeric, 0)::float8`;
+  }
+  if (sortKey === 'top_rated') {
+    return sql<number>`coalesce(${quizStats.avgRating}::numeric, 0)::float8`;
+  }
+  if (sortKey === 'trending') {
+    return sql<number>`coalesce(${quizStats.trendingScore}::numeric, 0)::float8`;
+  }
+  return undefined;
+}
 
 /**
  * Builds the (filter, orderBy, sortKey) tuple shared by every list
  * endpoint (public, by-creator, drafts-by-creator,
  * published-by-creator).
- *
- * Centralising this in a module-private helper ensures that adding a
- * new filter to the public surface automatically flows through to the
- * per-creator routes, and removes a ~120-line duplication across the
- * four list methods on `QuizRepository`.
- *
- * @param filtersIn - caller-supplied filter object (nullable for the
- *                    unfiltered public list path)
- * @param cursor    - cursor-based pagination key
  */
 export function buildQuizListQuery(
   filtersIn: QuizListFilters | undefined,
@@ -36,6 +45,10 @@ export function buildQuizListQuery(
     filters.push(eq(QUIZ_COLUMNS.isHidden, filtersIn.isHidden));
   } else {
     filters.push(eq(QUIZ_COLUMNS.isHidden, false));
+  }
+
+  if (filtersIn?.featured !== undefined) {
+    filters.push(eq(QUIZ_COLUMNS.isFeatured, filtersIn.featured));
   }
 
   if (filtersIn?.difficulty) {
@@ -85,39 +98,41 @@ export function buildQuizListQuery(
     );
   }
 
+  const sortKey = filtersIn?.sort ?? 'newest';
+  const sortMetricExpr = getSortMetricExpr(sortKey);
+
   if (cursor) {
-    filters.push(
-      or(
-        sql`${QUIZ_COLUMNS.createdAt} < ${cursor.createdAt}`,
-        and(
-          eq(QUIZ_COLUMNS.createdAt, cursor.createdAt),
-          sql`${QUIZ_COLUMNS.quizId} < ${cursor.quizId}`,
-        ),
-      ) as SQL,
-    );
+    if (sortMetricExpr && cursor.sortValue !== undefined) {
+      filters.push(
+        or(
+          sql`${sortMetricExpr} < ${cursor.sortValue}`,
+          and(
+            sql`${sortMetricExpr} = ${cursor.sortValue}`,
+            sql`${QUIZ_COLUMNS.createdAt} < ${cursor.createdAt}`,
+          ),
+          and(
+            sql`${sortMetricExpr} = ${cursor.sortValue}`,
+            eq(QUIZ_COLUMNS.createdAt, cursor.createdAt),
+            sql`${QUIZ_COLUMNS.quizId} < ${cursor.quizId}`,
+          ),
+        ) as SQL,
+      );
+    } else {
+      filters.push(
+        or(
+          sql`${QUIZ_COLUMNS.createdAt} < ${cursor.createdAt}`,
+          and(
+            eq(QUIZ_COLUMNS.createdAt, cursor.createdAt),
+            sql`${QUIZ_COLUMNS.quizId} < ${cursor.quizId}`,
+          ),
+        ) as SQL,
+      );
+    }
   }
 
-  const sortKey = filtersIn?.sort ?? 'newest';
-  const orderBy: SQL[] =
-    sortKey === 'popular'
-      ? [
-          sql`coalesce(${sql.raw('qs.popularity_score')}, 0) desc`,
-          desc(QUIZ_COLUMNS.createdAt),
-          desc(QUIZ_COLUMNS.quizId),
-        ]
-      : sortKey === 'top_rated'
-        ? [
-            sql`coalesce(${sql.raw('qs.avg_rating')}, 0) desc`,
-            desc(QUIZ_COLUMNS.createdAt),
-            desc(QUIZ_COLUMNS.quizId),
-          ]
-        : sortKey === 'trending'
-          ? [
-              sql`coalesce(${sql.raw('qs.trending_score')}, 0) desc`,
-              desc(QUIZ_COLUMNS.createdAt),
-              desc(QUIZ_COLUMNS.quizId),
-            ]
-          : [desc(QUIZ_COLUMNS.createdAt), desc(QUIZ_COLUMNS.quizId)];
+  const orderBy: SQL[] = sortMetricExpr
+    ? [sql`${sortMetricExpr} desc`, desc(QUIZ_COLUMNS.createdAt), desc(QUIZ_COLUMNS.quizId)]
+    : [desc(QUIZ_COLUMNS.createdAt), desc(QUIZ_COLUMNS.quizId)];
 
-  return { filters, orderBy, sortKey };
+  return { filters, orderBy, sortKey, sortMetricExpr };
 }

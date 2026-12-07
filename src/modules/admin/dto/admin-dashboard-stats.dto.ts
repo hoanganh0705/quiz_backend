@@ -26,7 +26,7 @@ export class AdminDashboardStatsDto {
   readonly averageScore!: number;
 
   @ApiProperty({
-    description: 'Tournaments currently upcoming, open for registration, or ongoing.',
+    description: 'Tournaments currently open for registration or ongoing.',
     example: 4,
   })
   readonly openTournaments!: number;

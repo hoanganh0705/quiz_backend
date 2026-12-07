@@ -1,23 +1,34 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { and, count, desc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { badges, outboxEvents, userBadges } from '@/core/database/schema';
+
+import { getCorrelationId } from '@/common/interceptors/correlation-id';
+import {
+  parseAchievementAwardedOutboxPayload,
+  parseBadgeRestoredOutboxPayload,
+  parseBadgeRevokedOutboxPayload,
+} from '@/common/outbox/payload-schema';
 import { isPostgresUniqueViolation } from '@/common/utils/db-error.util';
-import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
-import type * as schema from '@/core/database/schema';
-import { badges, userBadges, outboxEvents } from '@/core/database/schema';
+
+import { mapBadgeRow, mapUserBadgeRow, toDate } from '../achievement-row.mapper';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { badgeCategory, badgeType } from '@/core/database/schema';
 import type {
+  BadgeDefinitionRow,
   RevokedBadgeRecord,
   UserBadgeRow,
-  BadgeDefinitionRow,
 } from '../achievement.repository';
-import type { badgeType, badgeCategory } from '@/core/database/schema';
 
 @Injectable()
 export class UserAchievementRepository {
   constructor(
     @Inject(DRIZZLE)
-    private readonly db: PostgresJsDatabase<typeof schema>,
+    private readonly db: DrizzleDB,
     @InjectPinoLogger(UserAchievementRepository.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -96,18 +107,39 @@ export class UserAchievementRepository {
 
         inserted = row;
 
+        const [badgeRow] = await tx
+          .select({
+            slug: badges.slug,
+            name: badges.name,
+            category: badges.category,
+          })
+          .from(badges)
+          .where(eq(badges.badgeId, params.badgeId))
+          .limit(1);
+
+        const correlationId = getCorrelationId();
+        const outboxPayload = parseAchievementAwardedOutboxPayload({
+          eventType: 'achievement.awarded',
+          userId: params.userId,
+          badgeId: params.badgeId,
+          badgeSlug: badgeRow?.slug ?? params.badgeId,
+          badgeName: badgeRow?.name ?? badgeRow?.slug ?? params.badgeId,
+          badgeCategory: badgeRow?.category ?? 'special',
+          period: typeof params.metadata?.period === 'string' ? params.metadata.period : undefined,
+          rank: typeof params.metadata?.rank === 'number' ? params.metadata.rank : undefined,
+          timestamp: earnedAt,
+          correlationId,
+        });
+
         await tx
           .insert(outboxEvents)
           .values({
             aggregateType: 'Achievement',
             eventType: 'achievement.awarded',
-            payload: {
-              userId: params.userId,
-              badgeId: params.badgeId,
-              metadata: params.metadata,
-            },
+            payload: outboxPayload,
             createdAt: nowIso,
             idempotencyKey: `achievement:awarded:${params.userId}:${params.badgeId}`,
+            correlationId,
           })
           .onConflictDoNothing({
             target: outboxEvents.idempotencyKey,
@@ -136,7 +168,7 @@ export class UserAchievementRepository {
       badgeId: params.badgeId,
     });
 
-    return this.mapUserBadgeRow(inserted);
+    return mapUserBadgeRow(inserted);
   }
 
   async getUserBadges(userId: string): Promise<UserBadgeRow[]> {
@@ -146,37 +178,36 @@ export class UserAchievementRepository {
       .where(and(eq(userBadges.userId, userId), isNull(userBadges.revokedAt)))
       .orderBy(desc(userBadges.earnedAt));
 
-    return results.map((row) => this.mapUserBadgeRow(row));
+    return results.map((row) => mapUserBadgeRow(row));
   }
 
   async getUserBadgesWithDetails(
     userId: string,
-    params?: { limit?: number; offset?: number },
+    params?: { limit?: number; offset?: number; includeRevoked?: boolean },
   ): Promise<{ data: (UserBadgeRow & { badge: BadgeDefinitionRow })[]; total: number }> {
     const limit = params?.limit ?? 50;
     const offset = params?.offset ?? 0;
+    const whereClause = params?.includeRevoked
+      ? eq(userBadges.userId, userId)
+      : and(eq(userBadges.userId, userId), isNull(userBadges.revokedAt));
 
     const [results, countResult] = await Promise.all([
       this.db
         .select()
         .from(userBadges)
         .innerJoin(badges, eq(userBadges.badgeId, badges.badgeId))
-        .where(and(eq(userBadges.userId, userId), isNull(userBadges.revokedAt)))
+        .where(whereClause)
         .orderBy(desc(userBadges.earnedAt))
         .limit(limit)
         .offset(offset)
         .execute(),
-      this.db
-        .select({ count: count() })
-        .from(userBadges)
-        .where(and(eq(userBadges.userId, userId), isNull(userBadges.revokedAt)))
-        .execute(),
+      this.db.select({ count: count() }).from(userBadges).where(whereClause).execute(),
     ]);
 
     return {
       data: results.map((row) => ({
-        ...this.mapUserBadgeRow(row.user_badges),
-        badge: this.mapBadgeRow(row.badges),
+        ...mapUserBadgeRow(row.user_badges),
+        badge: mapBadgeRow(row.badges),
       })),
       total: countResult[0]?.count ?? 0,
     };
@@ -190,7 +221,7 @@ export class UserAchievementRepository {
       .orderBy(desc(userBadges.earnedAt))
       .limit(limit);
 
-    return results.map((row) => this.mapUserBadgeRow(row));
+    return results.map((row) => mapUserBadgeRow(row));
   }
 
   async countUserBadges(userId: string): Promise<number> {
@@ -370,6 +401,7 @@ export class UserAchievementRepository {
     userId: string,
     badgeId: string,
     reason: string,
+    revokedBy = 'system',
   ): Promise<RevokedBadgeRecord | null> {
     const nowIso = new Date().toISOString();
 
@@ -404,21 +436,27 @@ export class UserAchievementRepository {
         .limit(1);
 
       const badgeRow = badgeResults[0];
+      const correlationId = getCorrelationId();
+      const outboxPayload = parseBadgeRevokedOutboxPayload({
+        eventType: 'badge.revoked',
+        userId,
+        badgeId,
+        badgeSlug: badgeRow?.badgeSlug ?? badgeId,
+        revokedAt: nowIso,
+        reason,
+        revokedBy,
+        correlationId,
+      });
 
       await tx
         .insert(outboxEvents)
         .values({
           aggregateType: 'Achievement',
           eventType: 'badge.revoked',
-          payload: {
-            userId,
-            badgeId,
-            badgeSlug: badgeRow?.badgeSlug ?? '',
-            revokedAt: nowIso,
-            reason,
-          },
+          payload: outboxPayload,
           createdAt: nowIso,
           idempotencyKey: `achievement:revoked:${userId}:${badgeId}:${nowIso}`,
+          correlationId,
         })
         .onConflictDoNothing({
           target: outboxEvents.idempotencyKey,
@@ -438,7 +476,7 @@ export class UserAchievementRepository {
         badgeId: revokedRow.badgeId,
         badgeSlug: badgeRow?.badgeSlug ?? '',
         badgeName: badgeRow?.badgeName ?? '',
-        revokedAt: this.toDate(revokedRow.revokedAt) ?? new Date(),
+        revokedAt: toDate(revokedRow.revokedAt) ?? new Date(),
         revocationReason: revokedRow.revocationReason ?? reason,
       };
     });
@@ -482,21 +520,26 @@ export class UserAchievementRepository {
         .limit(1);
 
       const badgeRow = badgeResults[0];
+      const correlationId = getCorrelationId();
+      const outboxPayload = parseBadgeRestoredOutboxPayload({
+        eventType: 'badge.restored',
+        userId,
+        badgeId,
+        badgeSlug: badgeRow?.badgeSlug ?? badgeId,
+        restoredAt: nowIso,
+        restoredBy,
+        correlationId,
+      });
 
       await tx
         .insert(outboxEvents)
         .values({
           aggregateType: 'Achievement',
           eventType: 'badge.restored',
-          payload: {
-            userId,
-            badgeId,
-            badgeSlug: badgeRow?.badgeSlug ?? '',
-            restoredAt: nowIso,
-            restoredBy,
-          },
+          payload: outboxPayload,
           createdAt: nowIso,
           idempotencyKey: `achievement:restored:${userId}:${badgeId}:${nowIso}`,
+          correlationId,
         })
         .onConflictDoNothing({
           target: outboxEvents.idempotencyKey,
@@ -516,7 +559,7 @@ export class UserAchievementRepository {
         badgeId: restoredRow.badgeId,
         badgeSlug: badgeRow?.badgeSlug ?? '',
         badgeName: badgeRow?.badgeName ?? '',
-        revokedAt: this.toDate(restoredRow.revokedAt) ?? new Date(0),
+        revokedAt: toDate(restoredRow.revokedAt) ?? new Date(0),
         revocationReason: restoredRow.revocationReason ?? '',
       };
     });
@@ -536,8 +579,8 @@ export class UserAchievementRepository {
     if (results.length === 0) return null;
 
     return {
-      ...this.mapUserBadgeRow(results[0].user_badges),
-      badge: this.mapBadgeRow(results[0].badges),
+      ...mapUserBadgeRow(results[0].user_badges),
+      badge: mapBadgeRow(results[0].badges),
     };
   }
 
@@ -576,8 +619,8 @@ export class UserAchievementRepository {
 
     return {
       data: results.map((row) => ({
-        ...this.mapUserBadgeRow(row.user_badges),
-        badge: this.mapBadgeRow(row.badges),
+        ...mapUserBadgeRow(row.user_badges),
+        badge: mapBadgeRow(row.badges),
       })),
       total: countResult[0]?.count ?? 0,
     };
@@ -607,7 +650,7 @@ export class UserAchievementRepository {
     return results.map((row) => ({
       userId: row.userId,
       badgeId: row.badgeId,
-      earnedAt: this.toDate(row.earnedAt) ?? new Date(),
+      earnedAt: toDate(row.earnedAt) ?? new Date(),
     }));
   }
 
@@ -624,8 +667,8 @@ export class UserAchievementRepository {
       .execute();
 
     return results.map((row) => ({
-      ...this.mapUserBadgeRow(row.user_badges),
-      badge: this.mapBadgeRow(row.badges),
+      ...mapUserBadgeRow(row.user_badges),
+      badge: mapBadgeRow(row.badges),
     }));
   }
 
@@ -666,8 +709,8 @@ export class UserAchievementRepository {
 
     return {
       data: results.map((row) => ({
-        ...this.mapUserBadgeRow(row.user_badges),
-        badge: this.mapBadgeRow(row.badges),
+        ...mapUserBadgeRow(row.user_badges),
+        badge: mapBadgeRow(row.badges),
       })),
       total: countResult[0]?.count ?? 0,
     };
@@ -703,8 +746,8 @@ export class UserAchievementRepository {
 
     return {
       data: results.map((row) => ({
-        ...this.mapUserBadgeRow(row.user_badges),
-        badge: this.mapBadgeRow(row.badges),
+        ...mapUserBadgeRow(row.user_badges),
+        badge: mapBadgeRow(row.badges),
       })),
       total: countResult[0]?.count ?? 0,
     };
@@ -727,7 +770,7 @@ export class UserAchievementRepository {
 
     return results.map((row) => ({
       userId: row.userId,
-      earnedAt: this.toDate(row.earnedAt) ?? new Date(),
+      earnedAt: toDate(row.earnedAt) ?? new Date(),
     }));
   }
 
@@ -763,45 +806,5 @@ export class UserAchievementRepository {
       badgeId: row.badgeId,
       count: Number(row.count),
     }));
-  }
-
-  private toDate(value: string | Date | null): Date | null {
-    if (!value) return null;
-    return value instanceof Date ? value : new Date(value);
-  }
-
-  private mapUserBadgeRow(row: typeof userBadges.$inferSelect): UserBadgeRow {
-    return {
-      userBadgeId: row.userBadgeId,
-      userId: row.userId,
-      badgeId: row.badgeId,
-      earnedAt: this.toDate(row.earnedAt) ?? new Date(0),
-      badgeVersion: row.badgeVersion,
-      progress: row.progress as Record<string, unknown>,
-      metadata: row.metadata as Record<string, unknown>,
-      expiresAt: this.toDate(row.expiresAt),
-      revokedAt: this.toDate(row.revokedAt),
-      revocationReason: row.revocationReason,
-    };
-  }
-
-  private mapBadgeRow(row: typeof badges.$inferSelect): BadgeDefinitionRow {
-    return {
-      badgeId: row.badgeId,
-      slug: row.slug,
-      type: row.type,
-      category: row.category,
-      name: row.name,
-      description: row.description,
-      iconUrl: row.iconUrl,
-      isActive: row.isActive,
-      isHidden: row.isHidden,
-      version: row.version,
-      validFrom: this.toDate(row.validFrom),
-      validUntil: this.toDate(row.validUntil),
-      evaluationMode: row.evaluationMode,
-      createdAt: this.toDate(row.createdAt) ?? new Date(0),
-      updatedAt: this.toDate(row.updatedAt) ?? new Date(0),
-    };
   }
 }

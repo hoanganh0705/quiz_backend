@@ -72,6 +72,13 @@ export class RankingRepository implements RankingRepositoryPort {
     return this.userRanking.updateXpInTx(tx, params);
   }
 
+  async claimXpIdempotencyInTx(
+    tx: unknown,
+    params: { key: string; userId: string; expiresAt: Date },
+  ): Promise<boolean> {
+    return this.userRanking.claimXpIdempotencyInTx(tx, params);
+  }
+
   async markDirty(userIds: string[]): Promise<void> {
     return this.userRanking.markDirty(userIds);
   }
@@ -228,8 +235,17 @@ export class RankingRepository implements RankingRepositoryPort {
 
   async processXpEventsBatch(params: {
     events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
-  }): Promise<void> {
+  }): Promise<UserRankingRow[]> {
     return this.userRanking.processXpEventsBatch(params);
+  }
+
+  async processXpEventsBatchInTx(
+    tx: unknown,
+    params: {
+      events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
+    },
+  ): Promise<UserRankingRow[]> {
+    return this.userRanking.processXpEventsBatchInTx(tx, params);
   }
 
   // ============================================
@@ -326,11 +342,25 @@ export class RankingRepository implements RankingRepositoryPort {
     return this.rankHistory.createRankHistory(params);
   }
 
+  async createRankHistoryBatch(
+    entries: ReadonlyArray<{
+      userId: string;
+      period: RankingPeriod;
+      snapshotDate: Date;
+      rank: number;
+      xp: number;
+      recordedAt?: Date;
+    }>,
+  ): Promise<number> {
+    return this.rankHistory.createRankHistoryBatch(entries);
+  }
+
   async getUserRankingHistory(params: {
     userId: string;
     period: RankingPeriod;
     from?: Date;
     to?: Date;
+    limit?: number;
   }): Promise<RankHistoryRow[]> {
     return this.rankHistory.getUserRankingHistory(params);
   }

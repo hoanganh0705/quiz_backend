@@ -1,6 +1,9 @@
 import {
   OutboxPayloadValidationError,
+  parseAchievementAwardedOutboxPayload,
   parseAttemptXpOutboxPayload,
+  parseBadgeRestoredOutboxPayload,
+  parseBadgeRevokedOutboxPayload,
   parseDailyChallengeXpOutboxPayload,
 } from './payload-schema';
 
@@ -96,5 +99,49 @@ describe('parseDailyChallengeXpOutboxPayload', () => {
     expect(() =>
       parseDailyChallengeXpOutboxPayload({ ...valid, correlationId: { id: 'x' } }),
     ).toThrow(OutboxPayloadValidationError);
+  });
+});
+
+describe('Achievement outbox payload parsers', () => {
+  it('validates achievement.awarded payload and rejects missing badgeSlug', () => {
+    const valid = {
+      eventType: 'achievement.awarded',
+      userId: 'u-1',
+      badgeId: 'b-1',
+      badgeSlug: 'rank-1',
+      badgeName: 'Champion',
+      badgeCategory: 'ranking',
+      timestamp: '2026-01-01T00:00:00.000Z',
+    };
+    expect(parseAchievementAwardedOutboxPayload(valid)).toEqual(valid);
+
+    const { badgeSlug: _slug, ...missingSlug } = valid;
+    void _slug;
+    expect(() => parseAchievementAwardedOutboxPayload(missingSlug)).toThrow(
+      OutboxPayloadValidationError,
+    );
+  });
+
+  it('validates badge.revoked and badge.restored payloads', () => {
+    const revoked = {
+      eventType: 'badge.revoked',
+      userId: 'u-1',
+      badgeId: 'b-1',
+      badgeSlug: 'rank-1',
+      revokedAt: '2026-01-01T00:00:00.000Z',
+      reason: 'Manual correction by administrator',
+      revokedBy: 'admin-1',
+    };
+    expect(parseBadgeRevokedOutboxPayload(revoked)).toEqual(revoked);
+
+    const restored = {
+      eventType: 'badge.restored',
+      userId: 'u-1',
+      badgeId: 'b-1',
+      badgeSlug: 'rank-1',
+      restoredAt: '2026-01-01T00:00:00.000Z',
+      restoredBy: 'admin-1',
+    };
+    expect(parseBadgeRestoredOutboxPayload(restored)).toEqual(restored);
   });
 });

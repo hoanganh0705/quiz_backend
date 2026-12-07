@@ -1,15 +1,21 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import {
-  USER_DOMAIN_EVENT_BUS,
-  type UserDomainEventBusPort,
-} from '@/modules/user/domain/events/user-domain-event-bus.port';
-import type { UserStreakUpdatedEvent } from '@/modules/user/domain/events/user-domain.events';
-import {
-  COIN_INGESTION_PORT,
-  type CoinIngestionPort,
-} from '../../domain/ports/coin-ingestion.port';
+  ReferencedEntityInvalidError,
+  ReferencedEntityNotFoundError,
+} from '@/common/database/references.types';
+
+import { USER_DOMAIN_EVENT_BUS } from '@/modules/user/domain/events/user-domain-event-bus.port';
+
 import { COIN_REWARDS } from '../../coin.constants';
+import { CoinEventValidationError } from '../../domain/errors/coin-spend.errors';
+import { COIN_INGESTION_PORT } from '../../domain/ports/coin-ingestion.port';
+
+import type { UserDomainEventBusPort } from '@/modules/user/domain/events/user-domain-event-bus.port';
+import type { UserStreakUpdatedEvent } from '@/modules/user/domain/events/user-domain.events';
+import type { CoinIngestionPort } from '../../domain/ports/coin-ingestion.port';
 
 const STREAK_MILESTONES = Object.freeze({
   3: COIN_REWARDS.STREAK_MILESTONE_3_DAYS,
@@ -76,6 +82,13 @@ export class StreakCoinListenerAdapter implements OnModuleInit, OnModuleDestroy 
         milestoneDays: event.currentStreak,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (
+        !(error instanceof CoinEventValidationError) &&
+        !(error instanceof ReferencedEntityNotFoundError) &&
+        !(error instanceof ReferencedEntityInvalidError)
+      ) {
+        throw error;
+      }
     }
   }
 

@@ -140,9 +140,11 @@ export class QuizCacheService {
 
   // ─── Trending cache ───────────────────────────────────────────────────
 
-  async getOrSetTrending<T>(fetcher: () => Promise<T>): Promise<T> {
+  async getOrSetTrending<T>(fetcher: () => Promise<T>, limit?: number): Promise<T> {
+    const key =
+      limit !== undefined ? `${QUIZ_TRENDING_CACHE_KEY}:limit:${limit}` : QUIZ_TRENDING_CACHE_KEY;
     return this.cache.getOrSetWithStampedeProtection<T>(
-      QUIZ_TRENDING_CACHE_KEY,
+      key,
       QUIZ_TRENDING_CACHE_TTL_MS,
       fetcher,
       STAMPEDE_LOCK_TTL_MS,
@@ -152,15 +154,20 @@ export class QuizCacheService {
   }
 
   async invalidateTrending(): Promise<void> {
-    await this.cache.del(QUIZ_TRENDING_CACHE_KEY);
+    await Promise.all([
+      this.cache.del(QUIZ_TRENDING_CACHE_KEY),
+      this.cache.unlinkByPattern(`${QUIZ_TRENDING_CACHE_KEY}:*`),
+    ]);
     this.logger.debug({ event: 'quiz_trending_cache_invalidated' });
   }
 
   // ─── Popular cache ─────────────────────────────────────────────────────
 
-  async getOrSetPopular<T>(fetcher: () => Promise<T>): Promise<T> {
+  async getOrSetPopular<T>(fetcher: () => Promise<T>, limit?: number): Promise<T> {
+    const key =
+      limit !== undefined ? `${QUIZ_POPULAR_CACHE_KEY}:limit:${limit}` : QUIZ_POPULAR_CACHE_KEY;
     return this.cache.getOrSetWithStampedeProtection<T>(
-      QUIZ_POPULAR_CACHE_KEY,
+      key,
       QUIZ_POPULAR_CACHE_TTL_MS,
       fetcher,
       STAMPEDE_LOCK_TTL_MS,
@@ -170,15 +177,20 @@ export class QuizCacheService {
   }
 
   async invalidatePopular(): Promise<void> {
-    await this.cache.del(QUIZ_POPULAR_CACHE_KEY);
+    await Promise.all([
+      this.cache.del(QUIZ_POPULAR_CACHE_KEY),
+      this.cache.unlinkByPattern(`${QUIZ_POPULAR_CACHE_KEY}:*`),
+    ]);
     this.logger.debug({ event: 'quiz_popular_cache_invalidated' });
   }
 
   // ─── Featured cache ─────────────────────────────────────────────────────
 
-  async getOrSetFeatured<T>(fetcher: () => Promise<T>): Promise<T> {
+  async getOrSetFeatured<T>(fetcher: () => Promise<T>, limit?: number): Promise<T> {
+    const key =
+      limit !== undefined ? `${QUIZ_FEATURED_CACHE_KEY}:limit:${limit}` : QUIZ_FEATURED_CACHE_KEY;
     return this.cache.getOrSetWithStampedeProtection<T>(
-      QUIZ_FEATURED_CACHE_KEY,
+      key,
       QUIZ_FEATURED_CACHE_TTL_MS,
       fetcher,
       STAMPEDE_LOCK_TTL_MS,
@@ -188,7 +200,10 @@ export class QuizCacheService {
   }
 
   async invalidateFeatured(): Promise<void> {
-    await this.cache.del(QUIZ_FEATURED_CACHE_KEY);
+    await Promise.all([
+      this.cache.del(QUIZ_FEATURED_CACHE_KEY),
+      this.cache.unlinkByPattern(`${QUIZ_FEATURED_CACHE_KEY}:*`),
+    ]);
     this.logger.debug({ event: 'quiz_featured_cache_invalidated' });
   }
 
@@ -230,7 +245,11 @@ export class QuizCacheService {
   private sortObject(value: unknown): unknown {
     if (value === null || typeof value !== 'object') return value;
     if (Array.isArray(value)) {
-      return value.map((v) => this.sortObject(v));
+      const normalized = value.map((v) => this.sortObject(v));
+      if (normalized.every((v) => typeof v === 'string' || typeof v === 'number')) {
+        return [...normalized].sort();
+      }
+      return normalized;
     }
     const obj = value as Record<string, unknown>;
     const sorted: Record<string, unknown> = {};

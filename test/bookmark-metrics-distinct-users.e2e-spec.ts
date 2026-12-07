@@ -14,7 +14,7 @@ import {
   users,
 } from '@/core/database/schema';
 import { PopularityService } from '@/modules/quiz/domain/analytics/popularity.service';
-import { QuizAnalyticsRepository } from '@/modules/quiz/domain/analytics/quiz-analytics.repository';
+import { QuizAnalyticsRepository } from '@/modules/quiz/infrastructure/repositories/quiz-analytics.repository';
 import { QuizAnalyticsService } from '@/modules/quiz/domain/analytics/quiz-analytics.service';
 import { TrendingService } from '@/modules/quiz/domain/analytics/trending.service';
 import { MetricsRepository } from '@/modules/quiz/infrastructure/repositories/metrics.repository';

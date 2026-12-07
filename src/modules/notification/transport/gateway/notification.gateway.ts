@@ -12,10 +12,10 @@ import { UseFilters, UseGuards } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
-import { WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
+import { WsThrottle } from '@/common/decorators/ws-throttle.decorator';
 import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { WsExceptionFilter } from '@/modules/instance/transport/filters/ws-exception.filter';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
 import { resolveWsCorsOrigins } from '@/common/utils/ws-cors.util';
 import type { NotificationDomainEvent } from '@/modules/notification/domain/events';
 
@@ -37,6 +37,7 @@ export class NotificationGateway
   @WebSocketServer()
   server!: Server;
   private readonly userSockets = new Map<string, Set<string>>();
+  private readonly socketToUser = new Map<string, string>();
 
   constructor(
     private readonly wsJwtGuard: WsJwtGuard,
@@ -60,12 +61,13 @@ export class NotificationGateway
     }
 
     const userId = user.sub;
-    void client.join(`${USER_ROOM_PREFIX}${userId}`);
+    await client.join(`${USER_ROOM_PREFIX}${userId}`);
 
     if (!this.userSockets.has(userId)) {
       this.userSockets.set(userId, new Set());
     }
     this.userSockets.get(userId)!.add(client.id);
+    this.socketToUser.set(client.id, userId);
 
     this.logger.info({
       event: 'notification_gateway_client_connected',
@@ -76,10 +78,10 @@ export class NotificationGateway
 
   handleDisconnect(client: Socket): void {
     const authClient = client as AuthenticatedSocket;
-    const user = authClient.user;
-    if (!user?.sub) return;
+    const userId = this.socketToUser.get(client.id) ?? authClient.user?.sub;
+    this.socketToUser.delete(client.id);
+    if (!userId) return;
 
-    const userId = user.sub;
     void client.leave(`${USER_ROOM_PREFIX}${userId}`);
 
     const sockets = this.userSockets.get(userId);
@@ -97,7 +99,7 @@ export class NotificationGateway
     });
   }
 
-  @WsThrottlePublic()
+  @WsThrottle({ default: { limit: 30, ttl: 60_000 } })
   @SubscribeMessage('ping')
   handlePing(@WsCurrentUser() user: JwtPayload): Promise<{
     ok: boolean;
@@ -108,7 +110,7 @@ export class NotificationGateway
     return Promise.resolve({ ok: true, connectedCount: localCount, localCount });
   }
 
-  @WsThrottlePublic()
+  @WsThrottle({ default: { limit: 10, ttl: 60_000 } })
   @SubscribeMessage('subscribe')
   handleSubscribe(
     @ConnectedSocket() client: Socket,

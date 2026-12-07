@@ -183,3 +183,40 @@ describe('SessionInvalidationBus.replayAndDispatch', () => {
     expect(handler).not.toHaveBeenCalled();
   });
 });
+
+describe('SessionInvalidationBus — publisher replay & JWT-derived TTL', () => {
+  it('writes replay list once on publish and does not rewrite on subscriber handleMessage', async () => {
+    const cache = makeCache();
+    const pubSub = makePubSub();
+    const bus = new SessionInvalidationBus(pubSub, cache, makeSessionsConfig(), makeLogger(), {
+      accessExpiresInSeconds: 1800,
+    } as never);
+
+    const handler = jest.fn();
+    bus.onInvalidation(handler);
+
+    await bus.publish({
+      kind: 'session',
+      identifier: 's-1',
+      sessionId: 's-1',
+      reason: 'test',
+    });
+
+    expect(cache.rpushJson).toHaveBeenCalledTimes(1);
+    expect(cache.trimList).toHaveBeenCalledTimes(1);
+    expect(cache.expire).toHaveBeenCalledWith('auth:session:invalidation:replay', 1800);
+    expect(bus.denyListTtlMs).toBe(1_800_000);
+
+    (bus as unknown as { handleMessage(raw: string): void }).handleMessage(
+      JSON.stringify({
+        kind: 'session',
+        identifier: 's-1',
+        sessionId: 's-1',
+        emittedAtMs: Date.now(),
+      }),
+    );
+
+    expect(cache.rpushJson).toHaveBeenCalledTimes(1);
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+});

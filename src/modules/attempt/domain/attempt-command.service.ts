@@ -5,6 +5,7 @@ import type { JwtPayload } from '@/common/guards/jwt.guard';
 import {
   ATTEMPT_REPOSITORY_PORT,
   type AttemptRepositoryPort,
+  type AttemptRow,
 } from './ports/attempt-repository.port';
 import {
   ATTEMPT_ANSWER_REPOSITORY_PORT,
@@ -35,8 +36,6 @@ import {
   QUIZ_COMPLETION_MILESTONES,
 } from '../attempt.constants';
 import { MIN_QUESTIONS_TO_PUBLISH } from '@/modules/quiz/quiz.constants';
-import { AttemptQueryService } from './attempt-query.service';
-import { AttemptScoringService } from './attempt-scoring.service';
 import { assertAttemptTransition } from './attempt-transitions';
 import { ATTEMPT_DOMAIN_EVENT_BUS } from './events/attempt-domain-event-bus.port';
 import type { AttemptDomainEventBusPort } from './events/attempt-domain-event-bus.port';
@@ -66,7 +65,6 @@ export class AttemptCommandService {
     private readonly attemptRepository: AttemptRepositoryPort,
     @Inject(ATTEMPT_ANSWER_REPOSITORY_PORT)
     private readonly attemptAnswerRepository: AttemptAnswerRepositoryPort,
-    private readonly attemptQueryService: AttemptQueryService,
     @Inject(ATTEMPT_DOMAIN_EVENT_BUS)
     private readonly eventBus: AttemptDomainEventBusPort,
     @Inject(QUIZ_REPOSITORY_PORT)
@@ -175,13 +173,27 @@ export class AttemptCommandService {
       await this.referentialValidator.assertExists(referenceEntity);
     }
 
-    const attempt = await this.attemptRepository.createAttempt({
-      userId: user.sub,
-      quizVersionId: quiz.publishedVersionId,
-      contextType,
-      contextRefId,
-      nowIso,
-    });
+    let attempt: AttemptRow;
+    try {
+      attempt = await this.attemptRepository.createAttempt({
+        userId: user.sub,
+        quizVersionId: quiz.publishedVersionId,
+        contextType,
+        contextRefId,
+        nowIso,
+      });
+    } catch (error) {
+      if (isPostgresUniqueViolation(error)) {
+        this.logger.warn({
+          event: 'attempt_start_duplicate_active_race',
+          userId: user.sub,
+          quizId,
+          quizVersionId: quiz.publishedVersionId,
+        });
+        throw new AttemptAlreadyStartedError(ATTEMPT_ALREADY_STARTED_MESSAGE);
+      }
+      throw error;
+    }
 
     this.logger.info({
       event: 'attempt_started',
@@ -310,14 +322,15 @@ export class AttemptCommandService {
 
     const abandoned = await this.attemptRepository.abandonAttempt({
       attemptId,
-      userId: user.sub,
+      userId: attemptDetail.userId,
       nowIso,
     });
 
     this.logger.info({
       event: 'attempt_abandoned',
       attemptId,
-      userId: user.sub,
+      userId: attemptDetail.userId,
+      actorUserId: user.sub,
     });
 
     return abandoned;
@@ -338,51 +351,37 @@ export class AttemptCommandService {
 
     assertAttemptTransition(attemptDetail.status, 'completed');
 
-    const [scoringData, questionCount] = await Promise.all([
-      this.attemptAnswerRepository.getAttemptAnswerScoringData(attemptId),
-      this.attemptAnswerRepository.countQuestionsByVersionId(attemptDetail.quizVersionId),
-    ]);
-
-    const totalQuestions =
-      typeof questionCount === 'number' && questionCount > 0
-        ? questionCount
-        : scoringData.totalAnswers;
-
-    const timeTakenMs = AttemptScoringService.calculateTimeTakenMs(attemptDetail.startedAt, nowIso);
-    const scorePercent = AttemptScoringService.calculateScorePercent(
-      scoringData.correctCount,
-      totalQuestions,
-    );
-    const xpEarned = AttemptScoringService.calculateXpEarned(
-      scorePercent,
-      attemptDetail.passingScorePercent,
-      attemptDetail.rewardXp,
-    );
-
     const xpIdempotencyKey = `xp:${attemptDetail.userId}:attempt:${attemptId}`;
 
-    const { completed, preCompletionCount } =
-      await this.attemptRepository.completeAttemptAndSideEffects({
-        attemptId,
-        scorePercent,
-        correctCount: scoringData.correctCount,
-        timeTakenMs,
-        xpEarned,
-        nowIso,
-        quizId: attemptDetail.quizId,
-        userId: attemptDetail.userId,
-        xpOutbox:
-          xpEarned > 0
-            ? { idempotencyKey: xpIdempotencyKey, correlationId: createCorrelationId() }
-            : undefined,
-      });
+    const {
+      completed,
+      preCompletionCount,
+      totalQuestions,
+      correctCount,
+      scorePercent,
+      timeTakenMs,
+      xpEarned,
+    } = await this.attemptRepository.completeAttemptAndSideEffects({
+      attemptId,
+      quizVersionId: attemptDetail.quizVersionId,
+      startedAt: attemptDetail.startedAt,
+      passingScorePercent: attemptDetail.passingScorePercent,
+      rewardXp: attemptDetail.rewardXp,
+      nowIso,
+      quizId: attemptDetail.quizId,
+      userId: attemptDetail.userId,
+      xpOutbox: {
+        idempotencyKey: xpIdempotencyKey,
+        correlationId: createCorrelationId(),
+      },
+    });
 
     this.logger.info({
       event: 'attempt_completed',
       attemptId,
       userId: attemptDetail.userId,
       quizId: attemptDetail.quizId,
-      correctCount: scoringData.correctCount,
+      correctCount,
       totalQuestions,
       scorePercent,
       xpEarned,
@@ -396,7 +395,7 @@ export class AttemptCommandService {
         attemptDetail.quizId,
         attemptDetail.quizVersionId,
         scorePercent,
-        scoringData.correctCount,
+        correctCount,
         totalQuestions,
         timeTakenMs,
         xpEarned,

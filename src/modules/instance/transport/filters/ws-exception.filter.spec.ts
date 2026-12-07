@@ -1,6 +1,6 @@
 import { ArgumentsHost, UnauthorizedException, HttpException } from '@nestjs/common';
 import { WsException } from '@nestjs/websockets';
-import { WsExceptionFilter } from './ws-exception.filter';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
 import { BaseDomainException } from '@/common/errors/base-domain.exception';
 
 class TestDomainError extends BaseDomainException {
@@ -72,7 +72,7 @@ describe('WsExceptionFilter', () => {
     });
   });
 
-    describe('WsException', () => {
+  describe('WsException', () => {
     it('emits WS error code and message from object error', () => {
       filter.catch(
         new WsException({ code: 'RATE_LIMITED', message: 'Too many messages — slow down' }),

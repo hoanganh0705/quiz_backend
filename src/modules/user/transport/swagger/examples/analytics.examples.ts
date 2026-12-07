@@ -5,7 +5,7 @@ export const USER_RANKING_EXAMPLE = {
     userId: '550e8400-e29b-71d4-a716-446655440000',
     globalRank: 42,
     totalScore: 15420,
-    level: 14,
+    level: 31,
     updatedAt: '2026-06-25T10:30:00.000Z',
   },
   meta: { timestamp: EXAMPLE_TIMESTAMP },

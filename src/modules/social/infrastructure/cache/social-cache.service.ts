@@ -83,14 +83,23 @@ export class SocialCacheService implements OnModuleInit, OnModuleDestroy {
   }
 
   private userIdsFromEvent(event: SocialDomainEvent): string[] {
-    const seen = new Set<string>();
-    for (const key of SocialCacheService.AFFECTED_USER_ID_KEYS) {
-      const candidate = (event as unknown as Record<string, unknown>)[key];
-      if (typeof candidate === 'string' && candidate.length > 0) {
-        seen.add(candidate);
-      }
+    const ids: string[] = [];
+    switch (event.eventType) {
+      case 'friend_request_sent':
+      case 'friend_request_accepted':
+      case 'friend_request_rejected':
+      case 'friend_request_cancelled':
+        ids.push(event.requesterId, event.addresseeId);
+        break;
+      case 'friend_removed':
+        ids.push(event.userId, event.friendId);
+        break;
+      case 'user_blocked':
+      case 'user_unblocked':
+        ids.push(event.blockerId, event.blockedId);
+        break;
     }
-    return Array.from(seen);
+    return Array.from(new Set(ids.filter((id) => id.length > 0)));
   }
 
   /**

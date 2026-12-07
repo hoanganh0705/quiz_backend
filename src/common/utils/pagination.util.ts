@@ -25,7 +25,7 @@
 /**
  * Result shape returned by `applyCursorPagination`.
  */
-export interface CursorPaginationResult<T, C = Record<string, string>> {
+export interface CursorPaginationResult<T, C = Record<string, string | number>> {
   items: readonly T[];
   limit: number;
   hasNextPage: boolean;
@@ -36,7 +36,7 @@ export interface CursorPaginationResult<T, C = Record<string, string>> {
  * Cursor serializer — extracts the ordering-key fields from a row.
  * The returned object's keys must match the SQL ORDER BY columns.
  */
-export type CursorSerializer<T> = (row: T) => Record<string, string>;
+export type CursorSerializer<T> = (row: T) => Record<string, string | number>;
 
 /**
  * Apply cursor-based pagination to a row array fetched with `limit + 1`.
@@ -46,7 +46,7 @@ export type CursorSerializer<T> = (row: T) => Record<string, string>;
  * @param serialize Extracts cursor fields from the last item
  * @returns Paginated result with `items`, `limit`, `hasNextPage`, and `nextCursor`
  */
-export function applyCursorPagination<T, C extends Record<string, string>>(
+export function applyCursorPagination<T, C extends Record<string, string | number>>(
   rows: T[],
   limit: number,
   serialize: (row: T) => C,

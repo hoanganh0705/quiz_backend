@@ -1,23 +1,34 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
-import { sql, type SQL } from 'drizzle-orm';
+
+import { inArray, sql } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
-import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
-import { MetricsRegistry } from '@/core/observability/metrics.registry';
-import { runWithConcurrency } from '@/common/outbox/base-outbox-processor';
-
 import {
-  quizzes,
-  quizReviews,
+  blockedUsers,
+  categories,
+  categoryFollows,
   commentRows,
+  friendships,
   notifications,
+  quizReviews,
+  quizzes,
+  tagFollows,
+  tags,
   tournaments,
 } from '@/core/database/schema';
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
+import type { SQL } from 'drizzle-orm';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
 
 const DEFAULT_RETENTION_DAYS = 30;
 const MAX_RETENTION_DAYS = 365;
@@ -25,28 +36,68 @@ const MIN_RETENTION_DAYS = 1;
 
 const SOFT_DELETE_PURGE_LOCK_KEY = 'admin:cron:soft_delete_purge';
 const SOFT_DELETE_PURGE_LOCK_TTL_MS = 60 * 1000;
-const SOFT_DELETE_PURGE_HEARTBEAT_MS = 50 * 1000;
+const SOFT_DELETE_PURGE_HEARTBEAT_MS = 20 * 1000;
 const SOFT_DELETE_PURGE_JOB = 'admin-soft-delete-purge';
 const SOFT_DELETE_PURGE_BATCH_LIMIT = 1000;
 
+/**
+ * Authoritative soft-delete retention policy covering all 13 soft-deletable
+ * tables in `src/core/database/schema/`.
+ *
+ * - `purgeable`: ordered child-before-parent for FK safety.
+ * - `retained`: intentionally excluded from hard purge (documented rationale).
+ */
+export const SOFT_DELETE_PURGE_POLICY = {
+  purgeable: [
+    'quiz_reviews',
+    'comments',
+    'notifications',
+    'tournaments',
+    'quizzes',
+    'friendships',
+    'blocked_users',
+    'category_follows',
+    'tag_follows',
+    'categories',
+    'tags',
+  ] as const,
+  retained: {
+    users:
+      'Referenced via ON DELETE RESTRICT by quiz_attempts, payment_orders, payment_refunds, and tournaments; retained for financial/audit integrity.',
+    direct_messages:
+      'Soft-deleted messages serve as "Message deleted" tombstones to preserve chat conversation continuity.',
+  } as const,
+} as const;
+
+export type PurgeableTableName = (typeof SOFT_DELETE_PURGE_POLICY.purgeable)[number];
+
 export interface PurgeResult {
-  readonly table: string;
+  readonly table: PurgeableTableName;
   readonly deleted: number;
   readonly elapsedMs: number;
 }
 
 @Injectable()
-export class SoftDeletePurgeService {
+export class SoftDeletePurgeService implements OnModuleDestroy {
+  private isShuttingDown = false;
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(CACHE_PROVIDER) private readonly cache: CacheProvider,
     @Inject(REDIS_CIRCUIT_PORT) private readonly redisCircuit: RedisCircuitPort,
     @Optional() private readonly metrics: MetricsRegistry | undefined,
     @InjectPinoLogger(SoftDeletePurgeService.name) private readonly logger: PinoLogger,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
+
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
+  }
 
   @Cron('15 3 * * *')
   async nightlyPurge(): Promise<void> {
+    if (this.isShuttingDown) return;
+
     const lockToken = await this.acquireLockOrSkip();
     if (lockToken === null) return;
     const heartbeat = setInterval(() => {
@@ -123,38 +174,34 @@ export class SoftDeletePurgeService {
   private async purgeAllInto(cutoff: Date): Promise<{ results: PurgeResult[] }> {
     const results: PurgeResult[] = [];
 
-    const purgeAndRecord = async (
-      target: ReturnType<typeof this.purgeableTables>[number],
-    ): Promise<PurgeResult> => {
+    for (const table of SOFT_DELETE_PURGE_POLICY.purgeable) {
+      if (this.isShuttingDown) break;
       const start = Date.now();
       try {
-        const deleted = await this.purgeTable(target.table, cutoff);
-        return { table: target.table, deleted, elapsedMs: Date.now() - start };
+        const deleted = await this.purgeTable(table, cutoff);
+        results.push({ table, deleted, elapsedMs: Date.now() - start });
       } catch (err) {
         this.logger.error({
           event: 'soft_delete_purge_table_failed',
-          table: target.table,
+          table,
           message: err instanceof Error ? err.message : String(err),
         });
-        return { table: target.table, deleted: 0, elapsedMs: Date.now() - start };
+        results.push({ table, deleted: 0, elapsedMs: Date.now() - start });
       }
-    };
+    }
 
-    const purgeResults = await runWithConcurrency(this.purgeableTables(), 5, purgeAndRecord);
-    results.push(...purgeResults);
     return { results };
   }
 
-  private async purgeTable(
-    table: ReturnType<typeof this.purgeableTables>[number]['table'],
-    cutoff: Date,
-  ): Promise<number> {
+  private async purgeTable(table: PurgeableTableName, cutoff: Date): Promise<number> {
     const cutoffIso = cutoff.toISOString();
     let total = 0;
     for (;;) {
+      if (this.isShuttingDown) break;
       const ids = await this.selectExpiredIds(table, cutoffIso, SOFT_DELETE_PURGE_BATCH_LIMIT);
       if (ids.length === 0) break;
       const deleted = await this.deleteByIds(table, ids);
+      if (deleted === 0) break;
       total += deleted;
       if (ids.length < SOFT_DELETE_PURGE_BATCH_LIMIT) break;
     }
@@ -162,57 +209,77 @@ export class SoftDeletePurgeService {
   }
 
   private async selectExpiredIds(
-    table: ReturnType<typeof this.purgeableTables>[number]['table'],
+    table: PurgeableTableName,
     cutoffIso: string,
     limit: number,
   ): Promise<string[]> {
     const sqlFragment = this.buildSelectIdsSql(table, cutoffIso, limit);
-    if (!sqlFragment) return [];
     const result = (await this.db.execute(sqlFragment)) as { rows?: Array<{ id: string }> };
     return (result.rows ?? []).map((r) => r.id);
   }
 
-  private async deleteByIds(
-    table: ReturnType<typeof this.purgeableTables>[number]['table'],
-    ids: string[],
-  ): Promise<number> {
+  private async deleteByIds(table: PurgeableTableName, ids: string[]): Promise<number> {
     if (ids.length === 0) return 0;
     switch (table) {
       case 'quizzes':
         return this.db
           .delete(quizzes)
-          .where(sql`${quizzes.quizId} = ANY(${ids}::uuid[])`)
+          .where(inArray(quizzes.quizId, ids))
           .then((r) => countRows(r));
       case 'quiz_reviews':
         return this.db
           .delete(quizReviews)
-          .where(sql`${quizReviews.reviewId} = ANY(${ids}::uuid[])`)
+          .where(inArray(quizReviews.reviewId, ids))
           .then((r) => countRows(r));
       case 'comments':
         return this.db
           .delete(commentRows)
-          .where(sql`${commentRows.commentId} = ANY(${ids}::uuid[])`)
+          .where(inArray(commentRows.commentId, ids))
           .then((r) => countRows(r));
       case 'notifications':
         return this.db
           .delete(notifications)
-          .where(sql`${notifications.notificationId} = ANY(${ids}::uuid[])`)
+          .where(inArray(notifications.notificationId, ids))
           .then((r) => countRows(r));
       case 'tournaments':
         return this.db
           .delete(tournaments)
-          .where(sql`${tournaments.tournamentId} = ANY(${ids}::uuid[])`)
+          .where(inArray(tournaments.tournamentId, ids))
           .then((r) => countRows(r));
-      default:
-        return 0;
+      case 'friendships':
+        return this.db
+          .delete(friendships)
+          .where(inArray(friendships.friendshipId, ids))
+          .then((r) => countRows(r));
+      case 'blocked_users':
+        return this.db
+          .delete(blockedUsers)
+          .where(inArray(blockedUsers.blockId, ids))
+          .then((r) => countRows(r));
+      case 'category_follows':
+        return this.db
+          .delete(categoryFollows)
+          .where(inArray(categoryFollows.followId, ids))
+          .then((r) => countRows(r));
+      case 'tag_follows':
+        return this.db
+          .delete(tagFollows)
+          .where(inArray(tagFollows.followId, ids))
+          .then((r) => countRows(r));
+      case 'categories':
+        return this.db
+          .delete(categories)
+          .where(inArray(categories.categoryId, ids))
+          .then((r) => countRows(r));
+      case 'tags':
+        return this.db
+          .delete(tags)
+          .where(inArray(tags.tagId, ids))
+          .then((r) => countRows(r));
     }
   }
 
-  private buildSelectIdsSql(
-    table: ReturnType<typeof this.purgeableTables>[number]['table'],
-    cutoffIso: string,
-    limit: number,
-  ): SQL | null {
+  private buildSelectIdsSql(table: PurgeableTableName, cutoffIso: string, limit: number): SQL {
     switch (table) {
       case 'quizzes':
         return this.expiredIdsSql('quizzes', 'quiz_id', 'deleted_at', cutoffIso, limit);
@@ -230,8 +297,18 @@ export class SoftDeletePurgeService {
         );
       case 'tournaments':
         return this.expiredIdsSql('tournaments', 'tournament_id', 'deleted_at', cutoffIso, limit);
-      default:
-        return null;
+      case 'friendships':
+        return this.expiredIdsSql('friendships', 'friendship_id', 'deleted_at', cutoffIso, limit);
+      case 'blocked_users':
+        return this.expiredIdsSql('blocked_users', 'block_id', 'deleted_at', cutoffIso, limit);
+      case 'category_follows':
+        return this.expiredIdsSql('category_follows', 'follow_id', 'deleted_at', cutoffIso, limit);
+      case 'tag_follows':
+        return this.expiredIdsSql('tag_follows', 'follow_id', 'deleted_at', cutoffIso, limit);
+      case 'categories':
+        return this.expiredIdsSql('categories', 'category_id', 'deleted_at', cutoffIso, limit);
+      case 'tags':
+        return this.expiredIdsSql('tags', 'tag_id', 'deleted_at', cutoffIso, limit);
     }
   }
 
@@ -252,18 +329,12 @@ export class SoftDeletePurgeService {
     `;
   }
 
-  private purgeableTables() {
-    return [
-      { table: 'quizzes' as const },
-      { table: 'quiz_reviews' as const },
-      { table: 'comments' as const },
-      { table: 'notifications' as const },
-      { table: 'tournaments' as const },
-    ];
-  }
-
   private clampedRetentionDays(): number {
-    const raw = Number(process.env.SOFT_DELETE_RETENTION_DAYS);
+    const configured = this.configService?.get<number>('SOFT_DELETE_RETENTION_DAYS');
+    const raw =
+      configured !== undefined
+        ? Number(configured)
+        : Number(process.env.SOFT_DELETE_RETENTION_DAYS);
     if (!Number.isInteger(raw) || raw <= 0) {
       return DEFAULT_RETENTION_DAYS;
     }

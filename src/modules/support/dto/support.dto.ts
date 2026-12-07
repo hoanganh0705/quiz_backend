@@ -1,13 +1,27 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import {
   IsEmail,
   IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUrl,
   MaxLength,
   MinLength,
 } from 'class-validator';
+
+export const SUPPORT_CATEGORY_IDS = [
+  'general',
+  'account',
+  'billing',
+  'quiz-creation',
+  'tournaments',
+  'privacy',
+  'technical',
+] as const;
+
+export type SupportCategoryId = (typeof SUPPORT_CATEGORY_IDS)[number];
 
 export class ContactFormDto {
   @ApiProperty({ description: 'Name of the sender', example: 'Alex Smith' })
@@ -30,11 +44,11 @@ export class ContactFormDto {
 
   @ApiProperty({
     description: 'Category of inquiry',
-    enum: ['general', 'account', 'billing', 'quiz-creation', 'tournaments', 'privacy', 'technical'],
+    enum: SUPPORT_CATEGORY_IDS,
     example: 'general',
   })
   @IsString()
-  @IsIn(['general', 'account', 'billing', 'quiz-creation', 'tournaments', 'privacy', 'technical'])
+  @IsIn(SUPPORT_CATEGORY_IDS)
   category!: string;
 
   @ApiProperty({
@@ -47,9 +61,11 @@ export class ContactFormDto {
   @MaxLength(2000)
   message!: string;
 
-  @ApiPropertyOptional({ description: 'Optional screenshot or attachment URL' })
+  @ApiPropertyOptional({ description: 'Optional HTTPS screenshot or attachment URL' })
   @IsOptional()
   @IsString()
+  @MaxLength(2048)
+  @IsUrl({ protocols: ['https'], require_protocol: true })
   attachmentUrl?: string;
 }
 
@@ -109,19 +125,21 @@ export class SupportArticleDto {
   @ApiProperty({ example: 'Getting Started with QuizHub' })
   title!: string;
 
-  @ApiProperty({ example: 'Everything you need to know to begin your journey on our platform.' })
+  @ApiPropertyOptional({
+    example: 'Everything you need to know to begin your journey on our platform.',
+  })
   excerpt?: string;
 
-  @ApiProperty({ example: '5 min read' })
+  @ApiPropertyOptional({ example: '5 min read' })
   readTime?: string;
 
-  @ApiProperty({ example: 'book-open' })
+  @ApiPropertyOptional({ example: 'book-open' })
   icon?: string;
 
   @ApiProperty({ example: 'getting-started-with-quizhub' })
   slug!: string;
 
-  @ApiProperty({ example: 'Complete guide to getting started with QuizHub...' })
+  @ApiPropertyOptional({ example: 'Complete guide to getting started with QuizHub...' })
   content?: string;
 
   @ApiPropertyOptional({ type: [String], example: ['beginner', 'setup'] })

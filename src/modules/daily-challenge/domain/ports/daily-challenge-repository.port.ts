@@ -3,21 +3,15 @@ import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core';
 import type * as schema from '@/core/database/schema';
 import type {
   DailyChallengeAttemptRow,
-  DailyChallengeCategoryBreakdownRow,
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
-  DailyChallengeLeaderboardEntry,
-  DailyChallengePeriod,
   DailyChallengeRow,
 } from '../types/daily-challenge.types';
 
 export type {
   DailyChallengeAttemptRow,
-  DailyChallengeCategoryBreakdownRow,
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
-  DailyChallengeLeaderboardEntry,
-  DailyChallengePeriod,
   DailyChallengeRow,
 };
 
@@ -41,11 +35,6 @@ export interface DailyChallengeRepositoryPort {
     items: DailyChallengeHistoryItem[];
     hasNextPage: boolean;
   }>;
-  getLeaderboard(params: {
-    period: DailyChallengePeriod;
-    limit: number;
-  }): Promise<DailyChallengeLeaderboardEntry[]>;
-  getUserRank(params: { userId: string; period: DailyChallengePeriod }): Promise<number | null>;
   insertDailyChallenge(params: {
     challengeDate: string;
     quizId: string;
@@ -56,8 +45,14 @@ export interface DailyChallengeRepositoryPort {
     expiresAt: string;
     createdAt: string;
   }): Promise<{ challengeId: string }>;
-  getCategoryBreakdown(userId: string): Promise<DailyChallengeCategoryBreakdownRow[]>;
   getCompletedChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]>;
+  pickFeaturedQuizForRotation(): Promise<{
+    quizId: string;
+    quizVersionId: string;
+    difficulty: 'easy' | 'medium' | 'hard';
+    questionCount: number;
+    rewardXp: number;
+  } | null>;
   runInTransaction<T>(
     work: (
       tx: DailyChallengeTx,

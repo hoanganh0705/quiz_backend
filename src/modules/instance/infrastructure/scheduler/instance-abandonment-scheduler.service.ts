@@ -1,15 +1,29 @@
-import { Inject, Injectable, Optional, forwardRef, type OnModuleInit } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
+import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+
+import { InstanceApplicationService } from '../../application/instance.application.service';
 import { InstanceService } from '../../domain/instance.service';
 import { QUIZ_INSTANCE_REPOSITORY_PORT, type QuizInstanceRepositoryPort } from '../../domain/ports';
-import { InstanceApplicationService } from '../../application/instance.application.service';
+
+const INSTANCE_ABANDONMENT_LOCK_KEY = 'instance:cron:abandonment';
+const INSTANCE_ABANDONMENT_LOCK_TTL_MS = 25_000;
+const INSTANCE_ABANDONMENT_JOB = 'instance-abandonment';
 
 @Injectable()
-export class InstanceAbandonmentSchedulerService implements OnModuleInit {
+export class InstanceAbandonmentSchedulerService implements OnModuleDestroy {
   static readonly BATCH_SIZE = 50;
   static readonly PARALLELISM = 10;
   static readonly ABANDONMENT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+  private isShuttingDown = false;
 
   static get CRON_EXPRESSION(): string {
     return (
@@ -26,63 +40,96 @@ export class InstanceAbandonmentSchedulerService implements OnModuleInit {
     @Optional()
     @Inject(forwardRef(() => InstanceApplicationService))
     private readonly instanceAppService?: InstanceApplicationService,
+    @Optional()
+    @Inject(CACHE_PROVIDER)
+    private readonly cache?: CacheProvider,
+    @Optional()
+    @Inject(REDIS_CIRCUIT_PORT)
+    private readonly redisCircuit?: RedisCircuitPort,
+    @Optional()
+    private readonly metrics?: MetricsRegistry,
   ) {}
 
-  async onModuleInit(): Promise<void> {
-    try {
-      await this.handleAbandonedInstances();
-    } catch (err) {
-      this.logger.warn({
-        event: 'instance_abandonment_on_init_failed',
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
   }
 
   @Cron(InstanceAbandonmentSchedulerService.CRON_EXPRESSION)
   async handleAbandonedInstances(): Promise<void> {
-    await this.finishExpiredRunningInstances();
+    if (this.isShuttingDown) {
+      return;
+    }
 
-    const cutoffIso = new Date(
-      Date.now() - InstanceAbandonmentSchedulerService.ABANDONMENT_TTL_MS,
-    ).toISOString();
+    let lockToken: string | undefined;
+    if (this.cache && this.redisCircuit) {
+      const lock = await acquireSchedulerLockOrRecordSkip({
+        cache: this.cache,
+        circuit: this.redisCircuit,
+        metrics: this.metrics,
+        lockKey: INSTANCE_ABANDONMENT_LOCK_KEY,
+        lockTtlMs: INSTANCE_ABANDONMENT_LOCK_TTL_MS,
+        job: INSTANCE_ABANDONMENT_JOB,
+      });
+      if (!lock.acquired) {
+        this.logger.debug({
+          event: 'instance_abandonment_skipped_lock_held',
+          reason: lock.reason,
+        });
+        return;
+      }
+      lockToken = lock.token;
+    }
 
-    let abandoned: ReadonlyArray<{
-      instanceId: string;
-      version: number;
-    }>;
     try {
-      abandoned = await this.instanceRepository.findAbandonedInstances({
-        cutoffIso,
-        limit: InstanceAbandonmentSchedulerService.BATCH_SIZE,
+      await this.finishExpiredRunningInstances();
+
+      const cutoffIso = new Date(
+        Date.now() - InstanceAbandonmentSchedulerService.ABANDONMENT_TTL_MS,
+      ).toISOString();
+
+      let abandoned: ReadonlyArray<{
+        instanceId: string;
+        version: number;
+      }>;
+      try {
+        abandoned = await this.instanceRepository.findAbandonedInstances({
+          cutoffIso,
+          limit: InstanceAbandonmentSchedulerService.BATCH_SIZE,
+        });
+      } catch (error) {
+        this.logger.error({
+          event: 'instance_abandonment_scheduler_query_failed',
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return;
+      }
+
+      if (abandoned.length === 0) {
+        return;
+      }
+
+      this.logger.info({
+        event: 'instance_abandonment_scheduler_found',
+        count: abandoned.length,
       });
-    } catch (error) {
-      this.logger.error({
-        event: 'instance_abandonment_scheduler_query_failed',
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return;
-    }
 
-    if (abandoned.length === 0) {
-      return;
-    }
-
-    this.logger.info({
-      event: 'instance_abandonment_scheduler_found',
-      count: abandoned.length,
-    });
-
-    for (let i = 0; i < abandoned.length; i += InstanceAbandonmentSchedulerService.PARALLELISM) {
-      const chunk = abandoned.slice(i, i + InstanceAbandonmentSchedulerService.PARALLELISM);
-      await Promise.allSettled(chunk.map((row) => this.runAbandonment(row)));
+      for (let i = 0; i < abandoned.length; i += InstanceAbandonmentSchedulerService.PARALLELISM) {
+        const chunk = abandoned.slice(i, i + InstanceAbandonmentSchedulerService.PARALLELISM);
+        await Promise.allSettled(chunk.map((row) => this.runAbandonment(row)));
+      }
+    } finally {
+      if (this.cache && lockToken) {
+        await this.cache.releaseAdvisoryLock(INSTANCE_ABANDONMENT_LOCK_KEY, lockToken);
+      }
     }
   }
 
   private async runAbandonment(row: { instanceId: string; version: number }): Promise<void> {
     try {
       if (this.instanceAppService) {
-        const activeSockets = this.instanceAppService.getActiveRoomSocketCount(row.instanceId);
+        const activeSockets = await this.instanceAppService.getActiveRoomSocketCount(
+          row.instanceId,
+        );
         if (activeSockets === 0) {
           await this.instanceRepository.disconnectPlayersByInstance(row.instanceId);
         }

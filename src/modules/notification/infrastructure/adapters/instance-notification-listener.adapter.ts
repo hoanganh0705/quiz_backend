@@ -75,7 +75,10 @@ export class InstanceNotificationListener implements OnModuleInit, OnModuleDestr
     event: Extract<InstanceDomainEvent, { eventType: 'instance.player_joined' }>,
   ): Promise<void> {
     try {
-      const instance = await this.getInstanceHostInfo(event.instanceId);
+      const [instance, playerName] = await Promise.all([
+        this.getInstanceHostInfo(event.instanceId),
+        this.getJoiningPlayerName(event.instanceId, event.userId),
+      ]);
       if (!instance) {
         this.logger.warn({
           event: 'instance_player_joined_no_host',
@@ -88,7 +91,7 @@ export class InstanceNotificationListener implements OnModuleInit, OnModuleDestr
         hostUserId: instance.hostUserId,
         instanceId: event.instanceId,
         playerUserId: event.userId,
-        playerName: instance.playerName ?? 'A player',
+        playerName: playerName ?? 'A player',
         totalPlayers: event.totalPlayers,
       });
     } catch (error) {
@@ -186,17 +189,26 @@ export class InstanceNotificationListener implements OnModuleInit, OnModuleDestr
     }
   }
 
-  private async getInstanceHostInfo(
-    instanceId: string,
-  ): Promise<{ hostUserId: string; playerName?: string } | null> {
+  private async getInstanceHostInfo(instanceId: string): Promise<{ hostUserId: string } | null> {
     const instance = await this.instanceRepository.getInstanceDetailById(instanceId);
     if (!instance) {
       return null;
     }
     return {
       hostUserId: instance.hostUserId,
-      playerName: instance.hostDisplayName ?? instance.hostUsername,
     };
+  }
+
+  private async getJoiningPlayerName(
+    instanceId: string,
+    playerUserId: string,
+  ): Promise<string | undefined> {
+    const { items: players } = await this.instanceRepository.listPlayersWithProfile({
+      instanceId,
+      limit: 100,
+    });
+    const joiningPlayer = players.find((p) => p.userId === playerUserId);
+    return joiningPlayer?.displayName ?? joiningPlayer?.username ?? undefined;
   }
 
   private async getInstancePlayerIds(instanceId: string): Promise<{ playerIds: string[] } | null> {

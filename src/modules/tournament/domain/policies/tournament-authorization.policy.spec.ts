@@ -12,7 +12,7 @@ const otherUser: TournamentActor = { sub: 'user-2', role: 'user' };
 const upcomingOwnedByUser: TournamentOwnershipTarget = {
   tournamentId: 't-1',
   ownerUserId: 'user-1',
-  status: 'upcoming',
+  status: 'registration',
   deletedAt: null,
 };
 
@@ -47,7 +47,7 @@ const cancelled: TournamentOwnershipTarget = {
 const softDeleted: TournamentOwnershipTarget = {
   tournamentId: 't-1',
   ownerUserId: 'user-1',
-  status: 'upcoming',
+  status: 'registration',
   deletedAt: '2026-01-01T00:00:00.000Z',
 };
 

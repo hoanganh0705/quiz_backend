@@ -25,7 +25,6 @@ describe('InstanceApplicationService', () => {
       getPlayerByUserAndInstance: jest.fn().mockResolvedValue({ status: 'active' }),
       getInstanceById: jest.fn(),
       countPlayers: jest.fn().mockResolvedValue(0),
-      notifyHostPlayerDisconnected: jest.fn().mockResolvedValue(undefined),
       leaveInstancePlayer: jest.fn().mockResolvedValue(undefined),
       eliminateInstance: jest.fn().mockResolvedValue(undefined),
     };
@@ -180,11 +179,11 @@ describe('InstanceApplicationService', () => {
   });
 
   describe('real-time active socket count & listInstancesForController', () => {
-    it('returns 0 when server is not set', () => {
-      expect(service.getActiveRoomSocketCount('inst-1')).toBe(0);
+    it('returns 0 when server is not set', async () => {
+      await expect(service.getActiveRoomSocketCount('inst-1')).resolves.toBe(0);
     });
 
-    it('returns socket count from adapter rooms when namespace server is set', () => {
+    it('returns socket count from adapter rooms when namespace server is set', async () => {
       const mockRooms = new Map<string, Set<string>>();
       mockRooms.set('inst-1', new Set(['sock-a', 'sock-b']));
       const mockServer = {
@@ -195,8 +194,8 @@ describe('InstanceApplicationService', () => {
 
       service.setServer(mockServer);
 
-      expect(service.getActiveRoomSocketCount('inst-1')).toBe(2);
-      expect(service.getActiveRoomSocketCount('inst-empty')).toBe(0);
+      await expect(service.getActiveRoomSocketCount('inst-1')).resolves.toBe(2);
+      await expect(service.getActiveRoomSocketCount('inst-empty')).resolves.toBe(0);
     });
 
     it('passes real-time activeCount to mapper in listInstancesForController', async () => {
@@ -237,22 +236,22 @@ describe('InstanceApplicationService', () => {
   });
 
   describe('getInstanceByIdForController auto-abandonment', () => {
-    it('auto-abandons idle instances older than 5 minutes with 0 sockets', async () => {
+    it('does NOT auto-abandon idle instances on GET read (delegated to scheduler)', async () => {
       const pastTtlDate = new Date(Date.now() - 10 * 60 * 1000).toISOString();
-      (mockInstanceService.getInstanceById as jest.Mock)
-        .mockResolvedValueOnce({
-          instanceId: 'inst-idle',
-          status: 'open',
-          version: 1,
-          updatedAt: pastTtlDate,
-        })
-        .mockResolvedValueOnce({
-          instanceId: 'inst-idle',
-          status: 'closed',
-          version: 2,
-          updatedAt: new Date().toISOString(),
-        });
-      (mockInstanceService as any).disconnectPlayersByInstance = jest.fn().mockResolvedValue(undefined);
+      (mockInstanceService.getInstanceById as jest.Mock).mockResolvedValueOnce({
+        instanceId: 'inst-idle',
+        status: 'open',
+        hostUserId: 'host-1',
+        version: 1,
+        updatedAt: pastTtlDate,
+      });
+      (mockInstanceService as any).getPlayerByUserAndInstance = jest.fn().mockResolvedValue({
+        userId: 'host-1',
+        status: 'joined',
+      });
+      (mockInstanceService as any).disconnectPlayersByInstance = jest
+        .fn()
+        .mockResolvedValue(undefined);
       (mockInstanceService as any).abandonInstanceByScheduler = jest.fn().mockResolvedValue({
         abandoned: true,
         status: 'closed',
@@ -262,7 +261,7 @@ describe('InstanceApplicationService', () => {
       });
       mockMapper.toInstanceDetailResponse = jest.fn().mockReturnValue({
         instanceId: 'inst-idle',
-        status: 'closed',
+        status: 'open',
         players: [],
       }) as any;
 
@@ -272,12 +271,9 @@ describe('InstanceApplicationService', () => {
 
       const result = await service.getInstanceByIdForController('inst-idle');
 
-      expect((mockInstanceService as any).disconnectPlayersByInstance).toHaveBeenCalledWith('inst-idle');
-      expect((mockInstanceService as any).abandonInstanceByScheduler).toHaveBeenCalledWith({
-        instanceId: 'inst-idle',
-        expectedVersion: 1,
-      });
-      expect(result.status).toBe('closed');
+      expect((mockInstanceService as any).disconnectPlayersByInstance).not.toHaveBeenCalled();
+      expect((mockInstanceService as any).abandonInstanceByScheduler).not.toHaveBeenCalled();
+      expect(result.status).toBe('open');
     });
 
     it('eliminates instance when host is disconnected in open lobby', async () => {
@@ -392,10 +388,7 @@ describe('InstanceApplicationService', () => {
 
       await jest.advanceTimersByTimeAsync(20000);
 
-      expect(mockInstanceService.eliminateInstance).toHaveBeenCalledWith(
-        'inst-expire',
-        'host-123',
-      );
+      expect(mockInstanceService.eliminateInstance).toHaveBeenCalledWith('inst-expire', 'host-123');
       jest.useRealTimers();
     });
 
@@ -617,7 +610,9 @@ describe('InstanceApplicationService', () => {
         .mockResolvedValue({ userId: 'guest-2', status: 'joined' });
       mockInstanceService.leaveInstancePlayer = jest.fn().mockResolvedValue(undefined);
 
-      const res = await service.leaveInstanceForController('inst-open', { sub: 'guest-2' } as never);
+      const res = await service.leaveInstanceForController('inst-open', {
+        sub: 'guest-2',
+      } as never);
 
       expect(res.message).toBe('Left instance successfully');
       expect(mockInstanceService.leaveInstancePlayer).toHaveBeenCalledWith({

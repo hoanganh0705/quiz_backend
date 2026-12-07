@@ -1,46 +1,29 @@
-import { Module, forwardRef } from '@nestjs/common';
+import { Module } from '@nestjs/common';
+
 import { DatabaseModule } from '@/core/database/database.module';
+
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
+
 import { AttemptModule } from '@/modules/attempt/attempt.module';
-import { NotificationModule } from '@/modules/notification/notification.module';
 import { QuizModule } from '@/modules/quiz/quiz.module';
+
+import { InstanceApplicationService } from './application/instance.application.service';
+import { InstanceAttemptEventBootstrapService } from './domain/events/instance-attempt-event-bootstrap.service';
+import { INSTANCE_DOMAIN_EVENT_BUS } from './domain/events/instance-domain-event-bus.port';
+import { InstanceDomainEventBus } from './domain/events/instance-domain.event-bus';
 import { InstanceService } from './domain/instance.service';
-import { InstanceController } from './transport/controller/instance.controller';
-import { InstanceGateway } from './transport/gateway/instance.gateway';
-import { InstanceResponseMapper } from './mappers/instance-response.mapper';
-import { InstancePresenter } from './transport/presenters/instance.presenter';
-import { WsExceptionFilter } from './transport/filters/ws-exception.filter';
 import { QUIZ_INSTANCE_REPOSITORY_PORT, SOCKET_CONNECTION_REGISTRY_PORT } from './domain/ports';
 import { QuizInstanceRepository } from './infrastructure/repositories/quiz-instance.repository';
 import { RedisSocketConnectionRegistry } from './infrastructure/repositories/redis-socket-connection.registry';
-import { InstanceDomainEventBus } from './domain/events/instance-domain.event-bus';
-import { INSTANCE_DOMAIN_EVENT_BUS } from './domain/events/instance-domain-event-bus.port';
-import { InstanceAttemptEventBootstrapService } from './domain/events/instance-attempt-event-bootstrap.service';
-import { InstanceApplicationService } from './application/instance.application.service';
-import { InstanceCountdownSchedulerService } from './infrastructure/scheduler/instance-countdown-scheduler.service';
 import { InstanceAbandonmentSchedulerService } from './infrastructure/scheduler/instance-abandonment-scheduler.service';
-import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
-import { JwtModule } from '@nestjs/jwt';
-import { ConfigService } from '@nestjs/config';
+import { InstanceCountdownSchedulerService } from './infrastructure/scheduler/instance-countdown-scheduler.service';
+import { InstanceResponseMapper } from './mappers/instance-response.mapper';
+import { InstanceController } from './transport/controller/instance.controller';
+import { InstanceGateway } from './transport/gateway/instance.gateway';
+import { InstancePresenter } from './transport/presenters/instance.presenter';
 
 @Module({
-  imports: [
-    DatabaseModule,
-    forwardRef(() => AttemptModule),
-    forwardRef(() => NotificationModule),
-    forwardRef(() => QuizModule),
-    JwtModule.registerAsync({
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService) => {
-        const secret = configService.get<string>('jwt.accessSecret');
-        return {
-          secret: secret ?? '',
-          signOptions: {
-            expiresIn: '1d',
-          },
-        };
-      },
-    }),
-  ],
+  imports: [DatabaseModule, AttemptModule, QuizModule],
   providers: [
     // Domain
     InstanceService,
@@ -63,7 +46,6 @@ import { ConfigService } from '@nestjs/config';
     InstancePresenter,
 
     WsExceptionFilter,
-    WsJwtGuard,
 
     // Repository
     QuizInstanceRepository,
@@ -79,11 +61,6 @@ import { ConfigService } from '@nestjs/config';
     { provide: SOCKET_CONNECTION_REGISTRY_PORT, useExisting: RedisSocketConnectionRegistry },
   ],
   controllers: [InstanceController],
-  exports: [
-    InstanceService,
-    QUIZ_INSTANCE_REPOSITORY_PORT,
-    INSTANCE_DOMAIN_EVENT_BUS,
-    SOCKET_CONNECTION_REGISTRY_PORT,
-  ],
+  exports: [InstanceApplicationService, QUIZ_INSTANCE_REPOSITORY_PORT, INSTANCE_DOMAIN_EVENT_BUS],
 })
 export class InstanceModule {}

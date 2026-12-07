@@ -203,6 +203,43 @@ describe('NotificationChannelService.sendBatch', () => {
     expect(result.skipped).toBe(1);
     expect(notificationRepository.create).toHaveBeenCalledTimes(1);
   });
+
+  it('always delivers security notifications even when inAppEnabled is false and quiet hours are active', async () => {
+    const { service, notificationRepository, eventBus } = makeService({
+      preferences: {
+        getPreferences: jest.fn().mockResolvedValue(
+          makePrefs({
+            inAppEnabled: false,
+            quietHoursStart: '00:00',
+            quietHoursEnd: '23:59',
+          }),
+        ),
+      },
+      notificationRepository: {
+        create: jest.fn().mockResolvedValue({
+          notificationId: 'sec-1',
+          userId: 'user-1',
+          type: 'password_changed',
+          channel: 'in_app',
+        }),
+      },
+    });
+
+    await service.send({
+      userId: 'user-1',
+      type: 'password_changed',
+      title: 'Password changed',
+      body: 'Your password was changed',
+    });
+
+    expect(notificationRepository.create).toHaveBeenCalledTimes(1);
+    expect(eventBus.emit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'notification.sent',
+        notificationId: 'sec-1',
+      }),
+    );
+  });
 });
 
 describe('NotificationChannelService.getPreferences (null caching)', () => {

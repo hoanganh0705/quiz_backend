@@ -1,17 +1,21 @@
-import { Controller, Get, Post, Query, Body, Headers, HttpCode, HttpStatus } from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
-import { ApiTags } from '@nestjs/swagger';
+import { randomUUID } from 'node:crypto';
 
-import { ApiAuthAction } from '@/common/swagger/swagger-decorators';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Post, Query } from '@nestjs/common';
+import { ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+import { ApiAuthAction } from '@/common/swagger/swagger-decorators';
+
 import { CoinApplicationService } from '../../application/coin.application.service';
-import { CoinPresenter } from '../presenters/coin.presenter';
-import { CoinTransactionsQueryDto } from '../../dto/request/coin-transactions-query.dto';
-import { CoinTipRequestDto } from '../../dto/request/coin-tip-request.dto';
+import { IDEMPOTENCY_KEY_MAX_LENGTH } from '../../coin.constants';
 import { CoinFlairRequestDto } from '../../dto/request/coin-flair-request.dto';
 import { CoinSuppressRequestDto } from '../../dto/request/coin-suppress-request.dto';
-import { IDEMPOTENCY_KEY_MAX_LENGTH } from '../../coin.constants';
+import { CoinTipRequestDto } from '../../dto/request/coin-tip-request.dto';
+import { CoinTransactionsQueryDto } from '../../dto/request/coin-transactions-query.dto';
+import { CoinPresenter } from '../presenters/coin.presenter';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 const IDEMPOTENCY_HEADER = 'idempotency-key' as const;
 const SPEND_THROTTLE = { default: { limit: 30, ttl: 60_000 } } as const;
@@ -62,7 +66,7 @@ export class CoinController {
   @ApiAuthAction({
     summary: 'Tip a quiz author',
     description:
-      'Transfers 25 coins from the authenticated user to the quiz author. Throttled to 30 req/min; daily cap of 3 distinct authors enforced by CoinSpendService. Self-tipping blocked (422). Idempotent via the `Idempotency-Key` header.',
+      'Transfers 25 coins from the authenticated user to the quiz author (atomically debiting sender and crediting recipient). Throttled to 30 req/min; daily cap of 3 tips enforced by CoinSpendService. Self-tipping blocked (422). Idempotent via the `Idempotency-Key` header.',
     operationId: 'tipQuizAuthor',
   })
   @HttpCode(HttpStatus.CREATED)
@@ -122,13 +126,6 @@ export class CoinController {
     if (supplied && supplied.length > 0 && supplied.length <= IDEMPOTENCY_KEY_MAX_LENGTH) {
       return `coin:${userId}:${category}:${supplied}`;
     }
-    return `coin:${userId}:${category}:auto:${cryptoRandomUuid()}`;
+    return `coin:${userId}:${category}:auto:${randomUUID()}`;
   }
-}
-
-function cryptoRandomUuid(): string {
-  return (
-    (globalThis as { crypto?: { randomUUID?: () => string } }).crypto?.randomUUID?.() ??
-    Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('')
-  );
 }

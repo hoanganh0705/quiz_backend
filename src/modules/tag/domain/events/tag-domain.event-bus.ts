@@ -1,25 +1,24 @@
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { BaseEventHandler } from '@/common/events/base-domain-event-bus';
-import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
-import type {
-  TagCreatedEvent,
-  TagUpdatedEvent,
-  TagDeletedEvent,
-  TagRestoredEvent,
-  TagFollowedEvent,
-  TagUnfollowedEvent,
-} from './tag-domain.events';
-import type { TagDomainEventBusPort } from './tag-domain-event-bus.port';
+
 import { TracingProvider } from '@/core/observability/tracing.provider';
 
-export type TagDomainEvent =
-  | TagCreatedEvent
-  | TagUpdatedEvent
-  | TagDeletedEvent
-  | TagRestoredEvent
-  | TagFollowedEvent
-  | TagUnfollowedEvent;
+import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
+
+import type { BaseEventHandler } from '@/common/events/base-domain-event-bus';
+import type { TagDomainEventBusPort } from '../ports/tag-domain-event-bus.port';
+import type {
+  TagCreatedEvent,
+  TagDeletedEvent,
+  TagDomainEvent,
+  TagFollowedEvent,
+  TagRestoredEvent,
+  TagUnfollowedEvent,
+  TagUpdatedEvent,
+} from './tag-domain.events';
+
+export type { TagDomainEvent };
 
 @Injectable()
 export class TagDomainEventBus

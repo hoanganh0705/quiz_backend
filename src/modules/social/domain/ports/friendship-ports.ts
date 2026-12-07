@@ -66,6 +66,12 @@ export interface FriendshipRepositoryPort {
 
   removeFriendInTx(tx: FriendshipExecutor, userId: string, friendId: string): Promise<number>;
 
+  cancelAllRelationshipsInTx?(
+    tx: FriendshipExecutor,
+    userId: string,
+    targetId: string,
+  ): Promise<number>;
+
   /**
    * Find an active (non-soft-deleted) accepted friendship between
    * two users. Returns `null` when no such friendship exists.
@@ -75,6 +81,8 @@ export interface FriendshipRepositoryPort {
    * either side may appear as `requesterId` or `addresseeId`.
    */
   findAcceptedFriendship(userId: string, friendId: string): Promise<Friendship | null>;
+
+  getAcceptedFriendIdsAmong?(userId: string, candidateIds: readonly string[]): Promise<Set<string>>;
 
   getMutualFriends(
     userId: string,

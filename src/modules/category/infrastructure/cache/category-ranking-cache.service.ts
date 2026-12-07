@@ -1,21 +1,21 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
+import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+
+import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { RankedCategoryRow } from '../../domain/ports';
 
 export const CATEGORY_RANKING_CACHE_TTL_MS = 10 * 60 * 1000;
 export const CATEGORY_RANKING_CACHE_NAMESPACE = 'category:ranking';
 
-const STAMPEDE_LOCK_TTL_MS = 5_000;
-const STAMPEDE_RETRY_DELAY_MS = 50;
-const STAMPEDE_MAX_RETRIES = 10;
+const VERSION_KEY = `${CATEGORY_RANKING_CACHE_NAMESPACE}:version`;
+const VERSION_TTL_SECONDS = 86_400;
 
 @Injectable()
-export class CategoryRankingCache implements OnModuleDestroy {
-  private static readonly CACHE_KEY_PREFIX = CATEGORY_RANKING_CACHE_NAMESPACE;
-  private static readonly POPULAR_KEY = `${CATEGORY_RANKING_CACHE_NAMESPACE}:popular:v1`;
-  private static readonly TRENDING_KEY = `${CATEGORY_RANKING_CACHE_NAMESPACE}:trending:v1`;
-
+export class CategoryRankingCache {
   constructor(
     @Inject(CACHE_PROVIDER)
     private readonly cache: CacheProvider,
@@ -23,44 +23,34 @@ export class CategoryRankingCache implements OnModuleDestroy {
     private readonly logger: PinoLogger,
   ) {}
 
-  async getOrSetPopular<T extends RankedCategoryRow[]>(fetcher: () => Promise<T>): Promise<T> {
-    return this.cache.getOrSetWithStampedeProtection<T>(
-      CategoryRankingCache.POPULAR_KEY,
-      CATEGORY_RANKING_CACHE_TTL_MS,
-      fetcher,
-      STAMPEDE_LOCK_TTL_MS,
-      STAMPEDE_RETRY_DELAY_MS,
-      STAMPEDE_MAX_RETRIES,
-    );
+  async getOrSetPopular<T extends RankedCategoryRow[]>(
+    limit: number,
+    fetcher: () => Promise<T>,
+  ): Promise<T> {
+    const key = await this.buildKey('popular', limit);
+    return stampedeProtectedGetOrSet(this.cache, key, CATEGORY_RANKING_CACHE_TTL_MS, fetcher);
   }
 
-  async getOrSetTrending<T extends RankedCategoryRow[]>(fetcher: () => Promise<T>): Promise<T> {
-    return this.cache.getOrSetWithStampedeProtection<T>(
-      CategoryRankingCache.TRENDING_KEY,
-      CATEGORY_RANKING_CACHE_TTL_MS,
-      fetcher,
-      STAMPEDE_LOCK_TTL_MS,
-      STAMPEDE_RETRY_DELAY_MS,
-      STAMPEDE_MAX_RETRIES,
-    );
-  }
-
-  async invalidatePopular(): Promise<void> {
-    await this.cache.del(CategoryRankingCache.POPULAR_KEY);
-    this.logger.debug({ event: 'category_popular_cache_invalidated' });
-  }
-
-  async invalidateTrending(): Promise<void> {
-    await this.cache.del(CategoryRankingCache.TRENDING_KEY);
-    this.logger.debug({ event: 'category_trending_cache_invalidated' });
+  async getOrSetTrending<T extends RankedCategoryRow[]>(
+    limit: number,
+    fetcher: () => Promise<T>,
+  ): Promise<T> {
+    const key = await this.buildKey('trending', limit);
+    return stampedeProtectedGetOrSet(this.cache, key, CATEGORY_RANKING_CACHE_TTL_MS, fetcher);
   }
 
   async invalidateAll(): Promise<void> {
-    await Promise.all([this.invalidatePopular(), this.invalidateTrending()]);
+    await this.cache.incrementCounterWithInitialTtlSeconds(VERSION_KEY, VERSION_TTL_SECONDS);
     this.logger.debug({ event: 'category_ranking_cache_invalidated' });
   }
 
-  onModuleDestroy(): void {
-    // No cleanup needed for read-through cache.
+  private async buildKey(kind: 'popular' | 'trending', limit: number): Promise<string> {
+    const version = await this.getVersion();
+    return `${CATEGORY_RANKING_CACHE_NAMESPACE}:${kind}:${limit}:v${version}`;
+  }
+
+  private async getVersion(): Promise<number> {
+    const version = await this.cache.get(VERSION_KEY);
+    return Number(version ?? '0') || 0;
   }
 }

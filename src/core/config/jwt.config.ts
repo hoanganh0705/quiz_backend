@@ -31,8 +31,8 @@ export const jwtConfig = registerAs('jwt', () => {
     refreshSecret,
     accessExpiresIn,
     refreshExpiresIn,
-    issuer: process.env.JWT_ACCESS_TOKEN_ISSUER ?? '',
-    audience: process.env.JWT_ACCESS_TOKEN_AUDIENCE ?? '',
+    issuer: (process.env.JWT_ACCESS_TOKEN_ISSUER ?? '').trim(),
+    audience: (process.env.JWT_ACCESS_TOKEN_AUDIENCE ?? '').trim(),
     accessExpiresInSeconds: parseDurationToSeconds(accessExpiresIn, 'ACCESS_TOKEN_EXPIRES_IN'),
     refreshExpiresInSeconds: parseDurationToSeconds(refreshExpiresIn, 'REFRESH_TOKEN_EXPIRES_IN'),
   };

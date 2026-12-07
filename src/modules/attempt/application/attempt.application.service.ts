@@ -12,7 +12,6 @@ import {
   AbandonAttemptResponseDto,
   CompleteAttemptResponseDto,
   AttemptAnswersResponseDto,
-  AttemptAnalyticsResponseDto,
   UserAttemptStatsResponseDto,
   AttemptReviewResponseDto,
 } from '../dto/response';
@@ -95,7 +94,7 @@ export class AttemptApplicationService {
     },
   ): Promise<AttemptListResponseDto> {
     const sortBy = params.sortBy ?? 'createdAt';
-    const cursor = params.cursor ? AttemptCursorMapper.parse(params.cursor) : null;
+    const cursor = params.cursor ? AttemptCursorMapper.parse(params.cursor, sortBy) : null;
 
     const rows = await this.attemptQueryService.listMyAttempts(user, {
       limit: params.limit,
@@ -126,7 +125,9 @@ export class AttemptApplicationService {
                   sortBy === 'completedAt'
                     ? lastItem.sortCompletedAt
                     : sortBy === 'score'
-                      ? lastItem.sortScore
+                      ? lastItem.sortScore !== null
+                        ? Number(lastItem.sortScore)
+                        : null
                       : lastItem.sortCreatedAt,
                 attemptId: lastItem.attemptId,
               })
@@ -153,22 +154,22 @@ export class AttemptApplicationService {
     };
   }
 
+  /**
+   * System-initiated attempt completion (e.g., multiplayer instance timeout or
+   * player disconnect). Keeps `AttemptCommandService` private to `AttemptModule`
+   * without forcing callers to fabricate a `JwtPayload`.
+   */
+  async completeAttemptForSystem(
+    attemptId: string,
+    userId: string,
+  ): Promise<CompleteAttemptResponseDto> {
+    return this.completeAttempt(attemptId, { sub: userId, role: 'user' });
+  }
+
   async getAttemptAnswers(attemptId: string, user: JwtPayload): Promise<AttemptAnswersResponseDto> {
     const { attempt, answers } = await this.attemptQueryService.getAttemptAnswers(attemptId, user);
 
     return this.attemptResponseMapper.toAttemptAnswersResponse(attempt.attemptId, answers);
-  }
-
-  async getAttemptAnalytics(
-    attemptId: string,
-    user: JwtPayload,
-  ): Promise<AttemptAnalyticsResponseDto> {
-    const { analyticsRow, answeredCount } = await this.attemptQueryService.getAttemptAnalytics(
-      attemptId,
-      user,
-    );
-
-    return this.attemptResponseMapper.toAttemptAnalyticsResponse(analyticsRow, answeredCount);
   }
 
   async getAttemptReview(attemptId: string, user: JwtPayload): Promise<AttemptReviewResponseDto> {

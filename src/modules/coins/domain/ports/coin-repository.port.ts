@@ -1,5 +1,6 @@
 import type { ExtractTablesWithRelations } from 'drizzle-orm';
 import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core';
+
 import type * as schema from '@/core/database/schema';
 
 export type CoinTx = PgTransaction<
@@ -68,16 +69,27 @@ export interface ApplyDeltaResult {
   appliedDelta: number;
   transactionId: string;
   createdAt: string;
+  isReplay?: boolean;
 }
 
 export interface CoinRepositoryPort {
   getWallet(userId: string): Promise<UserWalletRow | null>;
 
-  getLedgerSum(userId: string): Promise<number>;
+  getWalletBalanceForUpdateInTx(tx: CoinTx, userId: string): Promise<number>;
+
+  acquireAdvisoryLockInTx(tx: CoinTx, lockKey: string): Promise<void>;
 
   getDailyEarnCapSum(userId: string, todayUtcMidnight: Date): Promise<number>;
 
+  getDailyEarnCapSumInTx(tx: CoinTx, userId: string, todayUtcMidnight: Date): Promise<number>;
+
   getAdminDailyAdjustmentSum(adminUserId: string, todayUtcMidnight: Date): Promise<number>;
+
+  getAdminDailyAdjustmentSumInTx(
+    tx: CoinTx,
+    adminUserId: string,
+    todayUtcMidnight: Date,
+  ): Promise<number>;
 
   listTransactions(params: {
     userId: string;
@@ -92,11 +104,18 @@ export interface CoinRepositoryPort {
 
   getDailyTipCount(userId: string, todayUtcMidnight: Date): Promise<number>;
 
-  recipientExists(userId: string): Promise<boolean>;
+  getDailyTipCountInTx(tx: CoinTx, userId: string, todayUtcMidnight: Date): Promise<number>;
 
-  quizExists(quizId: string): Promise<boolean>;
+  userBadgeIsOwnedInTx(tx: CoinTx, userId: string, userBadgeId: string): Promise<boolean>;
 
   getActiveSuppression(
+    userId: string,
+    quizId: string,
+    nowIso: string,
+  ): Promise<{ suppressionId: string; expiresAt: string } | null>;
+
+  getActiveSuppressionInTx(
+    tx: CoinTx,
     userId: string,
     quizId: string,
     nowIso: string,

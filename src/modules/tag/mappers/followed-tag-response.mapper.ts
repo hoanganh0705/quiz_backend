@@ -1,5 +1,5 @@
 import type { FollowedTagRow } from '../domain/ports';
-import type { FollowedTagItemDto } from '../dto/response/parity-response.dto';
+import type { FollowedTagItemDto } from '../dto/response/followed-tag-item.dto';
 
 export class FollowedTagResponseMapper {
   static toItem(row: FollowedTagRow): FollowedTagItemDto {

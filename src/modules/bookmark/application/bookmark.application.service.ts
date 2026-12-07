@@ -165,7 +165,7 @@ export class BookmarkApplicationService {
       count: quizIds.length,
     });
     const addedCount = await this.bookmarkCommandService.addBookmarksBulk(
-      user.sub,
+      user,
       collectionId,
       quizIds,
     );
@@ -184,7 +184,7 @@ export class BookmarkApplicationService {
       count: quizIds.length,
     });
     const removedCount = await this.bookmarkCommandService.removeBookmarksBulk(
-      user.sub,
+      user,
       collectionId,
       quizIds,
     );

@@ -121,15 +121,15 @@ describe('UserApplicationService.updateProfile — ownership + lifecycle', () =>
     expect(lifecycle.calls).toEqual([{ userId: 'u1', newPublicId: 'quiz-app/avatars/u1/mine' }]);
   });
 
-  it('does not call the ownership gate when no publicId is provided', async () => {
-    const { service, ownership, lifecycle } = makeService();
+  it('does not call the ownership gate or avatar lifecycle when no publicId is provided', async () => {
+    const { service, ownership, lifecycle, userDomainService } = makeService();
     const dto: UpdateMeDto = { displayName: 'Alice' };
 
     await service.updateProfile('u1', dto);
 
     expect(ownership.calls).toHaveLength(0);
-    expect(lifecycle.calls).toHaveLength(1);
-    expect(lifecycle.calls[0]?.newPublicId).toBeNull();
+    expect(lifecycle.calls).toHaveLength(0);
+    expect(userDomainService.updateProfile).toHaveBeenCalledWith('u1', { displayName: 'Alice' });
   });
 
   it('throws USER_NOT_FOUND when the domain layer returns null', async () => {

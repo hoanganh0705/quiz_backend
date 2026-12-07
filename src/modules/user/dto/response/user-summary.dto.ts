@@ -157,10 +157,12 @@ export class UserSummaryResponseDto {
 
   // ─── Coin economy ────────────────────────────────────────────────────────
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
-      'Cached coin balance from `user_wallets.balance`. 0 when the user has never been credited.',
+      'Cached coin balance from `user_wallets.balance`. `null` on public profiles of other users; 0 when the owner has never been credited.',
+    type: Number,
+    nullable: true,
     example: 487,
   })
-  coinBalance!: number;
+  coinBalance!: number | null;
 }

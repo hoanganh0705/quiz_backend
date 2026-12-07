@@ -1,7 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { AchievementDomainEvent } from '../events/achievement.events';
-import type { BadgeDefinitionRow } from '../../infrastructure/repositories/achievement.repository';
+
+import { TracingProvider } from '@/core/observability/tracing.provider';
+
+import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
+
+import type { BadgeDefinitionRow } from '../ports/achievement-repository.port';
+import type { AchievementDomainEvent } from './achievement.events';
 
 export type EventHandler<T extends AchievementDomainEvent = AchievementDomainEvent> = (
   event: T,
@@ -12,25 +18,56 @@ export interface EventSubscription {
 }
 
 @Injectable()
-export class AchievementDomainEventBus {
-  private handlers: Map<string, Set<EventHandler>> = new Map();
-  private globalHandlers: Set<EventHandler> = new Set();
+export class AchievementDomainEventBus
+  extends BaseDomainEventBus<AchievementDomainEvent>
+  implements OnModuleDestroy
+{
+  private readonly typedHandlers = new Map<string, Set<EventHandler>>();
+  private readonly globalHandlers = new Set<EventHandler>();
+  private readonly pending = new Set<Promise<void>>();
 
   constructor(
     @InjectPinoLogger(AchievementDomainEventBus.name)
-    private readonly logger: PinoLogger,
-  ) {}
+    logger: PinoLogger,
+    @Optional()
+    @Inject(TracingProvider)
+    tracing?: TracingProvider,
+  ) {
+    super(logger, { logEventName: 'achievement_event_published' }, tracing);
+    super.subscribe((event) => this.fanOutDeduplicated(event));
+  }
 
-  subscribe<T extends AchievementDomainEvent>(
+  async onModuleDestroy(): Promise<void> {
+    this.clear();
+    if (this.pending.size === 0) return;
+    await Promise.allSettled(Array.from(this.pending));
+    this.pending.clear();
+  }
+
+  override subscribe<T extends AchievementDomainEvent>(
     eventType: T['eventType'],
     handler: EventHandler<T>,
-  ): EventSubscription {
-    if (!this.handlers.has(eventType)) {
-      this.handlers.set(eventType, new Set());
+  ): EventSubscription;
+  override subscribe(handler: EventHandler<AchievementDomainEvent>): () => void;
+  override subscribe<T extends AchievementDomainEvent>(
+    eventTypeOrHandler: T['eventType'] | EventHandler<AchievementDomainEvent>,
+    maybeHandler?: EventHandler<T>,
+  ): EventSubscription | (() => void) {
+    if (typeof eventTypeOrHandler === 'function') {
+      this.globalHandlers.add(eventTypeOrHandler);
+      return () => {
+        this.globalHandlers.delete(eventTypeOrHandler);
+      };
     }
 
-    const handlers = this.handlers.get(eventType)!;
-    handlers.add(handler as EventHandler);
+    const eventType = eventTypeOrHandler;
+    const handler = maybeHandler as EventHandler;
+    let set = this.typedHandlers.get(eventType);
+    if (!set) {
+      set = new Set();
+      this.typedHandlers.set(eventType, set);
+    }
+    set.add(handler);
 
     this.logger.debug({
       event: 'event_subscription_created',
@@ -39,7 +76,7 @@ export class AchievementDomainEventBus {
 
     return {
       unsubscribe: () => {
-        handlers.delete(handler as EventHandler);
+        set.delete(handler);
         this.logger.debug({
           event: 'event_subscription_removed',
           eventType,
@@ -65,34 +102,38 @@ export class AchievementDomainEventBus {
     };
   }
 
+  override clear(): void {
+    this.typedHandlers.clear();
+    this.globalHandlers.clear();
+    this.logger.info({
+      event: 'event_bus_cleared',
+    });
+  }
+
   emitAchievementAwarded(params: {
     userId: string;
     badgeId: string;
     badge: BadgeDefinitionRow;
     metadata?: Record<string, unknown>;
   }): void {
-    const event = {
-      eventType: 'achievement.awarded' as const,
+    this.dispatch({
+      eventType: 'achievement.awarded',
       userId: params.userId,
       achievementType: params.badge.category,
       badgeType: params.badge.slug,
       period: params.metadata?.period as string | undefined,
       rank: params.metadata?.rank as number | undefined,
       timestamp: new Date(),
-    };
-
-    this.publish(event);
+    });
   }
 
   emitBadgeEarned(params: { userId: string; badgeSlug: string; badgeName: string }): void {
-    const event = {
-      eventType: 'badge.earned' as const,
+    this.dispatch({
+      eventType: 'badge.earned',
       userId: params.userId,
       badgeType: params.badgeSlug,
       awardedAt: new Date(),
-    };
-
-    this.publish(event);
+    });
   }
 
   emitBadgeRevoked(params: {
@@ -103,17 +144,15 @@ export class AchievementDomainEventBus {
     reason: string;
     revokedBy: string;
   }): void {
-    const event = {
-      eventType: 'badge.revoked' as const,
+    this.dispatch({
+      eventType: 'badge.revoked',
       userId: params.userId,
       badgeId: params.badgeId,
       badgeType: params.badgeSlug,
       revokedAt: params.revokedAt,
       reason: params.reason,
       revokedBy: params.revokedBy,
-    };
-
-    this.publish(event);
+    });
   }
 
   emitBadgeRestored(params: {
@@ -123,56 +162,52 @@ export class AchievementDomainEventBus {
     restoredAt: Date;
     restoredBy: string;
   }): void {
-    const event = {
-      eventType: 'badge.restored' as const,
+    this.dispatch({
+      eventType: 'badge.restored',
       userId: params.userId,
       badgeId: params.badgeId,
       badgeType: params.badgeSlug,
       restoredAt: params.restoredAt,
       restoredBy: params.restoredBy,
-    };
-
-    this.publish(event);
+    });
   }
 
   emitStreakMilestone(params: { userId: string; streakDays: number }): void {
-    const event = {
-      eventType: 'streak.milestone' as const,
+    this.dispatch({
+      eventType: 'streak.milestone',
       userId: params.userId,
       streakDays: params.streakDays,
       timestamp: new Date(),
-    };
-
-    this.publish(event);
+    });
   }
 
   emit(event: AchievementDomainEvent): void {
-    this.publish(event);
+    this.dispatch(event);
   }
 
-  private publish(event: AchievementDomainEvent): void {
-    this.logger.info({
-      event: 'achievement_event_published',
-      eventType: event.eventType,
-      userId: event.userId,
-    });
-
-    const uniqueHandlers = Array.from(
-      new Set([...this.globalHandlers, ...(this.handlers.get(event.eventType) ?? [])]),
-    );
+  private fanOutDeduplicated(event: AchievementDomainEvent): void {
+    const uniqueHandlers = new Set<EventHandler>([
+      ...this.globalHandlers,
+      ...(this.typedHandlers.get(event.eventType) ?? []),
+    ]);
 
     for (const handler of uniqueHandlers) {
       try {
         const result = handler(event);
         if (result instanceof Promise) {
-          result.catch((error) => {
-            this.logger.error({
-              event: 'event_handler_error',
-              handler: event.eventType,
-              eventType: event.eventType,
-              error: error instanceof Error ? error.message : 'Unknown error',
+          const tracked = result
+            .catch((error) => {
+              this.logger.error({
+                event: 'event_handler_error',
+                handler: event.eventType,
+                eventType: event.eventType,
+                error: error instanceof Error ? error.message : 'Unknown error',
+              });
+            })
+            .finally(() => {
+              this.pending.delete(tracked);
             });
-          });
+          this.pending.add(tracked);
         }
       } catch (error) {
         this.logger.error({
@@ -183,14 +218,6 @@ export class AchievementDomainEventBus {
         });
       }
     }
-  }
-
-  clear(): void {
-    this.handlers.clear();
-    this.globalHandlers.clear();
-    this.logger.info({
-      event: 'event_bus_cleared',
-    });
   }
 }
 

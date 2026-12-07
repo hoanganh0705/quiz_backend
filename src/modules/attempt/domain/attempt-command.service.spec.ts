@@ -40,7 +40,6 @@ function makeAttemptRepository(completeImpl: () => Promise<unknown>): AttemptRep
     abandonAttempt: jest.fn(),
     deleteAnswer: jest.fn(),
     getAnswerByAttemptAndQuestion: jest.fn(),
-    countCompletedAttempts: jest.fn(),
     completeAttemptAndSideEffects: jest.fn().mockImplementation(completeImpl),
   } as unknown as AttemptRepositoryPort;
 }
@@ -60,7 +59,6 @@ function makeAnswerRepository(): AttemptAnswerRepositoryPort {
 function makeService(completeImpl: () => Promise<unknown>): AttemptCommandService {
   const attemptRepository = makeAttemptRepository(completeImpl);
   const answerRepository = makeAnswerRepository();
-  const attemptQueryService = {} as never;
   const eventBus = {} as AttemptDomainEventBusPort;
   const quizRepository = {
     getQuizWithPublishedVersionById: jest.fn().mockResolvedValue({
@@ -79,7 +77,6 @@ function makeService(completeImpl: () => Promise<unknown>): AttemptCommandServic
   return new AttemptCommandService(
     attemptRepository,
     answerRepository,
-    attemptQueryService,
     eventBus,
     quizRepository,
     referentialValidator,
@@ -97,6 +94,36 @@ describe('AttemptCommandService.completeAttempt — XP outbox payload validation
 
     await expect(service.completeAttempt('att-1', user)).rejects.toThrow(
       OutboxPayloadValidationError,
+    );
+  });
+
+  it('passes attempt owner userId (not admin sub) when an admin abandons an attempt', async () => {
+    const abandonAttempt = jest.fn().mockResolvedValue({
+      ...baseAttemptDetail,
+      status: 'abandoned',
+      finishedAt: '2026-01-01T00:05:00.000Z',
+    });
+    const attemptRepository = {
+      ...makeAttemptRepository(() => Promise.resolve({})),
+      abandonAttempt,
+    } as unknown as AttemptRepositoryPort;
+    const service = new AttemptCommandService(
+      attemptRepository,
+      makeAnswerRepository(),
+      {} as AttemptDomainEventBusPort,
+      { getQuizWithPublishedVersionById: jest.fn() },
+      {} as never,
+      { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
+    );
+
+    const admin: JwtPayload = { sub: 'admin-99', role: 'admin' };
+    await service.abandonAttempt('att-1', admin);
+
+    expect(abandonAttempt).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attemptId: 'att-1',
+        userId: 'u-1',
+      }),
     );
   });
 });

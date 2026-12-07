@@ -115,4 +115,34 @@ describe('CoinGateway.handleConnection', () => {
     expect(result).toEqual({ ok: true, connectedCount: 2, localCount: 2 });
     expect(gateway.server).toBeUndefined();
   });
+
+  it('pushToUser includes createdAt on coin:transaction_recorded payloads', () => {
+    const logger = makeLogger();
+    const gateway = new CoinGateway(makeWsJwtGuard(null), logger);
+    const emit = jest.fn();
+    const to = jest.fn().mockReturnValue({ emit });
+    gateway.server = { to } as unknown as Server;
+
+    const ts = new Date('2026-12-06T00:00:00.000Z');
+    gateway.pushToUser({
+      eventType: 'coin.transaction_recorded',
+      transactionId: 'tx-1',
+      userId: 'user-42',
+      reason: 'QUIZ_COMPLETION_REWARD',
+      amount: 5,
+      balanceAfter: 105,
+      referenceType: 'attempt',
+      referenceId: 'att-1',
+      timestamp: ts,
+    });
+
+    expect(to).toHaveBeenCalledWith('user:user-42');
+    expect(emit).toHaveBeenCalledWith(
+      'coin:transaction_recorded',
+      expect.objectContaining({
+        createdAt: ts.toISOString(),
+        timestamp: ts.toISOString(),
+      }),
+    );
+  });
 });

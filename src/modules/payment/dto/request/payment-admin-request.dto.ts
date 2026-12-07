@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
@@ -9,10 +10,19 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Length,
+  Matches,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
+
+import {
+  PAYMENT_ORDER_STATUSES,
+  PAYMENT_PRODUCT_TYPES,
+  PAYMENT_REFUND_METHODS,
+} from '../../domain/types/payment.types';
+
 import type {
   PaymentOrderStatus,
   PaymentProductType,
@@ -20,33 +30,9 @@ import type {
 } from '../../domain/types/payment.types';
 
 export class AdminListPaymentOrdersQueryDto {
-  @ApiPropertyOptional({
-    enum: [
-      'pending',
-      'paid',
-      'fulfilled',
-      'fulfillment_failed',
-      'partially_refunded',
-      'refunded',
-      'cancelled',
-      'expired',
-      'failed',
-      'requires_review',
-    ],
-  })
+  @ApiPropertyOptional({ enum: PAYMENT_ORDER_STATUSES })
   @IsOptional()
-  @IsIn([
-    'pending',
-    'paid',
-    'fulfilled',
-    'fulfillment_failed',
-    'partially_refunded',
-    'refunded',
-    'cancelled',
-    'expired',
-    'failed',
-    'requires_review',
-  ])
+  @IsIn(PAYMENT_ORDER_STATUSES)
   status?: PaymentOrderStatus;
 
   @ApiPropertyOptional({ format: 'uuid' })
@@ -85,15 +71,16 @@ export class AdminCreateRefundDto {
   @ApiProperty({ example: 'Customer requested cancellation before spending coins' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'reason must not be blank' })
   @MaxLength(500)
   reason!: string;
 
   @ApiPropertyOptional({
-    enum: ['manual_bank_transfer', 'provider_api', 'coin_credit'],
+    enum: PAYMENT_REFUND_METHODS,
     default: 'manual_bank_transfer',
   })
   @IsOptional()
-  @IsIn(['manual_bank_transfer', 'provider_api', 'coin_credit'])
+  @IsIn(PAYMENT_REFUND_METHODS)
   refundMethod?: PaymentRefundMethod;
 
   @ApiPropertyOptional({
@@ -110,6 +97,7 @@ export class AdminCompleteRefundDto {
   @ApiProperty({ example: 'VCB-FT26338000123' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'externalReference must not be blank' })
   @MaxLength(200)
   externalReference!: string;
 }
@@ -118,16 +106,18 @@ export class AdminUpsertPaymentProductDto {
   @ApiProperty({ example: 'coin_pack_holiday_vnd' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'sku must not be blank' })
   @MaxLength(100)
   sku!: string;
 
-  @ApiProperty({ enum: ['coin_pack', 'subscription_pass'] })
-  @IsIn(['coin_pack', 'subscription_pass'])
+  @ApiProperty({ enum: PAYMENT_PRODUCT_TYPES })
+  @IsIn(PAYMENT_PRODUCT_TYPES)
   productType!: PaymentProductType;
 
   @ApiProperty({ example: 'Holiday Coin Pack' })
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'name must not be blank' })
   @MaxLength(120)
   name!: string;
 
@@ -139,8 +129,7 @@ export class AdminUpsertPaymentProductDto {
 
   @ApiProperty({ example: 'VND' })
   @IsString()
-  @IsNotEmpty()
-  @MaxLength(3)
+  @Length(3, 3)
   currency!: string;
 
   @ApiProperty({ example: 99000, minimum: 1 })
@@ -170,6 +159,7 @@ export class AdminUpdatePaymentProductDto {
   @IsOptional()
   @IsString()
   @IsNotEmpty()
+  @Matches(/\S/, { message: 'name must not be blank' })
   @MaxLength(120)
   name?: string;
 

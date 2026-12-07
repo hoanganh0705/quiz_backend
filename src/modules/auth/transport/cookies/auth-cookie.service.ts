@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
-import type { Response } from 'express';
+
 import { SessionConfig } from '../../config/session.config';
 import { extractRefreshTokenFromCookies } from '../../utils/refresh-token.util';
+
+import type { Response } from 'express';
 
 @Injectable()
 export class AuthCookieService {
@@ -27,10 +29,9 @@ export class AuthCookieService {
     };
 
     if (rememberMe) {
-      // 30 days persistent cookie
-      cookieOptions.maxAge = 30 * 24 * 60 * 60 * 1000;
+      cookieOptions.maxAge = this.sessionConfig.rememberMeTtlMs;
     }
-    // When rememberMe is false, omitting maxAge makes Express emit a session cookie (no Expires/Max-Age)
+    // When rememberMe is false, omitting maxAge makes Express emit a session cookie (no Expires/Max-Age).
 
     response.cookie('refreshToken', refreshToken, cookieOptions);
   }
@@ -39,11 +40,7 @@ export class AuthCookieService {
     response.clearCookie('refreshToken', {
       httpOnly: true,
       secure: this.sessionConfig.environment.isProduction,
-      // Match `setRefreshTokenCookie` so the browser replaces the entry
-      // with an identically-named, identically-flagged tombstone instead
-      // of leaving a stricter/looser variant behind.
       sameSite: 'lax',
-      maxAge: 0,
       path: '/',
     });
   }

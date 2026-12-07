@@ -1,13 +1,20 @@
 import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
+
 import { and, asc, desc, eq, gt, inArray, isNull, lt, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { userSessions } from '@/core/database/schema';
-import type {
-  SessionRepositoryPort,
-  SessionRecord,
-} from '@/modules/auth/domain/ports/session-repository.port';
+
 import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type {
+  CreateSessionWithActiveLimitResult,
+  RevokedSessionRef,
+  RotateSessionResult,
+  SessionRecord,
+  SessionRepositoryPort,
+} from '@/modules/auth/domain/ports/session-repository.port';
 
 export type { SessionRecord };
 
@@ -20,6 +27,7 @@ const SESSION_LOOKUP_COLUMNS = {
   deviceBrowser: userSessions.deviceBrowser,
   deviceOs: userSessions.deviceOs,
   deviceType: userSessions.deviceType,
+  rememberMe: userSessions.rememberMe,
   lastUsedAt: userSessions.lastUsedAt,
   revokedAt: userSessions.revokedAt,
   expiresAt: userSessions.expiresAt,
@@ -42,68 +50,73 @@ export class UserSessionRepository implements SessionRepositoryPort {
       deviceBrowser: string | null;
       deviceOs: string | null;
       deviceType: string;
+      rememberMe: boolean;
       expiresAt: string;
     },
     nowIso: string,
     maxActiveSessionsPerUser: number,
     explicitSessionId?: string,
-  ): Promise<string> {
+  ): Promise<CreateSessionWithActiveLimitResult> {
     if (!Number.isInteger(maxActiveSessionsPerUser) || maxActiveSessionsPerUser <= 0) {
       throw new InternalServerErrorException('Invalid max active sessions configuration');
     }
 
-    let createdSessionId: string = '';
+    let createdSessionId = '';
+    let evictedSessions: RevokedSessionRef[] = [];
 
-    await this.db
-      .transaction(async (tx) => {
-        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${data.userId}, 0))`);
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${data.userId}, 0))`);
 
-        const sessionIdToUse = explicitSessionId ?? this.idGenerator.generate();
+      const sessionIdToUse = explicitSessionId ?? this.idGenerator.generate();
 
-        const [created] = await tx
-          .insert(userSessions)
-          .values({ ...data, sessionId: sessionIdToUse })
-          .returning({ sessionId: userSessions.sessionId });
+      const [created] = await tx
+        .insert(userSessions)
+        .values({ ...data, sessionId: sessionIdToUse })
+        .returning({ sessionId: userSessions.sessionId });
 
-        createdSessionId = created?.sessionId ?? sessionIdToUse;
+      createdSessionId = created?.sessionId ?? sessionIdToUse;
 
-        const activeSessions = await tx
-          .select({
-            sessionId: userSessions.sessionId,
-          })
-          .from(userSessions)
-          .where(
-            and(
-              eq(userSessions.userId, data.userId),
-              isNull(userSessions.revokedAt),
-              gt(userSessions.expiresAt, nowIso),
-            ),
-          )
-          .orderBy(asc(userSessions.lastUsedAt), asc(userSessions.createdAt));
+      const activeSessions = await tx
+        .select({
+          sessionId: userSessions.sessionId,
+        })
+        .from(userSessions)
+        .where(
+          and(
+            eq(userSessions.userId, data.userId),
+            isNull(userSessions.revokedAt),
+            gt(userSessions.expiresAt, nowIso),
+          ),
+        )
+        .orderBy(asc(userSessions.lastUsedAt), asc(userSessions.createdAt));
 
-        if (activeSessions.length <= maxActiveSessionsPerUser) {
-          return;
-        }
+      if (activeSessions.length <= maxActiveSessionsPerUser) {
+        return;
+      }
 
-        const sessionsToRevoke = activeSessions.slice(
-          0,
-          activeSessions.length - maxActiveSessionsPerUser,
-        );
-        const sessionIdsToRevoke = sessionsToRevoke.map((s) => s.sessionId);
+      const sessionsToRevoke = activeSessions.slice(
+        0,
+        activeSessions.length - maxActiveSessionsPerUser,
+      );
+      const sessionIdsToRevoke = sessionsToRevoke.map((s) => s.sessionId);
 
-        await tx
-          .update(userSessions)
-          .set({
-            revokedAt: nowIso,
-            lastUsedAt: nowIso,
-          })
-          .where(inArray(userSessions.sessionId, sessionIdsToRevoke));
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to create user session');
-      });
+      evictedSessions = await tx
+        .update(userSessions)
+        .set({
+          revokedAt: nowIso,
+          lastUsedAt: nowIso,
+        })
+        .where(
+          and(inArray(userSessions.sessionId, sessionIdsToRevoke), isNull(userSessions.revokedAt)),
+        )
+        .returning({
+          sessionId: userSessions.sessionId,
+          jti: userSessions.jti,
+          refreshTokenHash: userSessions.refreshTokenHash,
+        });
+    });
 
-    return createdSessionId;
+    return { sessionId: createdSessionId, evictedSessions };
   }
 
   async getSessionByJtiAndUserId(
@@ -122,10 +135,7 @@ export class UserSessionRepository implements SessionRepositoryPort {
           gt(userSessions.expiresAt, nowIso),
         ),
       )
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to fetch user session');
-      });
+      .limit(1);
 
     return session ?? null;
   }
@@ -145,16 +155,13 @@ export class UserSessionRepository implements SessionRepositoryPort {
         ),
       )
       .orderBy(desc(userSessions.lastUsedAt), desc(userSessions.createdAt))
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to fetch latest active user session');
-      });
+      .limit(1);
 
     return latestSession ?? null;
   }
 
   async findActiveSessionsByUserId(userId: string, nowIso: string): Promise<SessionRecord[]> {
-    const sessions = await this.db
+    return this.db
       .select(SESSION_LOOKUP_COLUMNS)
       .from(userSessions)
       .where(
@@ -164,12 +171,7 @@ export class UserSessionRepository implements SessionRepositoryPort {
           gt(userSessions.expiresAt, nowIso),
         ),
       )
-      .orderBy(desc(userSessions.lastUsedAt), desc(userSessions.createdAt))
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to fetch active user sessions');
-      });
-
-    return sessions;
+      .orderBy(desc(userSessions.lastUsedAt), desc(userSessions.createdAt));
   }
 
   async findSessionByIdAndUserId(
@@ -188,10 +190,7 @@ export class UserSessionRepository implements SessionRepositoryPort {
           gt(userSessions.expiresAt, nowIso),
         ),
       )
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to fetch user session by id');
-      });
+      .limit(1);
 
     return session ?? null;
   }
@@ -199,6 +198,8 @@ export class UserSessionRepository implements SessionRepositoryPort {
   async rotateSessionWithLock(
     sessionId: string,
     data: {
+      expectedSessionJti: string;
+      nowIso: string;
       jti: string;
       refreshTokenHash: string;
       ipAddress: string | null;
@@ -208,14 +209,45 @@ export class UserSessionRepository implements SessionRepositoryPort {
       expiresAt: string;
       lastUsedAt: string;
     },
-  ): Promise<void> {
-    await this.db.transaction(async (tx) => {
-      // Serializes concurrent refresh-token rotations for the same sessionId.
-      // Two concurrent rotations without the lock: both read session, both write,
-      // second write overwrites the first → first token becomes permanently invalid.
+  ): Promise<RotateSessionResult> {
+    const { expectedSessionJti, nowIso, ...updateFields } = data;
+
+    return this.db.transaction(async (tx) => {
+      // Serialize concurrent refresh-token rotations for the same sessionId.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${sessionId}, 0))`);
 
-      await tx.update(userSessions).set(data).where(eq(userSessions.sessionId, sessionId));
+      const [currentSession] = await tx
+        .select(SESSION_LOOKUP_COLUMNS)
+        .from(userSessions)
+        .where(
+          and(
+            eq(userSessions.sessionId, sessionId),
+            isNull(userSessions.revokedAt),
+            gt(userSessions.expiresAt, nowIso),
+          ),
+        )
+        .limit(1);
+
+      if (!currentSession) {
+        return { rotated: false, reason: 'revoked_or_expired' };
+      }
+
+      if (currentSession.jti !== expectedSessionJti) {
+        return { rotated: false, reason: 'already_rotated', currentSession };
+      }
+
+      await tx
+        .update(userSessions)
+        .set(updateFields)
+        .where(
+          and(
+            eq(userSessions.sessionId, sessionId),
+            eq(userSessions.jti, expectedSessionJti),
+            isNull(userSessions.revokedAt),
+          ),
+        );
+
+      return { rotated: true };
     });
   }
 
@@ -234,9 +266,6 @@ export class UserSessionRepository implements SessionRepositoryPort {
         sessionId: userSessions.sessionId,
         jti: userSessions.jti,
         refreshTokenHash: userSessions.refreshTokenHash,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke user sessions');
       });
   }
 
@@ -262,9 +291,6 @@ export class UserSessionRepository implements SessionRepositoryPort {
         sessionId: userSessions.sessionId,
         jti: userSessions.jti,
         refreshTokenHash: userSessions.refreshTokenHash,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke other user sessions');
       });
   }
 
@@ -284,9 +310,6 @@ export class UserSessionRepository implements SessionRepositoryPort {
         jti: userSessions.jti,
         refreshTokenHash: userSessions.refreshTokenHash,
         userId: userSessions.userId,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke user session by id');
       });
     return row ?? null;
   }
@@ -307,9 +330,6 @@ export class UserSessionRepository implements SessionRepositoryPort {
         jti: userSessions.jti,
         refreshTokenHash: userSessions.refreshTokenHash,
         userId: userSessions.userId,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke user session by jti');
       });
     return row ?? null;
   }
@@ -332,15 +352,12 @@ export class UserSessionRepository implements SessionRepositoryPort {
         jti: userSessions.jti,
         refreshTokenHash: userSessions.refreshTokenHash,
         userId: userSessions.userId,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke user session by token hash');
       });
     return row ?? null;
   }
 
   async revokeExpiredSessions(nowIso: string): Promise<{ sessionId: string }[]> {
-    const revokedRows = await this.db
+    return this.db
       .update(userSessions)
       .set({
         revokedAt: nowIso,
@@ -348,17 +365,12 @@ export class UserSessionRepository implements SessionRepositoryPort {
       .where(and(lt(userSessions.expiresAt, nowIso), isNull(userSessions.revokedAt)))
       .returning({
         sessionId: userSessions.sessionId,
-      })
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to cleanup expired sessions');
       });
-
-    return revokedRows;
   }
 
   async countActiveSessionsByUserId(userId: string, nowIso: string): Promise<number> {
     const [result] = await this.db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)::int` })
       .from(userSessions)
       .where(
         and(
@@ -366,11 +378,8 @@ export class UserSessionRepository implements SessionRepositoryPort {
           isNull(userSessions.revokedAt),
           gt(userSessions.expiresAt, nowIso),
         ),
-      )
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to count active sessions');
-      });
+      );
 
-    return result?.count ?? 0;
+    return Number(result?.count ?? 0);
   }
 }

@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+
+import { hasPermission, Permission } from '@/common/authorization/permissions';
+
+import { COMMENTS_DEFAULT_PAGE_LIMIT } from '../domain/constants';
 import { CommentService } from '../domain/services/comment.service';
 import { parseCommentCursor, serializeCommentCursor } from '../mappers/comment-cursor.mapper';
 import { parseReportCursor, serializeReportCursor } from '../mappers/report-cursor.mapper';
-import { sliceWithCursor } from './pagination.helper';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type {
   CommentView,
   CommentWithRepliesView,
@@ -20,15 +24,31 @@ import type {
   VoteValue,
 } from '../domain/types';
 
+function redactHiddenComment<T extends CommentView>(comment: T, canModerate: boolean): T {
+  if (!comment.isHidden || canModerate) {
+    return comment;
+  }
+  return {
+    ...comment,
+    body: '',
+    hiddenById: null,
+  };
+}
+
 @Injectable()
 export class CommentApplicationService {
   constructor(private readonly commentService: CommentService) {}
 
-  async getComment(
-    _viewer: JwtPayload | undefined,
-    commentId: string,
-  ): Promise<CommentView | null> {
-    return this.commentService.getComment({ commentId, viewerId: _viewer?.sub ?? null });
+  async getComment(viewer: JwtPayload | undefined, commentId: string): Promise<CommentView | null> {
+    const comment = await this.commentService.getComment({
+      commentId,
+      viewerId: viewer?.sub ?? null,
+    });
+    if (!comment) {
+      return null;
+    }
+    const canModerate = viewer ? hasPermission(viewer.role, Permission.COMMENT_MODERATE) : false;
+    return redactHiddenComment(comment, canModerate);
   }
 
   async listQuizComments(
@@ -39,7 +59,7 @@ export class CommentApplicationService {
     items: CommentWithRepliesView[];
     pagination: { limit: number; hasNextPage: boolean; nextCursor: string | null };
   }> {
-    const limit = query.limit ?? 20;
+    const limit = query.limit ?? COMMENTS_DEFAULT_PAGE_LIMIT;
     const cursor = query.cursor ? parseCommentCursor(query.cursor) : null;
     const result = await this.commentService.listComments({
       quizId,
@@ -49,8 +69,14 @@ export class CommentApplicationService {
       ...(query.parentId !== undefined ? { parentId: query.parentId } : {}),
     });
 
+    const canModerate = viewer ? hasPermission(viewer.role, Permission.COMMENT_MODERATE) : false;
+    const items = result.items.map((item) => ({
+      ...redactHiddenComment(item, canModerate),
+      replies: item.replies.map((reply) => redactHiddenComment(reply, canModerate)),
+    }));
+
     return {
-      items: result.items,
+      items,
       pagination: {
         limit,
         hasNextPage: result.hasNextPage,
@@ -69,7 +95,7 @@ export class CommentApplicationService {
     const cursor = query.cursor ? parseCommentCursor(query.cursor) : null;
     const result = await this.commentService.listMyComments({
       userId: user.sub,
-      limit: query.limit ?? 20,
+      limit: query.limit ?? COMMENTS_DEFAULT_PAGE_LIMIT,
       cursor,
     });
 
@@ -94,7 +120,7 @@ export class CommentApplicationService {
     const cursor = query.cursor ? parseCommentCursor(query.cursor) : null;
     const result = await this.commentService.listMyComments({
       userId,
-      limit: query.limit ?? 20,
+      limit: query.limit ?? COMMENTS_DEFAULT_PAGE_LIMIT,
       cursor,
     });
 
@@ -115,31 +141,20 @@ export class CommentApplicationService {
     items: ReportView[];
     pagination: { limit: number; hasNextPage: boolean; nextCursor: string | null };
   }> {
-    const limit = filters.limit ?? 20;
+    const limit = filters.limit ?? COMMENTS_DEFAULT_PAGE_LIMIT;
     const cursor = filters.cursor ? parseReportCursor(filters.cursor) : null;
     const result = await this.commentService.listReports({
       status: filters.status,
       limit,
       cursor,
     });
-    const sliced = sliceWithCursor(result.items, limit, (row) => ({
-      createdAt: row.createdAt,
-      id: row.reportId,
-    }));
 
     return {
-      items: sliced.items,
+      items: result.items,
       pagination: {
         limit,
-        hasNextPage: sliced.hasNextPage,
-        nextCursor: serializeReportCursor(
-          sliced.nextCursor
-            ? {
-                createdAt: sliced.nextCursor.createdAt,
-                id: sliced.nextCursor.id,
-              }
-            : null,
-        ),
+        hasNextPage: result.hasNextPage,
+        nextCursor: serializeReportCursor(result.nextCursor),
       },
     };
   }

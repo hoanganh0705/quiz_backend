@@ -1,20 +1,23 @@
 import { Controller, Get } from '@nestjs/common';
-import {
-  ApiOperation,
-  ApiTags,
-  ApiOkResponse,
-  ApiInternalServerErrorResponse,
-} from '@nestjs/swagger';
-import { ApiAuth } from '@/common/swagger/swagger-decorators';
+import { ApiInternalServerErrorResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
+
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+import { ApiOkResource } from '@/common/swagger/api-ok';
+import { ApiAuth } from '@/common/swagger/swagger-decorators';
+
 import { AttemptApplicationService } from '../../application/attempt.application.service';
 import { UserAttemptStatsResponseDto } from '../../dto/response';
+import { AttemptPresenter } from '../presenters/attempt.presenter';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 @ApiTags('users')
 @Controller('users/me/quiz-history')
 export class QuizHistoryController {
-  constructor(private readonly attemptApplicationService: AttemptApplicationService) {}
+  constructor(
+    private readonly attemptApplicationService: AttemptApplicationService,
+    private readonly attemptPresenter: AttemptPresenter,
+  ) {}
 
   @Get('stats')
   @ApiAuth()
@@ -25,14 +28,12 @@ export class QuizHistoryController {
       'completed / abandoned counts, average score, total time spent, favorite ' +
       'category and tag, and the last attempt timestamp.',
   })
-  @ApiOkResponse({
+  @ApiOkResource(UserAttemptStatsResponseDto, {
     description: 'Quiz history stats returned',
-    type: UserAttemptStatsResponseDto,
   })
   @ApiInternalServerErrorResponse({ description: 'Internal server error' })
-  async getMyQuizHistoryStats(
-    @CurrentUser() user: JwtPayload,
-  ): Promise<UserAttemptStatsResponseDto> {
-    return this.attemptApplicationService.getMyAttemptStats(user);
+  async getMyQuizHistoryStats(@CurrentUser() user: JwtPayload) {
+    const stats = await this.attemptApplicationService.getMyAttemptStats(user);
+    return this.attemptPresenter.getMyAttemptStats(stats);
   }
 }

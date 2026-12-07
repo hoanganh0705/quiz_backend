@@ -89,10 +89,11 @@ import type {
 import { VerifyPasswordDto } from '../../dto/request/verify-password.dto';
 
 const setCookieHeaderSchema = {
-  description: 'Refresh token cookie. HttpOnly, SameSite=Lax, Secure in production.',
+  description:
+    'Refresh token cookie. HttpOnly, SameSite=Lax, Secure in production. Session-scoped by default; persistent (rememberMeTtlSeconds) when rememberMe=true.',
   schema: {
     type: 'string',
-    example: 'refreshToken=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800',
+    example: 'refreshToken=<token>; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000',
   },
 };
 
@@ -123,8 +124,9 @@ registerCookieParam('/api/v1/auth/logout', 'post', {
 
 @ApiTags('auth')
 @Controller('auth')
-// Order matters: RefreshTokenInterceptor MUST wrap RequestContextInterceptor
-// so its finalize() callback sees the populated AuthRequestContext.cookieInstructions.
+// Order matters: RequestContextInterceptor runs first to initialize
+// `request.authContext`, then RefreshTokenInterceptor wraps the handler so its
+// `finalize()` callback reads `request.authContext.getCookieInstructions()`.
 @UseInterceptors(RequestContextInterceptor, RefreshTokenInterceptor)
 export class AuthController {
   constructor(
@@ -192,7 +194,7 @@ export class AuthController {
       'Confirms an email address using the token from the verification email. ' +
       'Returns the same generic acknowledgement message regardless of whether ' +
       'the token is valid, expired, or unknown — this prevents account/token enumeration. ' +
-      'Clients should treat a 200 response as "your request was received" and ' +
+      'Clients should treat a 201 response as "your request was received" and ' +
       'verify the email through other means (e.g., attempting to log in).',
   })
   @ApiOkResource(VerifyEmailResponseDto, {
@@ -240,7 +242,7 @@ export class AuthController {
       'Sends a new verification email to the provided address if the account exists and is unverified. ' +
       'Returns the same generic acknowledgement message regardless of whether the email ' +
       'is registered, already verified, or unknown — this prevents account enumeration. ' +
-      'Clients should treat a 200 response as "your request was received" and ' +
+      'Clients should treat a 201 response as "your request was received" and ' +
       'check the inbox (or attempt to log in) to confirm.',
   })
   @ApiCreatedResource(VerifyEmailResponseDto, {
@@ -362,6 +364,7 @@ export class AuthController {
   }
 
   @Post('oauth/google/link')
+  @HttpCode(HttpStatus.OK)
   @ApiAuth()
   @Throttle({ default: AUTH_THROTTLE.googleLogin })
   @ApiOperation({ summary: 'Link a verified Google account to the currently signed-in user' })
@@ -384,6 +387,7 @@ export class AuthController {
 
   @Delete('oauth/google')
   @ApiAuth()
+  @Throttle({ default: AUTH_THROTTLE.unlinkOAuth })
   @ApiOperation({ summary: 'Disconnect the linked Google account from the current user' })
   @ApiOkResource(UnlinkOAuthAccountResponseDto, { description: 'Google account unlinked' })
   @ApiBadRequest()
@@ -556,6 +560,9 @@ export class AuthController {
       currentSessionId,
       context.session.ipAddress ?? undefined,
     );
+    if (sessionId === currentSessionId) {
+      context.clearRefreshToken();
+    }
     return this.presenter.revokeSession(result);
   }
 
@@ -593,9 +600,15 @@ export class AuthController {
   @ApiBadRequest()
   @ApiTooManyRequests()
   @ApiInternalError()
-  async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
+  async forgotPassword(
+    @Body() forgotPasswordDto: ForgotPasswordDto,
+    @RequestContext() context: AuthRequestContext,
+  ) {
     const command: ForgotPasswordCommand = { email: forgotPasswordDto.email };
-    const result = await this.authApplicationService.forgotPassword(command);
+    const result = await this.authApplicationService.forgotPassword(
+      command,
+      context.session.ipAddress ?? undefined,
+    );
     return this.presenter.forgotPassword(result);
   }
 
@@ -614,16 +627,23 @@ export class AuthController {
   @ApiBadRequest()
   @ApiTooManyRequests()
   @ApiInternalError()
-  async resetPassword(@Body() resetPasswordDto: ResetPasswordDto) {
+  async resetPassword(
+    @Body() resetPasswordDto: ResetPasswordDto,
+    @RequestContext() context: AuthRequestContext,
+  ) {
     const command: ResetPasswordCommand = {
       token: resetPasswordDto.token,
       newPassword: resetPasswordDto.newPassword,
     };
-    const result = await this.authApplicationService.resetPassword(command);
+    const result = await this.authApplicationService.resetPassword(
+      command,
+      context.session.ipAddress ?? undefined,
+    );
     return this.presenter.resetPassword(result);
   }
 
   @ApiAuth()
+  @Throttle({ default: AUTH_THROTTLE.changePassword })
   @Post('change-password')
   @ApiOperation({
     summary: 'Change password',
@@ -640,8 +660,8 @@ export class AuthController {
     description: 'New password has been used recently. Please choose a different password.',
     type: ProblemDetailDto,
     example: {
-      type: 'https://docs.Quiz.dev/errors/auth-password-reuse',
-      title: 'Password Recently Used',
+      type: 'https://api.quiz.local/problems/auth-password-reuse',
+      title: 'Conflict',
       status: 409,
       detail: 'Password has been used recently. Please choose a different password.',
       instance: '/api/v1/auth/change-password',
@@ -657,13 +677,18 @@ export class AuthController {
     @CurrentUser('sub') userId: string,
     @CurrentUser('sessionId') currentSessionId: string,
     @Body() changePasswordDto: ChangePasswordDto,
+    @RequestContext() context: AuthRequestContext,
   ) {
     const command: ChangePasswordCommand = {
       userId,
       currentPassword: changePasswordDto.currentPassword,
       newPassword: changePasswordDto.newPassword,
     };
-    const result = await this.authApplicationService.changePassword(command, currentSessionId);
+    const result = await this.authApplicationService.changePassword(
+      command,
+      currentSessionId,
+      context.session.ipAddress ?? undefined,
+    );
     return this.presenter.changePassword(result);
   }
 
@@ -699,24 +724,22 @@ export class AuthController {
     summary: 'Check email availability',
     description:
       'Checks whether an email address is available for registration. ' +
-      'Returns the same response regardless of whether the email is registered ' +
-      'or not, to prevent account enumeration.',
+      'Rate-limited to mitigate automated account enumeration.',
   })
   @ApiOkResource(CheckEmailResponseDto, {
-    description:
-      'Email availability checked. The response is identical whether the email is registered or not, to prevent enumeration.',
+    description: 'Email availability result.',
     examples: {
       available: {
         summary: 'Email is available',
         value: {
-          data: { available: true, email: 'alice@example.com' },
+          data: { available: true },
           meta: { timestamp: '2026-07-14T01:23:45.000Z' },
         },
       },
       registered: {
-        summary: 'Email is already registered (response identical to available)',
+        summary: 'Email is already registered',
         value: {
-          data: { available: false, email: 'alice@example.com' },
+          data: { available: false },
           meta: { timestamp: '2026-07-14T01:23:45.000Z' },
         },
       },
@@ -737,24 +760,22 @@ export class AuthController {
     summary: 'Check username availability',
     description:
       'Checks whether a username is available for registration. ' +
-      'Returns the same response regardless of whether the username is registered ' +
-      'or not, to prevent account enumeration.',
+      'Rate-limited to mitigate automated enumeration.',
   })
   @ApiOkResource(CheckUsernameResponseDto, {
-    description:
-      'Username availability checked. The response is identical whether the username is registered or not, to prevent enumeration.',
+    description: 'Username availability result.',
     examples: {
       available: {
         summary: 'Username is available',
         value: {
-          data: { available: true, username: 'alice_wonder' },
+          data: { available: true },
           meta: { timestamp: '2026-07-14T01:23:45.000Z' },
         },
       },
       registered: {
-        summary: 'Username is already registered (response identical to available)',
+        summary: 'Username is already registered',
         value: {
-          data: { available: false, username: 'alice_wonder' },
+          data: { available: false },
           meta: { timestamp: '2026-07-14T01:23:45.000Z' },
         },
       },
@@ -771,6 +792,7 @@ export class AuthController {
   // ─── FEATURE 5: Password Verification ────────────────────────────────────
 
   @ApiAuth()
+  @Throttle({ default: AUTH_THROTTLE.verifyPassword })
   @Post('verify-password')
   @ApiOperation({
     summary: 'Verify current password',
@@ -791,6 +813,7 @@ export class AuthController {
   // ─── FEATURE 6: Account Deletion ─────────────────────────────────────────
 
   @ApiAuth()
+  @Throttle({ default: AUTH_THROTTLE.deleteAccount })
   @Delete('account')
   @ApiOperation({
     summary: 'Delete account',

@@ -42,10 +42,6 @@ export class UserRepository implements UserRepositoryPort {
     return this.identity.findActiveIdentityById(userId);
   }
 
-  async findMeById(userId: string) {
-    return this.identity.findMeById(userId);
-  }
-
   async isEmailAvailable(email: string) {
     return this.identity.isEmailAvailable(email);
   }
@@ -56,10 +52,6 @@ export class UserRepository implements UserRepositoryPort {
 
   async getSecurityMetadata(userId: string) {
     return this.identity.getSecurityMetadata(userId);
-  }
-
-  async createUser(email: string, username: string, passwordHash: string) {
-    return this.registration.createUser(email, username, passwordHash);
   }
 
   async createUserWithPasswordHistory(params: {
@@ -111,14 +103,11 @@ export class UserRepository implements UserRepositoryPort {
     return this.passwordReset.findActivePasswordResetTokenByHash(tokenHash, nowIso);
   }
 
-  async revokeAllActivePasswordResetTokensForUser(userId: string, nowIso: string) {
-    return this.passwordReset.revokeAllActivePasswordResetTokensForUser(userId, nowIso);
-  }
-
   async consumePasswordResetTokenAndResetPassword(params: {
     tokenHash: string;
     passwordHash: string;
     nowIso: string;
+    maxHistorySize?: number;
     eventPayload?: Record<string, unknown>;
   }) {
     return this.passwordReset.consumePasswordResetTokenAndResetPassword(params);

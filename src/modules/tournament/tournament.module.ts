@@ -85,13 +85,6 @@ import { createBullMqConnectionOptions, createBullMqPrefix } from '@/core/queues
     },
   ],
   controllers: [TournamentController],
-  exports: [
-    TournamentApplicationService,
-    TournamentLifecycleService,
-    TOURNAMENT_DOMAIN_EVENT_BUS,
-    BullmqTournamentEventBusService,
-    TOURNAMENT_QUEUE_TOKENS.QUEUE,
-    SHARED_TOURNAMENT_EVENT_BUS,
-  ],
+  exports: [TOURNAMENT_QUEUE_TOKENS.QUEUE, SHARED_TOURNAMENT_EVENT_BUS],
 })
 export class TournamentModule {}

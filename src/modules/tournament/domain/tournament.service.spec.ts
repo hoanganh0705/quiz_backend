@@ -22,7 +22,6 @@ function makeLogger(): PinoLogger {
 
 const ADMIN_USER: JwtPayload = {
   sub: 'user-admin-1',
-  email: 'admin@example.com',
   role: 'admin',
   sessionId: 'sess-1',
 };
@@ -123,7 +122,7 @@ describe('TournamentService schedule validation', () => {
         tournamentId: 't-1',
         title: 'Valid Cup',
         difficulty: 'medium',
-        status: 'upcoming',
+        status: 'registration',
         startAt,
         endAt,
         ownerUserId: ADMIN_USER.sub,
@@ -158,7 +157,7 @@ describe('TournamentService schedule validation', () => {
         tournamentId: 't-1',
         title: 'Existing',
         difficulty: 'medium',
-        status: 'upcoming',
+        status: 'registration',
         startAt: existingStart,
         endAt: existingEnd,
         maxParticipants: null,
@@ -180,7 +179,7 @@ describe('TournamentService schedule validation', () => {
         tournamentId: 't-1',
         title: 'Existing',
         difficulty: 'medium',
-        status: 'upcoming',
+        status: 'registration',
         startAt: existingStart,
         endAt: existingEnd,
         maxParticipants: null,
@@ -198,6 +197,63 @@ describe('TournamentService schedule validation', () => {
       });
 
       expect(updated.title).toBe('Updated Title');
+    });
+  });
+
+  describe('createTournamentRound authorization and validation', () => {
+    it('rejects round creation when caller is neither owner nor admin', async () => {
+      const existingRow = {
+        tournamentId: 't-1',
+        title: 'Existing',
+        difficulty: 'medium',
+        status: 'registration',
+        startAt: new Date(Date.now() + 86_400_000).toISOString(),
+        endAt: new Date(Date.now() + 172_800_000).toISOString(),
+        maxParticipants: null,
+        ownerUserId: 'different-owner',
+        deletedAt: null,
+      } as unknown as TournamentRow;
+      tournamentRepository.getTournamentById.mockResolvedValue(existingRow);
+
+      await expect(
+        service.createTournamentRound(
+          't-1',
+          { name: 'Round 1', quizVersionId: 'qv-1' },
+          { sub: 'non-owner-user', role: 'moderator' } as never,
+        ),
+      ).rejects.toThrow();
+    });
+
+    it('rejects round creation when endAt <= startAt', async () => {
+      const start = new Date(Date.now() + 90_000_000).toISOString();
+      const existingRow = {
+        tournamentId: 't-1',
+        title: 'Existing',
+        difficulty: 'medium',
+        status: 'registration',
+        startAt: new Date(Date.now() + 86_400_000).toISOString(),
+        endAt: new Date(Date.now() + 172_800_000).toISOString(),
+        maxParticipants: null,
+        ownerUserId: ADMIN_USER.sub,
+        deletedAt: null,
+      } as unknown as TournamentRow;
+      tournamentRepository.getTournamentById.mockResolvedValue(existingRow);
+
+      await expect(
+        service.createTournamentRound(
+          't-1',
+          { name: 'Round 1', quizVersionId: 'qv-1', startAt: start, endAt: start },
+          ADMIN_USER,
+        ),
+      ).rejects.toThrow('Round endAt must be strictly after startAt');
+    });
+  });
+
+  describe('listTournaments cursor validation', () => {
+    it('throws TournamentValidationError on malformed base64 cursor instead of SyntaxError', async () => {
+      await expect(
+        service.listTournaments({ cursor: 'not-valid-json-cursor!!!', limit: 20 }),
+      ).rejects.toThrow('Malformed pagination cursor');
     });
   });
 });

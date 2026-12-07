@@ -1,5 +1,5 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { and, count, desc, eq, inArray, isNotNull, lte, ne, notExists, sql } from 'drizzle-orm';
+import { and, count, desc, eq, inArray, isNotNull, lte, ne, sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
@@ -9,9 +9,15 @@ import {
 } from '@/common/utils/db-error.util';
 import { QuizVersionNotFoundError } from '@/modules/quiz/domain/errors';
 import {
-  InstanceOptimisticLockError,
   InstanceFullCapacityError,
+  InstanceNotFoundError,
+  InstanceNotOpenError,
+  InstanceOptimisticLockError,
 } from '@/modules/instance/domain/errors';
+import {
+  INSTANCE_NOT_FOUND_MESSAGE,
+  INSTANCE_NOT_OPEN_MESSAGE,
+} from '@/modules/instance/instance.constants';
 import {
   TransactionalContext,
   TRANSACTIONAL_CONTEXT,
@@ -414,9 +420,20 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
     }> => {
       const db = tx as DrizzleDB;
 
-      await db.execute(
-        sql`SELECT 1 FROM ${quizInstances} WHERE ${quizInstances.instanceId} = ${params.instanceId} FOR UPDATE`,
-      );
+      const [lockedInstance] = await db
+        .select({ status: quizInstances.status })
+        .from(quizInstances)
+        .where(eq(quizInstances.instanceId, params.instanceId))
+        .limit(1)
+        .for('update');
+
+      if (!lockedInstance) {
+        throw new InstanceNotFoundError(INSTANCE_NOT_FOUND_MESSAGE);
+      }
+
+      if (lockedInstance.status !== 'open') {
+        throw new InstanceNotOpenError(INSTANCE_NOT_OPEN_MESSAGE);
+      }
 
       const [existing] = await db
         .select({
@@ -432,37 +449,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         )
         .limit(1);
 
-      if (existing) {
-        if (existing.status === 'disconnected') {
-          const [rejoined] = await db
-            .update(quizInstancePlayers)
-            .set({
-              status: 'joined',
-              joinedAt: params.nowIso,
-              leftAt: null,
-            })
-            .where(eq(quizInstancePlayers.instancePlayerId, existing.instancePlayerId))
-            .returning({
-              instancePlayerId: quizInstancePlayers.instancePlayerId,
-              instanceId: quizInstancePlayers.instanceId,
-              userId: quizInstancePlayers.userId,
-              attemptId: quizInstancePlayers.attemptId,
-              status: quizInstancePlayers.status,
-              joinedAt: quizInstancePlayers.joinedAt,
-              leftAt: quizInstancePlayers.leftAt,
-            });
-
-          await db
-            .update(quizInstances)
-            .set({ updatedAt: params.nowIso })
-            .where(eq(quizInstances.instanceId, params.instanceId));
-
-          return {
-            joined: true,
-            player:
-              rejoined as unknown as import('@/modules/instance/domain/ports').QuizInstancePlayerRow,
-          };
-        }
+      if (existing && existing.status !== 'disconnected') {
         return { joined: false };
       }
 
@@ -480,6 +467,37 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         if (currentCount >= params.maxPlayers) {
           throw new InstanceFullCapacityError(params.maxPlayers);
         }
+      }
+
+      if (existing && existing.status === 'disconnected') {
+        const [rejoined] = await db
+          .update(quizInstancePlayers)
+          .set({
+            status: 'joined',
+            joinedAt: params.nowIso,
+            leftAt: null,
+          })
+          .where(eq(quizInstancePlayers.instancePlayerId, existing.instancePlayerId))
+          .returning({
+            instancePlayerId: quizInstancePlayers.instancePlayerId,
+            instanceId: quizInstancePlayers.instanceId,
+            userId: quizInstancePlayers.userId,
+            attemptId: quizInstancePlayers.attemptId,
+            status: quizInstancePlayers.status,
+            joinedAt: quizInstancePlayers.joinedAt,
+            leftAt: quizInstancePlayers.leftAt,
+          });
+
+        await db
+          .update(quizInstances)
+          .set({ updatedAt: params.nowIso })
+          .where(eq(quizInstances.instanceId, params.instanceId));
+
+        return {
+          joined: true,
+          player:
+            rejoined as unknown as import('@/modules/instance/domain/ports').QuizInstancePlayerRow,
+        };
       }
 
       try {
@@ -540,12 +558,23 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
     // query. `rowRank` is also cast to `int` so the wire shape matches
     // the DTO/contract (number), instead of the Drizzle/PG default
     // serialization as a string.
+    const instanceAttemptIds = this.db
+      .select({ attemptId: quizInstancePlayers.attemptId })
+      .from(quizInstancePlayers)
+      .where(
+        and(
+          eq(quizInstancePlayers.instanceId, params.instanceId),
+          isNotNull(quizInstancePlayers.attemptId),
+        ),
+      );
+
     const answerCounts = this.db
       .select({
         attemptId: quizAttemptAnswers.attemptId,
         answeredCount: sql<number>`COUNT(*)::int`.as('answered_count'),
       })
       .from(quizAttemptAnswers)
+      .where(inArray(quizAttemptAnswers.attemptId, instanceAttemptIds))
       .groupBy(quizAttemptAnswers.attemptId)
       .as('attempt_answer_counts');
 
@@ -573,8 +602,8 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
           rowRank: sql<number>`row_number() over (
             order by ${quizAttempts.scorePercent} desc nulls last,
                      ${quizAttempts.timeTakenMs} asc nulls last,
-                     ${quizInstances.instanceId} asc,
-                     ${quizInstancePlayers.joinedAt} asc
+                     ${quizInstancePlayers.joinedAt} asc,
+                     ${quizInstancePlayers.instancePlayerId} asc
           )::int`.as('row_rank'),
         })
         .from(quizInstancePlayers)
@@ -754,10 +783,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .innerJoin(users, eq(quizInstancePlayers.userId, users.userId))
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
       .where(
-        and(
-          eq(quizInstancePlayers.instanceId, instanceId),
-          eq(quizInstancePlayers.userId, userId),
-        ),
+        and(eq(quizInstancePlayers.instanceId, instanceId), eq(quizInstancePlayers.userId, userId)),
       )
       .limit(1);
 
@@ -799,16 +825,6 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       );
     }
 
-    const playerCounts = this.db
-      .select({
-        instanceId: quizInstancePlayers.instanceId,
-        joinedCount: sql<number>`COUNT(*)::int`.as('joined_count'),
-      })
-      .from(quizInstancePlayers)
-      .where(ne(quizInstancePlayers.status, 'disconnected'))
-      .groupBy(quizInstancePlayers.instanceId)
-      .as('player_counts');
-
     const rows = await this.db
       .select({
         instanceId: quizInstances.instanceId,
@@ -833,7 +849,12 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         quizCreatorId: QUIZ_COLUMNS.creatorId,
         hostUsername: users.username,
         hostDisplayName: userProfiles.displayName,
-        playerCount: sql<number>`COALESCE(${playerCounts.joinedCount}, 0)`,
+        playerCount: sql<number>`(
+          SELECT COUNT(*)::int
+          FROM quiz_instance_players qip
+          WHERE qip.instance_id = ${quizInstances.instanceId}
+            AND qip.status <> 'disconnected'
+        )`.as('player_count'),
       })
       .from(quizInstances)
       .innerJoin(
@@ -843,7 +864,6 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .innerJoin(quizzes, eq(QUIZ_VERSION_COLUMNS.quizId, QUIZ_COLUMNS.quizId))
       .innerJoin(users, eq(QUIZ_INSTANCE_COLUMNS.hostUserId, users.userId))
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
-      .leftJoin(playerCounts, eq(playerCounts.instanceId, quizInstances.instanceId))
       .where(conditions.length > 0 ? and(...conditions) : undefined)
       .orderBy(desc(quizInstances.createdAt), desc(quizInstances.instanceId))
       .limit(params.limit + 1);

@@ -17,8 +17,8 @@ export class RankCalculationError extends RankingDomainError {
   readonly code = 'RANKING_RANK_CALCULATION_ERROR';
   readonly context: Readonly<Record<string, unknown>>;
   constructor(period: string, reason: string, context?: Record<string, unknown>) {
-    super('Rank calculation failed');
-    this.context = { period, ...(context ?? {}) };
+    super(`Rank calculation failed: ${reason}`);
+    this.context = { period, reason, ...(context ?? {}) };
   }
 }
 
@@ -26,7 +26,7 @@ export class PeriodResetError extends RankingDomainError {
   readonly code = 'RANKING_PERIOD_RESET_ERROR';
   readonly context: Readonly<Record<string, unknown>>;
   constructor(period: string, reason: string, context?: Record<string, unknown>) {
-    super('Period reset failed');
-    this.context = { period, ...(context ?? {}) };
+    super(`Period reset failed: ${reason}`);
+    this.context = { period, reason, ...(context ?? {}) };
   }
 }

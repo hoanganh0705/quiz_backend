@@ -12,7 +12,6 @@ export const SOCIAL_THROTTLE_VALUES = {
   getSentRequests: { limit: 60, ttl: 60_000 },
   getBlockedUsers: { limit: 60, ttl: 60_000 },
   getRelationshipStatus: { limit: 60, ttl: 60_000 },
-  getSocialCounts: { limit: 60, ttl: 60_000 },
   getMutualFriends: { limit: 60, ttl: 60_000 },
   getFriendsOfUser: { limit: 60, ttl: 60_000 },
 } as const;

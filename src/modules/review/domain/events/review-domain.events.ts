@@ -39,3 +39,20 @@ export class ReviewDeletedEvent implements ReviewDomainEvent {
     return 'review.deleted';
   }
 }
+
+export interface ReviewHelpfulChangedPayload {
+  quizId: string;
+  reviewId: string;
+  delta: 1 | -1;
+}
+
+export class ReviewHelpfulChangedEvent implements ReviewDomainEvent {
+  readonly occurredAt: string;
+  constructor(public readonly payload: ReviewHelpfulChangedPayload) {
+    this.occurredAt = new Date().toISOString();
+  }
+
+  get eventType(): 'review.helpful_changed' {
+    return 'review.helpful_changed';
+  }
+}

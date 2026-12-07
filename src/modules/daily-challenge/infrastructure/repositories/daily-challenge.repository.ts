@@ -12,11 +12,8 @@ import {
 } from '@/core/database/schema';
 import type {
   DailyChallengeAttemptRow,
-  DailyChallengeCategoryBreakdownRow,
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
-  DailyChallengeLeaderboardEntry,
-  DailyChallengePeriod,
   DailyChallengeRepositoryPort,
   DailyChallengeRow,
   DailyChallengeTx,
@@ -37,12 +34,6 @@ const DAILY_CHALLENGE_BASE_PROJECTION = {
   difficulty: quizVersions.difficulty,
   totalQuestions: dailyChallenge.totalQuestions,
   categoryName: categories.name,
-};
-
-const PERIOD_DAYS: Readonly<Record<DailyChallengePeriod, number>> = {
-  daily: 1,
-  weekly: 7,
-  monthly: 30,
 };
 
 @Injectable()
@@ -117,18 +108,14 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
         quizId: dailyChallenge.quizId,
         quizTitle: quizzes.title,
         quizSlug: quizzes.slug,
-        difficulty: sql<'easy' | 'medium' | 'hard' | null>`(
- SELECT qv.difficulty
- FROM quiz_versions qv
- WHERE qv.quiz_version_id = ${dailyChallenge.quizVersionId}
- LIMIT 1
- )`,
+        difficulty: quizVersions.difficulty,
         scorePercent: dailyChallengeAttempt.scorePercent,
         completedAt: dailyChallengeAttempt.completedAt,
       })
       .from(dailyChallengeAttempt)
       .innerJoin(dailyChallenge, eq(dailyChallengeAttempt.challengeId, dailyChallenge.challengeId))
       .innerJoin(quizzes, eq(dailyChallenge.quizId, quizzes.quizId))
+      .innerJoin(quizVersions, eq(dailyChallenge.quizVersionId, quizVersions.quizVersionId))
       .where(and(...filters))
       .orderBy(desc(dailyChallenge.challengeDate), desc(dailyChallenge.challengeId))
       .limit(params.limit + 1);
@@ -136,93 +123,6 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
     const hasNextPage = rows.length > params.limit;
     const items = (hasNextPage ? rows.slice(0, params.limit) : rows) as DailyChallengeHistoryItem[];
     return { items, hasNextPage };
-  }
-
-  async getLeaderboard(params: {
-    period: DailyChallengePeriod;
-    limit: number;
-  }): Promise<DailyChallengeLeaderboardEntry[]> {
-    const windowStart = sql<string>`date_trunc('day', NOW() - make_interval(days => ${PERIOD_DAYS[params.period]}))`;
-
-    const rows = await this.db.execute(sql<{
-      user_id: string;
-      username: string;
-      display_name: string | null;
-      avatar_url: string | null;
-      score_percent: string;
-    }>`
- WITH windowed AS (
- SELECT
- a.user_id,
- a.score_percent,
- a.completed_at,
- ROW_NUMBER() OVER (
- PARTITION BY a.user_id
- ORDER BY a.score_percent DESC, a.completed_at ASC
- ) AS rn
- FROM daily_challenge_attempt a
- INNER JOIN daily_challenge c ON c.challenge_id = a.challenge_id
- WHERE a.completed_at IS NOT NULL
- AND a.score_percent IS NOT NULL
- AND c.created_at >= ${windowStart}
- )
- SELECT
- w.user_id,
- u.username,
- up.display_name,
- up.avatar_url,
- w.score_percent::text
- FROM windowed w
- INNER JOIN users u ON u.user_id = w.user_id
- LEFT JOIN user_profiles up ON up.user_id = u.user_id
- WHERE w.rn = 1
- ORDER BY w.score_percent DESC, w.completed_at ASC
- LIMIT ${params.limit}
- `);
-
-    type Row = {
-      user_id: string;
-      username: string;
-      display_name: string | null;
-      avatar_url: string | null;
-      score_percent: string;
-    };
-    const rawRows = (rows as unknown as { rows?: Row[] }).rows ?? [];
-    return rawRows.map((r) => ({
-      userId: r.user_id,
-      username: r.username,
-      displayName: r.display_name ?? null,
-      avatarUrl: r.avatar_url ?? null,
-      scorePercent: Number(r.score_percent),
-    }));
-  }
-
-  async getUserRank(params: {
-    userId: string;
-    period: DailyChallengePeriod;
-  }): Promise<number | null> {
-    const windowStart = sql<string>`date_trunc('day', NOW() - make_interval(days => ${PERIOD_DAYS[params.period]}))`;
-
-    const [row] = await this.db.execute(sql<{ rank: number | null }>`
- WITH windowed AS (
- SELECT
- a.user_id,
- a.score_percent,
- a.completed_at,
- ROW_NUMBER() OVER (
- ORDER BY a.score_percent DESC, a.completed_at ASC
- ) AS rank
- FROM daily_challenge_attempt a
- INNER JOIN daily_challenge c ON c.challenge_id = a.challenge_id
- WHERE a.completed_at IS NOT NULL
- AND a.score_percent IS NOT NULL
- AND c.created_at >= ${windowStart}
- )
- SELECT rank::int AS rank FROM windowed WHERE user_id = ${params.userId} LIMIT 1
- `);
-
-    const result = (row as unknown as { rank: number | null } | undefined) ?? null;
-    return result?.rank ?? null;
   }
 
   async insertDailyChallenge(params: {
@@ -252,41 +152,6 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
     return { challengeId: row?.challengeId ?? '' };
   }
 
-  async getCategoryBreakdown(userId: string): Promise<DailyChallengeCategoryBreakdownRow[]> {
-    const rows = await this.db
-      .select({
-        categoryId: categories.categoryId,
-        categoryName: categories.name,
-        categorySlug: categories.slug,
-        attemptCount: sql<number>`COUNT(*)::int`,
-        averageScorePercent: sql<string>`AVG(${dailyChallengeAttempt.scorePercent})`,
-      })
-      .from(dailyChallengeAttempt)
-      .innerJoin(dailyChallenge, eq(dailyChallengeAttempt.challengeId, dailyChallenge.challengeId))
-      .innerJoin(quizzes, eq(dailyChallenge.quizId, quizzes.quizId))
-      .innerJoin(categories, eq(quizzes.categoryId, categories.categoryId))
-      .where(
-        and(
-          eq(dailyChallengeAttempt.userId, userId),
-          sql`${dailyChallengeAttempt.completedAt} IS NOT NULL`,
-          sql`${dailyChallengeAttempt.scorePercent} IS NOT NULL`,
-          notDeleted(quizzes.deletedAt),
-          notDeleted(categories.deletedAt),
-        ),
-      )
-      .groupBy(categories.categoryId, categories.name, categories.slug)
-      .orderBy(desc(sql`COUNT(*)`), desc(sql`AVG(${dailyChallengeAttempt.scorePercent})`))
-      .limit(50);
-
-    return rows.map((row) => ({
-      categoryId: row.categoryId,
-      categoryName: row.categoryName,
-      categorySlug: row.categorySlug,
-      attemptCount: row.attemptCount,
-      averageScorePercent: Number(row.averageScorePercent ?? 0),
-    }));
-  }
-
   async getCompletedChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]> {
     const rows = await this.db
       .selectDistinct({
@@ -301,9 +166,66 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
           sql`${dailyChallenge.challengeDate} <= ${maxDate}`,
         ),
       )
-      .orderBy(desc(dailyChallenge.challengeDate));
+      .orderBy(desc(dailyChallenge.challengeDate))
+      .limit(366);
 
     return rows.map((row) => row.challengeDate);
+  }
+
+  async pickFeaturedQuizForRotation(): Promise<{
+    quizId: string;
+    quizVersionId: string;
+    difficulty: 'easy' | 'medium' | 'hard';
+    questionCount: number;
+    rewardXp: number;
+  } | null> {
+    const rows = await this.db.execute(sql<{
+      quiz_id: string;
+      quiz_version_id: string;
+      difficulty: 'easy' | 'medium' | 'hard';
+      question_count: number;
+      reward_xp: number;
+    }>`
+      SELECT
+        q.quiz_id,
+        qv.quiz_version_id,
+        qv.difficulty,
+        (SELECT COUNT(*)::int FROM quiz_questions WHERE quiz_version_id = qv.quiz_version_id) AS question_count,
+        qv.reward_xp
+      FROM quizzes q
+      INNER JOIN quiz_versions qv ON qv.quiz_id = q.quiz_id AND qv.status = 'published'
+      LEFT JOIN (
+        SELECT quiz_id, MAX(challenge_date) AS last_used_date
+        FROM daily_challenge
+        GROUP BY quiz_id
+      ) used ON used.quiz_id = q.quiz_id
+      WHERE q.is_hidden = false
+        AND q.deleted_at IS NULL
+      ORDER BY
+        used.last_used_date ASC NULLS FIRST,
+        q.is_featured DESC,
+        qv.published_at DESC NULLS LAST,
+        q.created_at DESC
+      LIMIT 1
+    `);
+
+    type Row = {
+      quiz_id: string;
+      quiz_version_id: string;
+      difficulty: 'easy' | 'medium' | 'hard';
+      question_count: number;
+      reward_xp: number;
+    };
+    const list = (rows as unknown as { rows?: Row[] }).rows ?? [];
+    const row = list[0];
+    if (!row) return null;
+    return {
+      quizId: row.quiz_id,
+      quizVersionId: row.quiz_version_id,
+      difficulty: row.difficulty,
+      questionCount: row.question_count,
+      rewardXp: row.reward_xp,
+    };
   }
 
   async runInTransaction<T>(
@@ -333,6 +255,11 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
           challengeId: string;
           userId: string;
         }): Promise<DailyChallengeAttemptRow | null> => {
+          // Serialize concurrent submissions for the same (user, challenge),
+          // including when no attempt row exists yet (questionIndex === 0).
+          const lockKey = `daily_challenge_attempt:${params.challengeId}:${params.userId}`;
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`);
+
           const [row] = await tx
             .select()
             .from(dailyChallengeAttempt)

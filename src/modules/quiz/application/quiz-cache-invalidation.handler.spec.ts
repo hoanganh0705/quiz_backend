@@ -17,6 +17,7 @@ import {
   QuizCreatedEvent,
   QuizUpdatedEvent,
   QuizDeletedEvent,
+  QuizVersionPublishedEvent,
 } from '../domain/events/quiz-domain.events';
 
 type Handler = (event: unknown) => void;
@@ -74,6 +75,10 @@ describe('QuizCacheInvalidationHandler', () => {
   let cache: {
     invalidateList: jest.Mock;
     invalidateStats: jest.Mock;
+    invalidateFeatured: jest.Mock;
+    invalidateTrending: jest.Mock;
+    invalidatePopular: jest.Mock;
+    invalidateAggregate: jest.Mock;
   };
   let metrics: MetricsRegistry;
   let logger: PinoLogger;
@@ -84,6 +89,10 @@ describe('QuizCacheInvalidationHandler', () => {
     cache = {
       invalidateList: jest.fn().mockResolvedValue(undefined),
       invalidateStats: jest.fn().mockResolvedValue(undefined),
+      invalidateFeatured: jest.fn().mockResolvedValue(undefined),
+      invalidateTrending: jest.fn().mockResolvedValue(undefined),
+      invalidatePopular: jest.fn().mockResolvedValue(undefined),
+      invalidateAggregate: jest.fn().mockResolvedValue(undefined),
     };
     metrics = makeMetrics();
     logger = makeLogger();
@@ -124,6 +133,22 @@ describe('QuizCacheInvalidationHandler', () => {
     bus.emit(event);
     expect(cache.invalidateList).toHaveBeenCalledTimes(1);
     expect(cache.invalidateStats).toHaveBeenCalledWith('q1');
+  });
+
+  it('invalidates featured, trending, popular and aggregate caches on mutation (Q-11)', () => {
+    handler.onModuleInit();
+    bus.emit(new QuizUpdatedEvent('q1', 'updater-1', '2026-01-01T00:00:00.000Z'));
+    expect(cache.invalidateFeatured).toHaveBeenCalledTimes(1);
+    expect(cache.invalidateTrending).toHaveBeenCalledTimes(1);
+    expect(cache.invalidatePopular).toHaveBeenCalledTimes(1);
+    expect(cache.invalidateAggregate).toHaveBeenCalledWith('q1');
+  });
+
+  it('invalidates caches on QuizVersionPublishedEvent (Q-11)', () => {
+    handler.onModuleInit();
+    bus.emit(new QuizVersionPublishedEvent('v1', 'q1', 'user-1', 2, '2026-01-01T00:00:00.000Z'));
+    expect(cache.invalidateList).toHaveBeenCalledTimes(1);
+    expect(cache.invalidateAggregate).toHaveBeenCalledWith('q1');
   });
 
   it('also accepts the legacy plain-object event shape (kind + quizId)', () => {

@@ -173,6 +173,7 @@ export class InstanceDomainEventBus
     this.logger.debug({
       event: 'instance_event_emitted',
       eventType: 'instance.countdown_completed',
+      instanceId: event.instanceId,
       startedAt: event.startedAt,
     });
     this.dispatch(event);

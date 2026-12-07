@@ -130,6 +130,11 @@ export interface RankingRepositoryPort {
     params: { userId: string; amount: number; now: Date },
   ): Promise<UserRankingRow>;
 
+  claimXpIdempotencyInTx(
+    tx: unknown,
+    params: { key: string; userId: string; expiresAt: Date },
+  ): Promise<boolean>;
+
   markDirty(userIds: string[]): Promise<void>;
 
   /**
@@ -254,11 +259,23 @@ export interface RankingRepositoryPort {
     recordedAt?: Date;
   }): Promise<RankHistoryRow>;
 
+  createRankHistoryBatch(
+    entries: ReadonlyArray<{
+      userId: string;
+      period: RankingPeriod;
+      snapshotDate: Date;
+      rank: number;
+      xp: number;
+      recordedAt?: Date;
+    }>,
+  ): Promise<number>;
+
   getUserRankingHistory(params: {
     userId: string;
     period: RankingPeriod;
     from?: Date;
     to?: Date;
+    limit?: number;
   }): Promise<RankHistoryRow[]>;
 
   getLatestRankSnapshots(params: {
@@ -358,7 +375,14 @@ export interface RankingRepositoryPort {
    */
   processXpEventsBatch(params: {
     events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
-  }): Promise<void>;
+  }): Promise<UserRankingRow[]>;
+
+  processXpEventsBatchInTx(
+    tx: unknown,
+    params: {
+      events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
+    },
+  ): Promise<UserRankingRow[]>;
 
   // Count how many users have strictly more XP (used for single-user rank lookup)
   countRankAbove(xp: number, period: RankingPeriod): Promise<number>;

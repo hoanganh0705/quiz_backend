@@ -1,15 +1,21 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import {
-  ATTEMPT_DOMAIN_EVENT_BUS,
-  type AttemptDomainEventBusPort,
-} from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
-import type { AttemptCompletedEvent } from '@/modules/attempt/domain/events/attempt-domain.events';
-import {
-  COIN_INGESTION_PORT,
-  type CoinIngestionPort,
-} from '../../domain/ports/coin-ingestion.port';
+  ReferencedEntityInvalidError,
+  ReferencedEntityNotFoundError,
+} from '@/common/database/references.types';
+
+import { ATTEMPT_DOMAIN_EVENT_BUS } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
+
 import { COIN_REWARDS } from '../../coin.constants';
+import { CoinEventValidationError } from '../../domain/errors/coin-spend.errors';
+import { COIN_INGESTION_PORT } from '../../domain/ports/coin-ingestion.port';
+
+import type { AttemptDomainEventBusPort } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
+import type { AttemptCompletedEvent } from '@/modules/attempt/domain/events/attempt-domain.events';
+import type { CoinIngestionPort } from '../../domain/ports/coin-ingestion.port';
 
 @Injectable()
 export class AttemptCoinListenerAdapter implements OnModuleInit, OnModuleDestroy {
@@ -76,6 +82,9 @@ export class AttemptCoinListenerAdapter implements OnModuleInit, OnModuleDestroy
         attemptId: event.attemptId,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (!isPermanentCoinListenerError(error)) {
+        throw error;
+      }
     }
   }
 
@@ -91,4 +100,12 @@ export class AttemptCoinListenerAdapter implements OnModuleInit, OnModuleDestroy
       (event as { eventType: unknown }).eventType === 'attempt.completed'
     );
   }
+}
+
+function isPermanentCoinListenerError(error: unknown): boolean {
+  return (
+    error instanceof CoinEventValidationError ||
+    error instanceof ReferencedEntityNotFoundError ||
+    error instanceof ReferencedEntityInvalidError
+  );
 }

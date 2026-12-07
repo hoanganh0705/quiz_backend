@@ -1,12 +1,14 @@
 import { hasPermission, Permission } from '@/common/authorization/permissions';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import type { QuizVersionStatus } from '../../types/quiz.types';
-import { QuizForbiddenError, QuizValidationError } from '../errors';
+
 import {
-  canManageOwnOrAny,
   canEditQuizVersion,
+  canManageOwnOrAny,
   canPublishQuizVersion,
 } from '../../authz/quiz-authorization.helper';
+import { QuizForbiddenError, QuizValidationError, QuizVersionImmutableError } from '../errors';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { QuizVersionStatus } from '../../types/quiz.types';
 
 /**
  * Result of a version status transition check.
@@ -63,19 +65,28 @@ export const QuizVersionPolicy = {
     isOwner: boolean,
     user: JwtPayload,
   ): EditTransitionResult {
-    const canEdit = canEditQuizVersion({
-      status,
-      isOwner,
-      canEditAny: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_ANY),
-      canEditOwn: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_OWN),
-    });
+    const canEditAny = hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_ANY);
+    const canEditOwn = hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_OWN);
 
-    if (canEdit) {
+    if (
+      canEditQuizVersion({
+        status,
+        isOwner,
+        canEditAny,
+        canEditOwn,
+      })
+    ) {
       return 'edit';
     }
 
-    // If the version is published, the user can create a draft-from-published transition
-    if (status === 'published') {
+    const hasEditPermission = canManageOwnOrAny({
+      isOwner,
+      canManageAny: canEditAny,
+      canManageOwn: canEditOwn,
+    });
+
+    // Only authorized editors may fork a draft from a published version.
+    if (status === 'published' && hasEditPermission) {
       return 'draft-from-published';
     }
 
@@ -130,11 +141,22 @@ export const QuizVersionPolicy = {
   },
 
   /**
-   * Asserts the user can add questions to a quiz version.
-   * Same rules as edit: version must be a draft and user must have edit permission.
-   * Throws appropriate errors if assertion fails.
+   * Asserts the user can mutate questions in a quiz version.
+   * Version must be a draft (published/archived versions are immutable) and user must have edit permission.
    */
   assertCanAddQuestions(status: QuizVersionStatus, isOwner: boolean, user: JwtPayload): void {
-    QuizVersionPolicy.assertCanEdit(status, isOwner, user);
+    const hasEditPermission = canManageOwnOrAny({
+      isOwner,
+      canManageAny: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_ANY),
+      canManageOwn: hasPermission(user.role, Permission.QUIZ_VERSION_EDIT_OWN),
+    });
+
+    if (!hasEditPermission) {
+      throw new QuizForbiddenError('You do not have permission to edit this quiz version');
+    }
+
+    if (status !== 'draft') {
+      throw new QuizVersionImmutableError('Questions can only be modified on draft quiz versions');
+    }
   },
 };

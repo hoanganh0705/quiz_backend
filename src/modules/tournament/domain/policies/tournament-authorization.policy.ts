@@ -8,7 +8,7 @@ export type TournamentActor = {
 export type TournamentOwnershipTarget = {
   tournamentId: string;
   ownerUserId: string;
-  status: 'upcoming' | 'registration' | 'ongoing' | 'finished' | 'cancelled';
+  status: 'registration' | 'ongoing' | 'finished' | 'cancelled';
   deletedAt: string | null;
 };
 

@@ -9,6 +9,10 @@ import type {
   UsernameSuggestion,
 } from '../../domain/ports/user-search.port';
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
 @Injectable()
 export class UserSearchAdapter implements UserSearchPort {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
@@ -18,10 +22,11 @@ export class UserSearchAdapter implements UserSearchPort {
     limit: number,
     excludeUserId?: string,
   ): Promise<UserSearchResult[]> {
-    if (!query || query.trim().length < 1) {
+    const trimmed = query?.trim() ?? '';
+    if (trimmed.length < 1) {
       return [];
     }
-    const searchPattern = `%${query}%`;
+    const searchPattern = `%${escapeLikePattern(trimmed)}%`;
 
     const baseConditions = [
       isNull(users.deletedAt),
@@ -49,11 +54,12 @@ export class UserSearchAdapter implements UserSearchPort {
   }
 
   async searchUsernameSuggestions(query: string, limit: number): Promise<UsernameSuggestion[]> {
-    if (!query || query.trim().length < 1) {
+    const trimmed = query?.trim() ?? '';
+    if (trimmed.length < 1) {
       return [];
     }
 
-    const searchPattern = `${query}%`;
+    const searchPattern = `${escapeLikePattern(trimmed)}%`;
 
     const rows = await this.db
       .select({

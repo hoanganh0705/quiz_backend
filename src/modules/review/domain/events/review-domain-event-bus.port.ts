@@ -6,7 +6,11 @@
  * (e.g. Quiz module) to subscribe.
  */
 
-import type { ReviewSubmittedEvent, ReviewDeletedEvent } from './review-domain.events';
+import type {
+  ReviewDeletedEvent,
+  ReviewHelpfulChangedEvent,
+  ReviewSubmittedEvent,
+} from './review-domain.events';
 
 export const REVIEW_DOMAIN_EVENT_BUS = Symbol('REVIEW_DOMAIN_EVENT_BUS');
 
@@ -38,4 +42,5 @@ export interface ReviewDomainEventBusPort {
 /**
  * Union type of all events that can be published.
  */
-export type PublishedReviewDomainEvent = ReviewSubmittedEvent | ReviewDeletedEvent;
+export type PublishedReviewDomainEvent =
+  ReviewSubmittedEvent | ReviewDeletedEvent | ReviewHelpfulChangedEvent;

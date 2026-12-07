@@ -1,4 +1,4 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
@@ -28,8 +28,10 @@ const BATCH_SIZE = 100;
 const LOCK_TTL_MS = 60 * 1000;
 const PARALLELISM = 10;
 
+const NOTIFICATION_AGGREGATE_TYPE = 'notification';
+
 @Injectable()
-export class NotificationOutboxAdapter {
+export class NotificationOutboxAdapter implements OnModuleDestroy {
   private isShuttingDown = false;
 
   constructor(
@@ -127,6 +129,7 @@ export class NotificationOutboxAdapter {
       .from(outboxEvents)
       .where(
         and(
+          eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
           isNull(outboxEvents.processedAt),
           isNull(outboxEvents.failedAt),
           sql`next_attempt_at <= NOW()`,
@@ -244,12 +247,24 @@ export class NotificationOutboxAdapter {
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(outboxEvents)
-        .where(and(isNull(outboxEvents.processedAt), isNull(outboxEvents.failedAt))),
+        .where(
+          and(
+            eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
+            isNull(outboxEvents.processedAt),
+            isNull(outboxEvents.failedAt),
+          ),
+        ),
 
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(outboxEvents)
-        .where(and(isNull(outboxEvents.processedAt), sql`failed_at IS NOT NULL`)),
+        .where(
+          and(
+            eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
+            isNull(outboxEvents.processedAt),
+            sql`failed_at IS NOT NULL`,
+          ),
+        ),
     ]);
 
     await this.processBatch();
@@ -258,12 +273,24 @@ export class NotificationOutboxAdapter {
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(outboxEvents)
-        .where(and(isNull(outboxEvents.processedAt), isNull(outboxEvents.failedAt))),
+        .where(
+          and(
+            eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
+            isNull(outboxEvents.processedAt),
+            isNull(outboxEvents.failedAt),
+          ),
+        ),
 
       this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(outboxEvents)
-        .where(and(isNull(outboxEvents.processedAt), sql`failed_at IS NOT NULL`)),
+        .where(
+          and(
+            eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
+            isNull(outboxEvents.processedAt),
+            sql`failed_at IS NOT NULL`,
+          ),
+        ),
     ]);
 
     const processed = Number(beforeCounts?.count ?? 0) - Number(afterCounts?.count ?? 0);
@@ -292,6 +319,7 @@ export class NotificationOutboxAdapter {
       .from(outboxEvents)
       .where(
         and(
+          eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
           isNull(outboxEvents.processedAt),
           isNotNull(outboxEvents.failedAt),
           isNotNull(outboxEvents.dlqReason),
@@ -317,6 +345,7 @@ export class NotificationOutboxAdapter {
       .from(outboxEvents)
       .where(
         and(
+          eq(outboxEvents.aggregateType, NOTIFICATION_AGGREGATE_TYPE),
           isNull(outboxEvents.processedAt),
           isNotNull(outboxEvents.failedAt),
           isNotNull(outboxEvents.dlqReason),

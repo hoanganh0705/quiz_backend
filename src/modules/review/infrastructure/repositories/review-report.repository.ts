@@ -160,20 +160,21 @@ export class ReviewReportRepository implements ReviewReportRepositoryPort {
         updatedAt: reviewReports.updatedAt,
       })
       .from(reviewReports)
-      .innerJoin(
-        quizReviews,
-        and(eq(reviewReports.reviewId, quizReviews.reviewId), notDeleted(quizReviews.deletedAt)),
-      )
-      .innerJoin(
-        quizzes,
-        and(eq(quizReviews.quizId, quizzes.quizId), notDeleted(quizzes.deletedAt)),
-      )
-      .innerJoin(users, and(eq(quizReviews.userId, users.userId), notDeleted(users.deletedAt)))
+      .leftJoin(quizReviews, eq(reviewReports.reviewId, quizReviews.reviewId))
+      .leftJoin(quizzes, and(eq(quizReviews.quizId, quizzes.quizId), notDeleted(quizzes.deletedAt)))
+      .leftJoin(users, and(eq(quizReviews.userId, users.userId), notDeleted(users.deletedAt)))
       .where(whereClauses.length > 0 ? and(...whereClauses) : undefined)
       .orderBy(desc(reviewReports.createdAt), desc(reviewReports.reportId))
       .limit(params.limit + 1);
 
-    return rows;
+    return rows.map((row) => ({
+      ...row,
+      quizId: row.quizId ?? '',
+      quizTitle: row.quizTitle ?? '',
+      reviewerUsername: row.reviewerUsername ?? '',
+      reportedUserId: row.reportedUserId ?? '',
+      rating: row.rating ?? 0,
+    }));
   }
 
   async updateReportStatus(params: {

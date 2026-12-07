@@ -1,30 +1,36 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { sql } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { AuditLogService } from '@/common/audit/audit-log.service';
 import { getCorrelationId } from '@/common/interceptors/correlation-id';
-import { PAYMENT_OUTBOX_EVENT_TYPES } from '../payment.constants';
+
+import { COIN_REPOSITORY_PORT } from '@/modules/coins/domain/ports/coin-repository.port';
+
 import {
+  PaymentConcurrentModificationError,
   PaymentOrderNotFoundError,
   PaymentRefundNotAllowedError,
   PaymentRefundNotFoundError,
   PaymentRefundSelfNotAllowedError,
 } from '../domain/errors/payment-domain.errors';
-import {
-  PAYMENT_REPOSITORY_PORT,
-  type PaymentRepositoryPort,
-} from '../domain/ports/payment-repository.port';
+import { PAYMENT_REPOSITORY_PORT } from '../domain/ports/payment-repository.port';
+import { resolveTotalCoinsFromGrantConfig } from '../domain/services/grant-config.util';
 import { PaymentMetricsService } from '../domain/services/payment-metrics.service';
 import { computeRefundClawback } from '../domain/services/refund-clawback.policy';
 import { assertOrderTransition } from '../domain/state-machine/order-state-machine';
 import { assertRefundTransition } from '../domain/state-machine/refund-state-machine';
+import { PaymentFulfillmentRegistry } from '../infrastructure/fulfillment/payment-fulfillment.registry';
+import { PAYMENT_OUTBOX_EVENT_TYPES } from '../payment.constants';
+
+import type { CoinRepositoryPort } from '@/modules/coins/domain/ports/coin-repository.port';
+import type { PaymentRepositoryPort, PaymentTx } from '../domain/ports/payment-repository.port';
 import type {
   PaymentOrderRow,
   PaymentRefundMethod,
   PaymentRefundRow,
 } from '../domain/types/payment.types';
-import { resolveTotalCoinsFromGrantConfig } from '../infrastructure/fulfillment/coin-pack-fulfillment.adapter';
-import { PaymentFulfillmentRegistry } from '../infrastructure/fulfillment/payment-fulfillment.registry';
 
 const REFUNDABLE_ORDER_STATUSES = new Set([
   'fulfilled',
@@ -43,6 +49,9 @@ export class PaymentRefundService {
     private readonly auditLog: AuditLogService,
     @InjectPinoLogger(PaymentRefundService.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    @Inject(COIN_REPOSITORY_PORT)
+    private readonly coinRepository?: CoinRepositoryPort,
   ) {}
 
   async initiateRefund(params: {
@@ -95,13 +104,7 @@ export class PaymentRefundService {
         ? resolveTotalCoinsFromGrantConfig(order.productSnapshot.grantConfig)
         : 0;
 
-      const walletResult = (await tx.execute(sql<{ balance: number | string }>`
-        SELECT balance
-        FROM user_wallets
-        WHERE user_id = ${order.userId}::uuid
-        FOR UPDATE
-      `)) as { rows: Array<{ balance: number | string }> };
-      const currentWalletBalance = Number(walletResult.rows[0]?.balance ?? 0);
+      const currentWalletBalance = await this.lockAndReadWalletBalanceInTx(tx, order.userId);
 
       const clawbackPlan = computeRefundClawback({
         orderAmountMinor: order.amountMinor,
@@ -186,6 +189,9 @@ export class PaymentRefundService {
     const nowIso = new Date().toISOString();
     const correlationId = getCorrelationId() ?? null;
 
+    let selfRefusedSubjectUserId: string | null = null;
+    let selfRefusedOrderId: string | null = null;
+
     const result = await this.repository.runInTransaction(async (tx) => {
       const refund = await this.repository.findRefundByIdInTx(tx, params.refundId);
       if (!refund) {
@@ -198,8 +204,9 @@ export class PaymentRefundService {
       }
 
       if (order.userId === params.adminUserId) {
-        this.metrics.recordRefund('refused_self');
-        throw new PaymentRefundSelfNotAllowedError(params.adminUserId);
+        selfRefusedSubjectUserId = order.userId;
+        selfRefusedOrderId = order.orderId;
+        return null;
       }
 
       assertRefundTransition(refund.status, 'completed');
@@ -213,7 +220,7 @@ export class PaymentRefundService {
       });
 
       if (!completedRefund) {
-        throw new PaymentRefundNotFoundError(params.refundId);
+        throw new PaymentConcurrentModificationError('refund', params.refundId);
       }
 
       const nextRefundedMinor = order.refundedAmountMinor + completedRefund.amountMinor;
@@ -230,7 +237,7 @@ export class PaymentRefundService {
       });
 
       if (!updatedOrder) {
-        throw new PaymentOrderNotFoundError(order.orderId);
+        throw new PaymentConcurrentModificationError('order', order.orderId);
       }
 
       await this.repository.enqueueOutboxEventInTx(tx, {
@@ -268,8 +275,102 @@ export class PaymentRefundService {
       return { refund: completedRefund, order: updatedOrder };
     });
 
+    if (result === null) {
+      this.metrics.recordRefund('refused_self');
+      await this.auditLog.record({
+        domain: 'payment',
+        action: 'payment.refund.self_refused',
+        eventType: 'payment_refund_self_refused',
+        actorId: params.adminUserId,
+        subjectUserId: selfRefusedSubjectUserId ?? params.adminUserId,
+        ipAddress: params.ipAddress ?? null,
+        metadata: {
+          orderId: selfRefusedOrderId,
+          refundId: params.refundId,
+          operation: 'complete_refund',
+        },
+      });
+      throw new PaymentRefundSelfNotAllowedError(params.adminUserId);
+    }
+
     this.metrics.recordRefund('completed');
     return result;
+  }
+
+  async cancelRefund(params: {
+    refundId: string;
+    reason: string;
+    adminUserId: string;
+    ipAddress?: string | null;
+  }): Promise<PaymentRefundRow> {
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    return this.repository.runInTransaction(async (tx) => {
+      const refund = await this.repository.findRefundByIdInTx(tx, params.refundId);
+      if (!refund) {
+        throw new PaymentRefundNotFoundError(params.refundId);
+      }
+
+      const order = await this.repository.lockOrderInTx(tx, refund.orderId);
+      if (!order) {
+        throw new PaymentOrderNotFoundError(refund.orderId);
+      }
+
+      if (order.userId === params.adminUserId) {
+        this.metrics.recordRefund('refused_self');
+        throw new PaymentRefundSelfNotAllowedError(params.adminUserId);
+      }
+
+      assertRefundTransition(refund.status, 'cancelled');
+      const cancelledRefund = await this.repository.updateRefundInTx(tx, {
+        refundId: refund.refundId,
+        expectedStatus: refund.status,
+        nextStatus: 'cancelled',
+        completedByUserId: params.adminUserId,
+        completedAt: nowIso,
+      });
+
+      if (!cancelledRefund) {
+        throw new PaymentConcurrentModificationError('refund', params.refundId);
+      }
+
+      if (refund.clawbackCoins > 0 && this.coinRepository) {
+        await this.coinRepository.applyDeltaInTx(tx, {
+          userId: order.userId,
+          delta: refund.clawbackCoins,
+          expectedDelta: refund.clawbackCoins,
+          reason: 'REFUND',
+          referenceType: 'payment_order',
+          referenceId: order.orderId,
+          idempotencyKey: `payment:refund_cancel:${refund.refundId}`,
+          now,
+          metadata: {
+            orderId: order.orderId,
+            refundId: refund.refundId,
+            cancelReason: params.reason.trim(),
+            adminUserId: params.adminUserId,
+          },
+        });
+      }
+
+      await this.auditLog.recordWithExecutor(tx, {
+        domain: 'payment',
+        action: 'payment.refund.cancelled',
+        eventType: 'payment_refund_cancelled',
+        actorId: params.adminUserId,
+        subjectUserId: order.userId,
+        ipAddress: params.ipAddress ?? null,
+        metadata: {
+          orderId: order.orderId,
+          refundId: refund.refundId,
+          restoredCoins: refund.clawbackCoins,
+          reason: params.reason.trim(),
+        },
+      });
+
+      return cancelledRefund;
+    });
   }
 
   async retryFulfillment(params: {
@@ -281,10 +382,17 @@ export class PaymentRefundService {
     const nowIso = now.toISOString();
     const correlationId = getCorrelationId() ?? null;
 
-    return this.repository.runInTransaction(async (tx) => {
+    let selfRefusedSubjectUserId: string | null = null;
+
+    const fulfilled = await this.repository.runInTransaction(async (tx) => {
       const order = await this.repository.lockOrderInTx(tx, params.orderId);
       if (!order) {
         throw new PaymentOrderNotFoundError(params.orderId);
+      }
+
+      if (order.userId === params.adminUserId) {
+        selfRefusedSubjectUserId = order.userId;
+        return null;
       }
 
       if (order.status !== 'fulfillment_failed' && order.status !== 'requires_review') {
@@ -308,7 +416,7 @@ export class PaymentRefundService {
       });
 
       if (!fulfilledOrder) {
-        throw new PaymentOrderNotFoundError(order.orderId);
+        throw new PaymentConcurrentModificationError('order', order.orderId);
       }
 
       await this.repository.enqueueOutboxEventInTx(tx, {
@@ -350,5 +458,34 @@ export class PaymentRefundService {
 
       return fulfilledOrder;
     });
+
+    if (fulfilled === null) {
+      this.metrics.recordRefund('refused_self');
+      await this.auditLog.record({
+        domain: 'payment',
+        action: 'payment.fulfillment.self_refused',
+        eventType: 'payment_fulfillment_self_refused',
+        actorId: params.adminUserId,
+        subjectUserId: selfRefusedSubjectUserId ?? params.adminUserId,
+        ipAddress: params.ipAddress ?? null,
+        metadata: { orderId: params.orderId, operation: 'retry_fulfillment' },
+      });
+      throw new PaymentRefundSelfNotAllowedError(params.adminUserId);
+    }
+
+    return fulfilled;
+  }
+
+  private async lockAndReadWalletBalanceInTx(tx: PaymentTx, userId: string): Promise<number> {
+    if (this.coinRepository) {
+      return this.coinRepository.getWalletBalanceForUpdateInTx(tx, userId);
+    }
+    const walletResult = (await tx.execute(sql<{ balance: number | string }>`
+      SELECT balance
+      FROM user_wallets
+      WHERE user_id = ${userId}::uuid
+      FOR UPDATE
+    `)) as { rows: Array<{ balance: number | string }> };
+    return Number(walletResult.rows[0]?.balance ?? 0);
   }
 }

@@ -1,5 +1,7 @@
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Matches, Max, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
+
+const HH_MM_24H_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export class UpdatePreferencesDto {
   @ApiPropertyOptional({
@@ -103,6 +105,7 @@ export class UpdatePreferencesDto {
   })
   @IsOptional()
   @IsString()
+  @Matches(HH_MM_24H_REGEX, { message: 'quietHoursStart must be in HH:MM 24-hour format' })
   quietHoursStart?: string | null;
 
   @ApiPropertyOptional({
@@ -112,5 +115,6 @@ export class UpdatePreferencesDto {
   })
   @IsOptional()
   @IsString()
+  @Matches(HH_MM_24H_REGEX, { message: 'quietHoursEnd must be in HH:MM 24-hour format' })
   quietHoursEnd?: string | null;
 }

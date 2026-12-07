@@ -1,10 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { and, asc, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { categories, quizzes, quizStats, quizTags } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { quizzes, categories, quizStats } from '@/core/database/schema';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { CategoryRankingRepositoryPort } from '../../domain/ports/category-ranking-repository.port';
 import type { CategoryRow, RankedCategoryRow } from '../../domain/ports/category-repository.types';
 
@@ -33,27 +36,35 @@ export class CategoryRankingRepository implements CategoryRankingRepositoryPort 
         .limit(1),
     );
 
-    const sourceQuizIds = this.db
-      .$with('source_quiz_ids')
-      .as(
-        this.db
-          .selectDistinct({ quizId: quizzes.quizId })
-          .from(quizzes)
-          .innerJoin(sourceCategory, eq(quizzes.categoryId, sourceCategory.categoryId)),
-      );
+    const sourceTagIds = this.db.$with('source_tag_ids').as(
+      this.db
+        .selectDistinct({ tagId: quizTags.tagId })
+        .from(quizTags)
+        .innerJoin(quizzes, eq(quizzes.quizId, quizTags.quizId))
+        .innerJoin(sourceCategory, eq(quizzes.categoryId, sourceCategory.categoryId))
+        .where(
+          and(
+            notDeleted(quizzes.deletedAt),
+            eq(quizzes.isHidden, false),
+            isNotNull(quizzes.publishedVersionId),
+          ),
+        ),
+    );
 
     const rows = await this.db
-      .with(sourceCategory, sourceQuizIds)
+      .with(sourceCategory, sourceTagIds)
       .select(CATEGORY_COLUMNS)
       .from(categories)
       .innerJoin(quizzes, eq(quizzes.categoryId, categories.categoryId))
-      .innerJoin(sourceQuizIds, eq(sourceQuizIds.quizId, quizzes.quizId))
+      .innerJoin(quizTags, eq(quizTags.quizId, quizzes.quizId))
+      .innerJoin(sourceTagIds, eq(sourceTagIds.tagId, quizTags.tagId))
       .where(
         and(
           notDeleted(categories.deletedAt),
           ne(categories.slug, slug),
-          notDeleted((quizzes as { deletedAt: AnyPgColumn }).deletedAt),
-          eq((quizzes as { isHidden: AnyPgColumn }).isHidden, false),
+          notDeleted(quizzes.deletedAt),
+          eq(quizzes.isHidden, false),
+          isNotNull(quizzes.publishedVersionId),
         ),
       )
       .groupBy(
@@ -65,7 +76,12 @@ export class CategoryRankingRepository implements CategoryRankingRepositoryPort 
         categories.createdAt,
         categories.updatedAt,
       )
-      .orderBy(desc(sql<number>`COUNT(DISTINCT ${quizzes.quizId})`), asc(categories.name))
+      .orderBy(
+        desc(sql<number>`COUNT(DISTINCT ${quizTags.tagId})`),
+        desc(sql<number>`COUNT(DISTINCT ${quizzes.quizId})`),
+        asc(categories.name),
+        asc(categories.categoryId),
+      )
       .limit(limit);
 
     return rows;
@@ -103,11 +119,12 @@ export class CategoryRankingRepository implements CategoryRankingRepositoryPort 
         quizzes,
         and(
           eq(quizzes.categoryId, categories.categoryId),
-          notDeleted((quizzes as { deletedAt: AnyPgColumn }).deletedAt),
-          eq((quizzes as { isHidden: AnyPgColumn }).isHidden, false),
+          notDeleted(quizzes.deletedAt),
+          eq(quizzes.isHidden, false),
+          isNotNull(quizzes.publishedVersionId),
         ),
       )
-      .leftJoin(quizStats, eq(quizStats.quizId, (quizzes as { quizId: AnyPgColumn }).quizId))
+      .leftJoin(quizStats, eq(quizStats.quizId, quizzes.quizId))
       .where(notDeleted(categories.deletedAt))
       .groupBy(
         categories.categoryId,

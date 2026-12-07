@@ -28,13 +28,27 @@ interface Store {
 
 function makeStore(): Store {
   const store = new Map<string, string>();
+  const get = jest.fn(async (key: string) => store.get(key) ?? null);
+  const set = jest.fn(async (key: string, value: string, _ttlMs?: number) => {
+    store.set(key, value);
+  });
   const fallback = {
     del: jest.fn(async () => true),
     getDel: jest.fn(),
     acquireAdvisoryLock: jest.fn(),
     releaseAdvisoryLock: jest.fn(),
     getOrSet: jest.fn(),
-    getOrSetWithStampedeProtection: jest.fn(),
+    getOrSetWithStampedeProtection: jest.fn(
+      async <T>(key: string, ttlMs: number, fetcher: () => Promise<T>): Promise<T> => {
+        const cached = await get(key);
+        if (cached) {
+          return JSON.parse(cached) as T;
+        }
+        const value = await fetcher();
+        await set(key, JSON.stringify(value), ttlMs);
+        return value;
+      },
+    ),
     rpushJson: jest.fn(),
     lpopJson: jest.fn(),
     lrangeJson: jest.fn(),
@@ -49,10 +63,8 @@ function makeStore(): Store {
   };
   return {
     store,
-    get: jest.fn(async (key: string) => store.get(key) ?? null),
-    set: jest.fn(async (key: string, value: string) => {
-      store.set(key, value);
-    }),
+    get,
+    set,
     unlinkByPattern: jest.fn(async (pattern: string) => {
       const prefix = pattern.replace(/:[^:]*$/, '');
       const deleted = Array.from(store.keys()).filter((k) => k.startsWith(prefix));
@@ -72,9 +84,17 @@ const user: JwtPayload = {
 
 const analytics: BookmarkCollectionAnalytics = {
   collectionId: 'col-1',
-  totalBookmarks: 3,
-  uniqueQuizzes: 3,
-  lastBookmarkAt: '2026-01-01T00:00:00.000Z',
+  collectionName: 'Favorites',
+  summary: {
+    totalBookmarks: 3,
+    totalQuizzes: 3,
+    averageQuizRating: 4.5,
+    uniqueCategories: 2,
+    uniqueTags: 3,
+  },
+  topCategories: [],
+  topTags: [],
+  lastUpdated: '2026-01-01T00:00:00.000Z',
 };
 
 function makeService(opts: {
@@ -126,13 +146,16 @@ describe('BookmarkQueryService.getCollectionAnalytics — cache hit / miss / inv
 
   it('cache hit → returns cached value without hitting the repository', async () => {
     const store = makeStore();
-    const cached = JSON.stringify({ ...analytics, totalBookmarks: 99 });
+    const cached = JSON.stringify({
+      ...analytics,
+      summary: { ...analytics.summary, totalBookmarks: 99 },
+    });
     store.store.set('bookmark:collection:col-1:analytics:user:user-1', cached);
     const { service, bookmarkRepo } = makeService({ store });
 
     const result = await service.getCollectionAnalytics('col-1', user);
 
-    expect(result.totalBookmarks).toBe(99);
+    expect(result.summary.totalBookmarks).toBe(99);
     expect(bookmarkRepo.getCollectionAnalytics).not.toHaveBeenCalled();
   });
 
@@ -148,16 +171,18 @@ describe('BookmarkQueryService.getCollectionAnalytics — cache hit / miss / inv
       },
       emitBookmarkAdded: jest.fn(),
       emitBookmarkRemoved: jest.fn(),
+      emitCollectionUpdated: jest.fn(),
     };
     const store = makeStore();
     const { service, bookmarkRepo } = makeService({ store, bus });
     store.store.set(
       'bookmark:collection:col-1:analytics:user:user-1',
-      JSON.stringify({ ...analytics, totalBookmarks: 1 }),
+      JSON.stringify({ ...analytics, summary: { ...analytics.summary, totalBookmarks: 1 } }),
     );
-    bookmarkRepo.getCollectionAnalytics = jest
-      .fn()
-      .mockResolvedValueOnce({ ...analytics, totalBookmarks: 7 });
+    bookmarkRepo.getCollectionAnalytics = jest.fn().mockResolvedValueOnce({
+      ...analytics,
+      summary: { ...analytics.summary, totalBookmarks: 7 },
+    });
 
     expect(handlers).toHaveLength(1);
     handlers[0](
@@ -172,7 +197,7 @@ describe('BookmarkQueryService.getCollectionAnalytics — cache hit / miss / inv
     const result = await service.getCollectionAnalytics('col-1', user);
 
     expect(bookmarkRepo.getCollectionAnalytics).toHaveBeenCalledTimes(1);
-    expect(result.totalBookmarks).toBe(7);
+    expect(result.summary.totalBookmarks).toBe(7);
   });
 
   it('BookmarkRemovedEvent also invalidates the cache', async () => {
@@ -184,13 +209,15 @@ describe('BookmarkQueryService.getCollectionAnalytics — cache hit / miss / inv
       },
       emitBookmarkAdded: jest.fn(),
       emitBookmarkRemoved: jest.fn(),
+      emitCollectionUpdated: jest.fn(),
     };
     const store = makeStore();
     const { service, bookmarkRepo } = makeService({ store, bus });
     store.store.set('bookmark:collection:col-1:analytics:user:user-1', JSON.stringify(analytics));
-    bookmarkRepo.getCollectionAnalytics = jest
-      .fn()
-      .mockResolvedValueOnce({ ...analytics, uniqueQuizzes: 99 });
+    bookmarkRepo.getCollectionAnalytics = jest.fn().mockResolvedValueOnce({
+      ...analytics,
+      summary: { ...analytics.summary, totalQuizzes: 99 },
+    });
 
     handlers[0](
       new BookmarkRemovedEvent('b-1', 'col-1', 'quiz-1', 'user-1', '2026-01-01T00:00:00.000Z'),

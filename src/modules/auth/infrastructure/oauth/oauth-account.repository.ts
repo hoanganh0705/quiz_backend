@@ -1,15 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { and, eq } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { oauthAccounts, users } from '@/core/database/schema';
-import type { OAuthAccountRepositoryPort } from '../../domain/oauth/ports/oauth-account-repository.port';
-import type { OAuthAccountRecord, OAuthProvider } from '../../domain/oauth/oauth.types';
-import type { OutboxPort } from '../../domain/ports/outbox.port';
-import { OUTBOX_PORT } from '../../domain/ports/outbox.port';
+
 import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
 
-const OAUTH_NO_PASSWORD_HASH = '__OAUTH_NO_PASSWORD__';
+import { OAUTH_NO_PASSWORD_HASH } from '../../domain/oauth/oauth.constants';
+import { OUTBOX_PORT, type OutboxPort } from '../../domain/ports/outbox.port';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { UserRole } from '@/common/types/user-role.type';
+import type { OAuthAccountRecord, OAuthProvider } from '../../domain/oauth/oauth.types';
+import type { OAuthAccountRepositoryPort } from '../../domain/oauth/ports/oauth-account-repository.port';
 
 @Injectable()
 export class OAuthAccountRepository implements OAuthAccountRepositoryPort {
@@ -32,7 +36,9 @@ export class OAuthAccountRepository implements OAuthAccountRepositoryPort {
         createdAt: oauthAccounts.createdAt,
       })
       .from(oauthAccounts)
-      .where(eq(oauthAccounts.providerUserId, providerUserId))
+      .where(
+        and(eq(oauthAccounts.provider, provider), eq(oauthAccounts.providerUserId, providerUserId)),
+      )
       .limit(1);
 
     if (!row || row.provider !== provider) {
@@ -43,6 +49,7 @@ export class OAuthAccountRepository implements OAuthAccountRepositoryPort {
   }
 
   async createOAuthUserWithLink(params: {
+    userId?: string;
     provider: OAuthProvider;
     providerUserId: string;
     email: string;
@@ -51,10 +58,10 @@ export class OAuthAccountRepository implements OAuthAccountRepositoryPort {
     userId: string;
     username: string;
     email: string;
-    role: 'admin' | 'moderator' | 'user';
+    role: UserRole;
     oauthAccountId: string;
   }> {
-    const preGeneratedUserId = this.idGenerator.generate();
+    const preGeneratedUserId = params.userId ?? this.idGenerator.generate();
     const nowIso = new Date().toISOString();
 
     const result = await this.db.transaction(async (tx) => {

@@ -57,13 +57,6 @@ export interface QuizVersionRepositoryPort {
     nowIso: string;
   }): Promise<QuizVersionRow>;
 
-  createDraftFromSourceVersion(params: {
-    sourceVersion: QuizVersionDetailRow;
-    userId: string;
-    command?: UpdateQuizVersionCommand;
-    nowIso: string;
-  }): Promise<QuizVersionRow>;
-
   getNextVersionNumber(quizId: string): Promise<number>;
 
   updateQuizVersion(params: {
@@ -87,6 +80,7 @@ export interface QuizVersionRepositoryPort {
     quizId: string;
     quizVersionId: string;
     nowIso: string;
+    minQuestions?: number;
   }): Promise<QuizVersionRow | null>;
 
   /**

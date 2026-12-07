@@ -1,3 +1,6 @@
+import * as os from 'node:os';
+import * as path from 'node:path';
+
 import {
   Body,
   Controller,
@@ -5,25 +8,20 @@ import {
   HttpCode,
   HttpStatus,
   MaxFileSizeValidator,
+  Optional,
   ParseFilePipe,
   Post,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import * as os from 'node:os';
-import * as path from 'node:path';
-import { Throttle } from '@nestjs/throttler';
-import { CleanupTempFileInterceptor } from '@/common/interceptors/cleanup-temp-file.interceptor';
 import {
   ApiBadRequestResponse,
+  ApiBearerAuth,
   ApiBody,
   ApiConsumes,
-  ApiCreatedResponse,
   ApiInternalServerErrorResponse,
   ApiNotFoundResponse,
-  ApiOkResponse,
   ApiOperation,
   ApiPayloadTooLargeResponse,
   ApiServiceUnavailableResponse,
@@ -32,17 +30,25 @@ import {
   ApiUnauthorizedResponse,
   ApiUnsupportedMediaTypeResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+
+import { diskStorage } from 'multer';
+
+import { ALL_ALLOWED_UPLOAD_MIMES, MAX_UPLOAD_BYTES } from '@/core/storage';
 
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { type JwtPayload } from '@/common/guards/jwt.guard';
+import { CleanupTempFileInterceptor } from '@/common/interceptors/cleanup-temp-file.interceptor';
+import { ApiCreatedResource, ApiOkResource } from '@/common/swagger/api-ok';
 
-import { UploadFileRequestDto } from '../../dto/request/upload-file.request.dto';
-import { SignUploadRequestDto } from '../../dto/request/sign-upload.request.dto';
 import { BindUploadRequestDto } from '../../dto/request/bind-upload.request.dto';
-import { UploadFileResponseDto } from '../../dto/response/upload-file.response.dto';
-import { SignUploadResponseDto } from '../../dto/response/sign-upload.response.dto';
+import { SignUploadRequestDto } from '../../dto/request/sign-upload.request.dto';
+import { UploadFileRequestDto } from '../../dto/request/upload-file.request.dto';
 import { BindUploadResponseDto } from '../../dto/response/bind-upload.response.dto';
-import { ALL_ALLOWED_UPLOAD_MIMES, MAX_UPLOAD_BYTES } from '@/core/storage';
+import { SignUploadResponseDto } from '../../dto/response/sign-upload.response.dto';
+import { UploadFileResponseDto } from '../../dto/response/upload-file.response.dto';
+import { UploadPresenter } from '../presenter/upload.presenter';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { UploadApplicationService } from '../../application/upload.application.service';
 
 const ALLOWED_IMAGE_MIME_REGEX = new RegExp(
@@ -107,9 +113,13 @@ const unauthorizedExample = {
 };
 
 @ApiTags('uploads')
-@Controller({ path: 'uploads', version: '1' })
+@ApiBearerAuth()
+@Controller('uploads')
 export class UploadController {
-  constructor(private readonly uploadApplicationService: UploadApplicationService) {}
+  constructor(
+    private readonly uploadApplicationService: UploadApplicationService,
+    @Optional() private readonly presenter: UploadPresenter = new UploadPresenter(),
+  ) {}
 
   @Post()
   @HttpCode(HttpStatus.CREATED)
@@ -131,9 +141,8 @@ export class UploadController {
       },
     },
   })
-  @ApiCreatedResponse({
+  @ApiCreatedResource(UploadFileResponseDto, {
     description: 'Asset uploaded and bound to the caller.',
-    type: UploadFileResponseDto,
   })
   @ApiBadRequestResponse({
     description: 'Missing file or invalid `purpose` value.',
@@ -181,14 +190,14 @@ export class UploadController {
       }),
     )
     file: Express.Multer.File,
-  ): Promise<UploadFileResponseDto> {
+  ): Promise<ReturnType<UploadPresenter['upload']>> {
     const result = await this.uploadApplicationService.uploadAvatarOrQuizCover({
       ownerId: user.sub,
       purpose: body.purpose,
       file,
     });
 
-    return {
+    return this.presenter.upload({
       publicId: result.publicId,
       url: result.url,
       bytes: result.bytes,
@@ -196,7 +205,7 @@ export class UploadController {
       width: result.width,
       height: result.height,
       purpose: body.purpose,
-    };
+    });
   }
 
   @Post('sign')
@@ -211,9 +220,8 @@ export class UploadController {
       'After the client uploads the file, it MUST call the bind endpoint to attach the ' +
       'returned `publicId` to its account — see `POST /uploads/bind`.',
   })
-  @ApiCreatedResponse({
+  @ApiCreatedResource(SignUploadResponseDto, {
     description: 'Signed upload envelope issued.',
-    type: SignUploadResponseDto,
   })
   @ApiBadRequestResponse({
     description: 'Invalid `purpose` value.',
@@ -236,7 +244,7 @@ export class UploadController {
   async signUpload(
     @CurrentUser() user: JwtPayload,
     @Body() body: SignUploadRequestDto,
-  ): Promise<SignUploadResponseDto> {
+  ): Promise<ReturnType<UploadPresenter['signUpload']>> {
     const signed = await this.uploadApplicationService.signUpload({
       ownerId: user.sub,
       purpose: body.purpose,
@@ -244,14 +252,14 @@ export class UploadController {
       contentLength: body.contentLength,
       ...(body.expiresInSeconds !== undefined ? { expiresInSeconds: body.expiresInSeconds } : {}),
     });
-    return {
+    return this.presenter.signUpload({
       uploadUrl: signed.uploadUrl,
       publicId: signed.publicId,
       expiresAt: signed.expiresAt,
       folder: signed.folder,
       contentType: signed.contentType,
       contentLength: signed.contentLength,
-    };
+    });
   }
 
   @Post('bind')
@@ -265,9 +273,8 @@ export class UploadController {
       'in storage and persists the ownership row so subsequent entity writes that reference ' +
       'this `publicId` pass the ownership gate.',
   })
-  @ApiOkResponse({
+  @ApiOkResource(BindUploadResponseDto, {
     description: 'Asset bound to the caller.',
-    type: BindUploadResponseDto,
   })
   @ApiBadRequestResponse({
     description: 'Invalid `purpose` or `publicId` value.',
@@ -295,17 +302,17 @@ export class UploadController {
   async bindUpload(
     @Body() body: BindUploadRequestDto,
     @CurrentUser() user: JwtPayload,
-  ): Promise<BindUploadResponseDto> {
+  ): Promise<ReturnType<UploadPresenter['bindUpload']>> {
     await this.uploadApplicationService.bindAsset({
       ownerId: user.sub,
       publicId: body.publicId,
       purpose: body.purpose,
     });
-    return {
+    return this.presenter.bindUpload({
       publicId: body.publicId,
       bound: true,
       purpose: body.purpose,
       ownerId: user.sub,
-    };
+    });
   }
 }

@@ -3,12 +3,19 @@ function calculateScorePercent(correctCount: number, totalAnswers: number): stri
   return ((correctCount / totalAnswers) * 100).toFixed(2);
 }
 
+const MAX_INT32 = 2_147_483_647;
+
 function calculateTimeTakenMs(startedAt: string, nowIso: string): number {
   if (!startedAt) {
     return 0;
   }
 
-  return new Date(nowIso).getTime() - new Date(startedAt).getTime();
+  const elapsed = new Date(nowIso).getTime() - new Date(startedAt).getTime();
+  if (!Number.isFinite(elapsed) || elapsed <= 0) {
+    return 0;
+  }
+
+  return Math.min(Math.trunc(elapsed), MAX_INT32);
 }
 
 function calculateXpEarned(

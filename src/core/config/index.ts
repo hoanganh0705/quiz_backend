@@ -20,7 +20,7 @@
 export {
   validateEnv,
   type NodeEnv,
-  type EmailProvider,
+  type EmailProviderName,
   type PaymentGatewayAdapter,
 } from './env.validation';
 
@@ -44,9 +44,11 @@ export {
 export { ATTEMPT_THROTTLE_VALUES, type AttemptThrottleConfig } from './attempt-throttle.config';
 export { BOOKMARK_THROTTLE_VALUES, type BookmarkThrottleConfig } from './bookmark-throttle.config';
 export { REVIEW_THROTTLE_VALUES, type ReviewThrottleConfig } from './review-throttle.config';
+export { QUIZ_THROTTLE_VALUES, type QuizThrottleConfig } from './quiz-throttle.config';
 export { COMMENT_THROTTLE_VALUES, type CommentThrottleConfig } from './comment-throttle.config';
 export { SOCIAL_THROTTLE_VALUES, type SocialThrottleConfig } from './social-throttle.config';
 export { CHAT_THROTTLE_VALUES, type ChatThrottleConfig } from './chat-throttle.config';
+export { SEARCH_THROTTLE_VALUES, type SearchThrottleConfig } from './search-throttle.config';
 export {
   TOURNAMENT_THROTTLE_VALUES,
   type TournamentThrottleConfig,
@@ -69,3 +71,4 @@ export {
   DEFAULT_RETRY_QUEUE_DLQ_KEYS,
   type RetryQueueConfig,
 } from './retry-queue.config';
+export { supportConfig, type SupportConfig } from './support.config';

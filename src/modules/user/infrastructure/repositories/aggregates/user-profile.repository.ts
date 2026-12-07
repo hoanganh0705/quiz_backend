@@ -44,24 +44,20 @@ export class UserProfileRepository {
       if ('avatarPublicId' in patch) profileSet.avatarPublicId = patch.avatarPublicId;
       if ('avatarUrl' in patch) profileSet.avatarUrl = patch.avatarUrl;
 
-      const existing = await tx
-        .select({ userId: userProfiles.userId })
-        .from(userProfiles)
-        .where(eq(userProfiles.userId, userId))
-        .limit(1);
-
-      if (existing.length === 0) {
-        await tx.insert(userProfiles).values({
+      await tx
+        .insert(userProfiles)
+        .values({
           userId,
           displayName: patch.displayName ?? null,
           avatarPublicId: patch.avatarPublicId ?? null,
           avatarUrl: patch.avatarUrl ?? null,
           bio: patch.bio ?? null,
           updatedAt: nowIso,
+        })
+        .onConflictDoUpdate({
+          target: userProfiles.userId,
+          set: profileSet,
         });
-      } else if (Object.keys(profileSet).length > 1) {
-        await tx.update(userProfiles).set(profileSet).where(eq(userProfiles.userId, userId));
-      }
 
       await tx
         .update(users)

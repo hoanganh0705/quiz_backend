@@ -1,21 +1,20 @@
 import { Injectable } from '@nestjs/common';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { AchievementDefinitionRepository } from './aggregates/achievement-definition.repository';
-import { UserAchievementRepository } from './aggregates/user-achievement.repository';
 import { AchievementLeaderboardRepository } from './aggregates/achievement-leaderboard.repository';
+import { UserAchievementRepository } from './aggregates/user-achievement.repository';
 
-import type { AchievementRepositoryPort } from './achievement.repository';
+import type { badgeCategory, badgeRuleType, badgeType } from '@/core/database/schema';
 import type {
+  AchievementRepositoryPort,
   BadgeCatalogRow,
-  BadgeDetailsRow,
-  UserBadgeRow,
   BadgeDefinitionRow,
-  RevokedBadgeRecord,
-  PublicAchievementProfileRow,
+  BadgeDetailsRow,
   BadgeRuleRow,
+  PublicAchievementProfileRow,
+  RevokedBadgeRecord,
+  UserBadgeRow,
 } from './achievement.repository';
-import type { badgeRuleType, badgeCategory, badgeType } from '@/core/database/schema';
 
 @Injectable()
 export class AchievementRepository implements AchievementRepositoryPort {
@@ -23,8 +22,6 @@ export class AchievementRepository implements AchievementRepositoryPort {
     private readonly definition: AchievementDefinitionRepository,
     private readonly userAchievement: UserAchievementRepository,
     private readonly leaderboard: AchievementLeaderboardRepository,
-    @InjectPinoLogger(AchievementRepository.name)
-    private readonly logger: PinoLogger,
   ) {}
 
   // ─── Badge ownership / existence ─────────────────────────────────────────────
@@ -51,8 +48,13 @@ export class AchievementRepository implements AchievementRepositoryPort {
     return this.userAchievement.awardBadge(params);
   }
 
-  revokeBadge(userId: string, badgeId: string, reason: string): Promise<RevokedBadgeRecord | null> {
-    return this.userAchievement.revokeBadge(userId, badgeId, reason);
+  revokeBadge(
+    userId: string,
+    badgeId: string,
+    reason: string,
+    revokedBy?: string,
+  ): Promise<RevokedBadgeRecord | null> {
+    return this.userAchievement.revokeBadge(userId, badgeId, reason, revokedBy);
   }
 
   restoreBadge(
@@ -71,7 +73,7 @@ export class AchievementRepository implements AchievementRepositoryPort {
 
   getUserBadgesWithDetails(
     userId: string,
-    params?: { limit?: number; offset?: number },
+    params?: { limit?: number; offset?: number; includeRevoked?: boolean },
   ): Promise<{ data: (UserBadgeRow & { badge: BadgeDefinitionRow })[]; total: number }> {
     return this.userAchievement.getUserBadgesWithDetails(userId, params);
   }
@@ -216,6 +218,42 @@ export class AchievementRepository implements AchievementRepositoryPort {
       limit,
       offset,
     );
+  }
+
+  getUsersEligibleForXpBadge(
+    minXp: number,
+    excludeBadgeId: string,
+    limit = 1000,
+    offset = 0,
+  ): Promise<{ userId: string; xpTotal: number }[]> {
+    return this.leaderboard.getUsersEligibleForXpBadge(minXp, excludeBadgeId, limit, offset);
+  }
+
+  getUsersEligibleForQuizCountBadge(
+    minQuizzes: number,
+    excludeBadgeId: string,
+    limit = 1000,
+    offset = 0,
+  ): Promise<{ userId: string; quizCount: number }[]> {
+    return this.leaderboard.getUsersEligibleForQuizCountBadge(
+      minQuizzes,
+      excludeBadgeId,
+      limit,
+      offset,
+    );
+  }
+
+  getUserMetricsForReevaluation(userId: string): Promise<{
+    streakDays: number;
+    xpTotal: number;
+    quizCount: number;
+    quizzesPassed: number;
+    perfectScores: number;
+    globalRank: number | null;
+    weeklyRank: number | null;
+    monthlyRank: number | null;
+  }> {
+    return this.leaderboard.getUserMetricsForReevaluation(userId);
   }
 
   // ─── Analytics / counts ─────────────────────────────────────────────────────

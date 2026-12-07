@@ -65,11 +65,17 @@ describe('RankingEventHandler', () => {
     );
   });
 
-  it('does not throw when processXpEvent fails — the handler must never break the bus', async () => {
+  it('rethrows when processXpEvent fails so upstream outbox retries engage', async () => {
     const { handler, xpIngestionService, captured } = makeHandler();
     handler.onModuleInit();
     xpIngestionService.processXpEvent.mockRejectedValueOnce(new Error('downstream'));
 
-    await expect(captured()(baseEvent)).resolves.toBeUndefined();
+    await expect(captured()(baseEvent)).rejects.toThrow('downstream');
+  });
+
+  it('unsubscribes cleanly on module destroy', () => {
+    const { handler } = makeHandler();
+    handler.onModuleInit();
+    expect(() => handler.onModuleDestroy()).not.toThrow();
   });
 });

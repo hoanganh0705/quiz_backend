@@ -62,6 +62,7 @@ export class RankCalculationService {
       }));
 
       await this.batchUpdateRanks(results, period);
+      await this.cacheVersionService.bumpVersion(period);
 
       this.logger.info({
         event: 'rank_calculation_completed',
@@ -229,6 +230,7 @@ export class RankCalculationService {
    */
   async performConsistencyCheck(): Promise<ConsistencyReport> {
     const issues: RankingIssue[] = [];
+    let fixed = 0;
 
     const missingRanks = await this.rankingRepository.findMissingRanks();
     if (missingRanks.length > 0) {
@@ -256,6 +258,7 @@ export class RankCalculationService {
           await this.rankingRepository.batchUpdateRanks({ updates, now });
         }
       }
+      fixed += 1;
     }
 
     const xpMismatches = await this.rankingRepository.findXpMismatches();
@@ -269,7 +272,7 @@ export class RankCalculationService {
 
     const report: ConsistencyReport = {
       totalIssues: issues.length,
-      fixed: issues.length,
+      fixed,
       issues,
     };
 
@@ -293,12 +296,18 @@ export class RankCalculationService {
     const rankUpdates = results.map((r) => ({ userId: r.userId, period, rank: r.rank }));
 
     const previousRanks = new Map<string, number | null>();
-    for (const r of results) {
-      const existing = await this.rankingRepository.getRankingsForUsers([r.userId]);
-      const row = existing[0];
-      const field = getRankFieldName(period);
-      previousRanks.set(r.userId, (row as any)?.[field] ?? null);
+    const field = getRankFieldName(period);
+    const FETCH_CHUNK_SIZE = 1000;
+    for (let i = 0; i < results.length; i += FETCH_CHUNK_SIZE) {
+      const chunkIds = results.slice(i, i + FETCH_CHUNK_SIZE).map((r) => r.userId);
+      const existingRows = await this.rankingRepository.getRankingsForUsers(chunkIds);
+      for (const row of existingRows) {
+        previousRanks.set(row.userId, (row as Record<string, unknown>)[field] as number | null);
+      }
     }
+
+    // Persist ranks and peak ranks BEFORE emitting domain events
+    await this.rankingRepository.batchUpdateRanks({ updates: rankUpdates, now });
 
     const peakResults = await this.rankingRepository.batchUpdatePeakRanks({
       updates: rankUpdates,
@@ -352,8 +361,6 @@ export class RankCalculationService {
         });
       }
     }
-
-    await this.rankingRepository.batchUpdateRanks({ updates: rankUpdates, now });
 
     if (milestoneTriples.length > 0) {
       await this.checkAndPersistMilestonesForBatch(milestoneTriples, results, period);

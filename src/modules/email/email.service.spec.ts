@@ -144,17 +144,68 @@ describe('EmailService', () => {
     });
   });
 
+  describe('enqueuePaymentReceiptEmail', () => {
+    it('throws the payment receipt error message when queue.add fails', async () => {
+      const logger = makeLogger();
+      const { queue } = makeQueue({ failOn: EMAIL_JOB_NAMES.SEND_PAYMENT_RECEIPT_EMAIL });
+      const service = new EmailService(queue, logger);
+
+      await expect(
+        service.enqueuePaymentReceiptEmail(
+          {
+            email: 'buyer@example.com',
+            userId: 'user-1',
+            kind: 'receipt',
+            orderId: 'order-1',
+            productName: '100 Coins',
+            amountMinor: 50_000,
+            currency: 'VND',
+            coinsDelta: 100,
+            occurredAt: '2026-01-01T00:00:00.000Z',
+          },
+          'payment-receipt-order-1',
+        ),
+      ).rejects.toThrow('Unable to queue payment receipt email');
+    });
+  });
+
   describe('retry policy', () => {
-    it('uses the centralized DEFAULT_BULLMQ_JOB_OPTIONS for every job', async () => {
+    it('applies tightened removal policy for sensitive auth token jobs and default policy for payment receipts', async () => {
       const { queue } = makeQueue();
       const addSpy = queue.add as unknown as jest.Mock;
       const service = new EmailService(queue, makeLogger());
 
       await service.enqueueVerificationEmail('a@b.c', 't', 'u-1');
       await service.enqueuePasswordResetEmail('a@b.c', 't', 'u-1');
+      await service.enqueuePaymentReceiptEmail(
+        {
+          email: 'a@b.c',
+          userId: 'u-1',
+          kind: 'receipt',
+          orderId: 'ord-1',
+          productName: 'Pack',
+          amountMinor: 10_000,
+          currency: 'VND',
+          coinsDelta: 50,
+          occurredAt: '2026-01-01T00:00:00.000Z',
+        },
+        'payment-receipt-ord-1',
+      );
 
-      expect(addSpy.mock.calls[0][2]).toEqual(DEFAULT_BULLMQ_JOB_OPTIONS);
-      expect(addSpy.mock.calls[1][2]).toEqual(DEFAULT_BULLMQ_JOB_OPTIONS);
+      expect(addSpy.mock.calls[0][2]).toEqual({
+        ...DEFAULT_BULLMQ_JOB_OPTIONS,
+        removeOnComplete: true,
+        removeOnFail: { age: 3_600, count: 500 },
+      });
+      expect(addSpy.mock.calls[1][2]).toEqual({
+        ...DEFAULT_BULLMQ_JOB_OPTIONS,
+        removeOnComplete: true,
+        removeOnFail: { age: 3_600, count: 500 },
+      });
+      expect(addSpy.mock.calls[2][2]).toEqual({
+        ...DEFAULT_BULLMQ_JOB_OPTIONS,
+        jobId: 'payment-receipt-ord-1',
+      });
     });
   });
 

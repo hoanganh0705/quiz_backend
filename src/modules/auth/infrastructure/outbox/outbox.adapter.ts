@@ -1,19 +1,19 @@
 import { createHash } from 'crypto';
+
 import { Inject, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
-import type { OutboxPort } from '../../domain/ports/outbox.port';
+
 import { OUTBOX_NOTIFY_CHANNEL } from './outbox-notify.listener';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { OutboxPort } from '../../domain/ports/outbox.port';
 
 @Injectable()
 export class OutboxAdapter implements OutboxPort {
-  constructor(
-    @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    @InjectPinoLogger(OutboxAdapter.name) private readonly logger: PinoLogger,
-  ) {}
+  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async scheduleEvent(
     params: {
@@ -72,15 +72,8 @@ export class OutboxAdapter implements OutboxPort {
 
     const insertedRow = Array.isArray(inserted) ? inserted[0] : null;
     if (insertedRow?.eventId && tx == null) {
-      // Only emit from the top-level call. When the outbox is
-      // scheduled inside a domain transaction, the surrounding
-      // domain code is responsible for NOTIFYing after the
-      // transaction commits (see `notifyOutboxEvent`). The
-      // `tx == null` check is a defence-in-depth: today the
-      // schedule path that goes through `tx` does not notify
-      // immediately, which means the listener relies on the
-      // 30s fallback poll for those events. That is a
-      // documented limitation; closing the gap is a follow-up.
+      // Emit NOTIFY immediately on top-level inserts so the listener
+      // wakes up right away instead of waiting for the fallback poll.
       await this.db.execute(
         sql`SELECT pg_notify(${OUTBOX_NOTIFY_CHANNEL}, ${insertedRow.eventId})`,
       );
@@ -90,31 +83,6 @@ export class OutboxAdapter implements OutboxPort {
       await (tx as DrizzleDB).execute(
         sql`SELECT pg_notify(${OUTBOX_NOTIFY_CHANNEL}, ${insertedRow.eventId})`,
       );
-    }
-  }
-
-  /**
-   * Emit a NOTIFY for an event that was inserted in a previous
-   * transaction. Use this when the surrounding domain code did
-   * not have a chance to notify (e.g. because the outbox row
-   * was written by a different concern — the coins ingest path,
-   * for example). The notification is best-effort: a failure
-   * here only delays dispatch by the 30s fallback poll.
-   */
-  async notifyOutboxEvent(eventId: string): Promise<void> {
-    try {
-      await this.db.execute(sql`SELECT pg_notify(${OUTBOX_NOTIFY_CHANNEL}, ${eventId})`);
-    } catch (error: unknown) {
-      // Best-effort: the listener is still safe because the
-      // fallback poll catches any NOTIFY that was missed.
-      // Logging here gives operators visibility into Redis/network
-      // regressions that would otherwise surface only as elevated
-      // dispatch latency (the 30s fallback poll).
-      this.logger.warn({
-        event: 'auth_outbox_notify_failed',
-        eventId,
-        message: error instanceof Error ? error.message : 'unknown',
-      });
     }
   }
 
@@ -209,36 +177,51 @@ export class OutboxAdapter implements OutboxPort {
       }
       case 'oauth_account:oauth_account_created': {
         const provider = readString('provider');
-        const providerAccountId = readString('providerAccountId');
-        if (provider && providerAccountId) {
-          return `oauth_account:created:${provider}:${providerAccountId}`;
+        const providerUserId = readString('providerUserId') ?? readString('providerAccountId');
+        if (provider && providerUserId) {
+          return `oauth_account:created:${provider}:${providerUserId}`;
         }
         return null;
       }
       case 'oauth_account:oauth_account_linked': {
         const userId = readString('userId');
         const provider = readString('provider');
-        const providerAccountId = readString('providerAccountId');
-        if (userId && provider && providerAccountId) {
-          return `oauth_account:linked:${userId}:${provider}:${providerAccountId}`;
+        const providerUserId = readString('providerUserId') ?? readString('providerAccountId');
+        if (userId && provider && providerUserId) {
+          return `oauth_account:linked:${userId}:${provider}:${providerUserId}`;
+        }
+        return null;
+      }
+      case 'oauth_account:oauth_account_unlinked': {
+        const userId = readString('userId');
+        const provider = readString('provider');
+        if (userId && provider) {
+          return `oauth_account:unlinked:${userId}:${provider}`;
         }
         return null;
       }
       case 'oauth_login:oauth_login': {
         const userId = readString('userId');
         const provider = readString('provider');
-        const providerAccountId = readString('providerAccountId');
-        if (userId && provider && providerAccountId) {
-          return `oauth_login:success:${userId}:${provider}:${providerAccountId}`;
+        const sessionId =
+          readString('sessionId') ??
+          readString('providerUserId') ??
+          readString('providerAccountId');
+        if (userId && provider && sessionId) {
+          return `oauth_login:success:${userId}:${provider}:${sessionId}`;
         }
         return null;
       }
       case 'oauth_login:oauth_login_failed': {
         const provider = readString('provider');
-        const providerAccountId = readString('providerAccountId');
-        const ipAddress = readString('ipAddress');
-        if (provider && providerAccountId && ipAddress) {
-          return `oauth_login:failed:${provider}:${providerAccountId}:${ipAddress}`;
+        const reason = readString('reason');
+        const actor =
+          readString('userId') ??
+          readString('ipAddress') ??
+          readString('providerUserId') ??
+          readString('providerAccountId');
+        if (provider && reason && actor) {
+          return `oauth_login:failed:${provider}:${reason}:${actor}`;
         }
         return null;
       }

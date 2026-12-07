@@ -32,8 +32,17 @@ export class UserRankingRepository {
     const [result] = await this.db
       .insert(userRanking)
       .values({ userId })
+      .onConflictDoNothing({ target: userRanking.userId })
       .returning(USER_RANKING_COLUMNS);
 
-    return result;
+    if (result) {
+      return result;
+    }
+
+    const existing = await this.getUserRanking(userId);
+    if (!existing) {
+      throw new Error(`Failed to create or load user ranking for user ${userId}`);
+    }
+    return existing;
   }
 }

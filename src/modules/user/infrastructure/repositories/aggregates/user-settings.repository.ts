@@ -85,7 +85,7 @@ export class UserSettingsRepository {
 
       if (!updated) return null;
 
-      return (await assembleUserMeRow(tx, updated)) as UserMeRow | null;
+      return await assembleUserMeRow(tx, updated);
     });
   }
 
@@ -113,12 +113,16 @@ export class UserSettingsRepository {
     assembleUserMeRow: UserMeRowAssembler,
   ): Promise<UserMeRow | null> {
     const set: Record<string, unknown> = { updatedAt: nowIso };
-    if ('isPublic' in flags) set.isPublic = flags.isPublic;
-    if ('showStatistics' in flags) set.showStatistics = flags.showStatistics;
-    if ('showAchievements' in flags) set.showAchievements = flags.showAchievements;
-    if ('showActivity' in flags) set.showActivity = flags.showActivity;
-    if ('showRankImprovement' in flags) set.showRankImprovement = flags.showRankImprovement;
-    if ('showTournamentActivity' in flags)
+    if ('isPublic' in flags && flags.isPublic !== undefined) set.isPublic = flags.isPublic;
+    if ('showStatistics' in flags && flags.showStatistics !== undefined)
+      set.showStatistics = flags.showStatistics;
+    if ('showAchievements' in flags && flags.showAchievements !== undefined)
+      set.showAchievements = flags.showAchievements;
+    if ('showActivity' in flags && flags.showActivity !== undefined)
+      set.showActivity = flags.showActivity;
+    if ('showRankImprovement' in flags && flags.showRankImprovement !== undefined)
+      set.showRankImprovement = flags.showRankImprovement;
+    if ('showTournamentActivity' in flags && flags.showTournamentActivity !== undefined)
       set.showTournamentActivity = flags.showTournamentActivity;
 
     if (Object.keys(set).length === 1) {
@@ -161,7 +165,7 @@ export class UserSettingsRepository {
 
       if (!updated) return null;
 
-      return (await assembleUserMeRow(tx, updated)) as UserMeRow | null;
+      return await assembleUserMeRow(tx, updated);
     });
   }
 }

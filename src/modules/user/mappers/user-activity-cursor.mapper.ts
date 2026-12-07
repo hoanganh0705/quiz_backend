@@ -1,5 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
-import { decodeBase64JsonCursor, encodeBase64JsonCursor } from '@/common/utils/cursor.util';
+
+import {
+  decodeBase64JsonCursor,
+  encodeBase64JsonCursor,
+  isIsoDateString,
+} from '@/common/utils/cursor.util';
 import { isUuidV7Strict } from '@/common/utils/id-generator';
 
 type UserActivityCursorPayload = {
@@ -28,8 +33,3 @@ export class UserActivityCursorMapper {
     });
   }
 }
-
-const isIsoDateString = (value: unknown): value is string => {
-  if (typeof value !== 'string') return false;
-  return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value);
-};

@@ -1,5 +1,8 @@
+import { promises as fs } from 'node:fs';
+
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -9,23 +12,21 @@ import {
   ServiceUnavailableException,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { promises as fs } from 'node:fs';
 
 import {
   STORAGE_PORT,
-  UPLOAD_POLICY,
   StorageApplicationService,
   StorageOwnershipBindFailedError,
   StorageProviderError,
-  type SignedUpload,
-  type StoragePort,
-  type UploadPurpose,
-  type UploadResult,
+  UPLOAD_POLICY,
 } from '@/core/storage';
 
 import { detectImageMimeFromBuffer } from '@/common/utils/mime-sniffer.util';
+import { STORAGE_PUBLIC_ID_PATTERN } from '@/common/utils/storage-public-id.util';
 
+import type { SignedUpload, StoragePort, UploadPurpose, UploadResult } from '@/core/storage';
 import type { UploadPurposeLiteral } from '../dto/request/upload-file.request.dto';
 
 @Injectable()
@@ -234,7 +235,10 @@ export class UploadApplicationService {
     const policy = UPLOAD_POLICY[purpose];
     const expectedPrefix = `${policy.folder}/${input.ownerId}/`;
 
-    if (!input.publicId.startsWith(expectedPrefix) || input.publicId.includes('..')) {
+    if (
+      !STORAGE_PUBLIC_ID_PATTERN.test(input.publicId) ||
+      !input.publicId.startsWith(expectedPrefix)
+    ) {
       throw new ForbiddenException({
         code: 'UPLOAD_ASSET_FORBIDDEN',
         message: `publicId "${input.publicId}" does not belong to the authenticated user for purpose "${purpose}".`,
@@ -276,6 +280,33 @@ export class UploadApplicationService {
       });
     }
 
+    if (typeof this.storage.getObjectHeaderBytes === 'function') {
+      const headerBytes = await this.storage.getObjectHeaderBytes(input.publicId, 16);
+      const sniffedMime = headerBytes ? detectImageMimeFromBuffer(headerBytes) : null;
+      if (
+        sniffedMime === null ||
+        !policy.allowedMime.has(sniffedMime) ||
+        (head.contentType !== undefined && sniffedMime !== head.contentType)
+      ) {
+        try {
+          await this.storage.delete(input.publicId);
+        } catch (cleanupErr) {
+          this.logger.warn(
+            { err: cleanupErr, publicId: input.publicId },
+            'Best-effort cleanup of rejected presigned upload failed',
+          );
+        }
+        throw new UnsupportedMediaTypeException({
+          code: 'UPLOAD_UNSUPPORTED_FILE_TYPE',
+          message:
+            sniffedMime === null
+              ? `Uploaded object bytes do not match any supported image format for purpose "${purpose}".`
+              : `Uploaded object bytes declare MIME "${sniffedMime}" which does not match "${head.contentType ?? 'allowed policy'}".`,
+          allowed: Array.from(policy.allowedMime),
+        });
+      }
+    }
+
     try {
       await this.ownership.bindAssetToOwner({
         publicId: input.publicId,
@@ -284,7 +315,7 @@ export class UploadApplicationService {
       });
     } catch (err) {
       if (err instanceof StorageOwnershipBindFailedError) {
-        throw new InternalServerErrorException({
+        throw new ConflictException({
           code: 'UPLOAD_OWNERSHIP_BIND_FAILED',
           message: 'Failed to bind uploaded asset to owner.',
         });

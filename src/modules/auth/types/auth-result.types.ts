@@ -1,7 +1,7 @@
+import type { UserRole } from '@/common/types/user-role.type';
 import type { SessionManagementService } from '../domain/session-management.service';
 import type { LoginResponseDto } from '../dto/response/login-response.dto';
 import type { RefreshTokenResponseDto } from '../dto/response/refresh-token-response.dto';
-import type { SessionListResponseDto } from '../dto/response/session-management.dto';
 
 export type RegisterResult = {
   message: string;
@@ -35,21 +35,6 @@ export type ResetPasswordResult = {
   message: string;
 };
 
-export type ChangePasswordResult = {
-  message: string;
-};
-
-export type SessionManagementResult = {
-  message: string;
-};
-
-export type AccountSecurityResult = {
-  emailVerified: boolean;
-  activeSessionCount: number;
-  lastSuccessfulLoginAt: string | null;
-  lastPasswordChangeAt: string | null;
-};
-
 export type AvailabilityResult = {
   available: boolean;
 };
@@ -66,7 +51,7 @@ export type CurrentUserResult = {
   userId: string;
   username: string;
   email: string;
-  role: 'admin' | 'moderator' | 'user';
+  role: UserRole;
   isVerified: boolean;
 };
 
@@ -92,8 +77,6 @@ export type RefreshTokenApplicationResult = {
   refreshToken: string;
   rememberMe?: boolean;
 };
-
-export type SessionResponse = SessionListResponseDto['sessions'][number];
 
 export type ActiveSessionResult = Awaited<
   ReturnType<SessionManagementService['getActiveSessions']>

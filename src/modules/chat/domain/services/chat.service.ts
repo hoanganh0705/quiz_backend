@@ -1,9 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
 
 import {
-  BLOCK_REPOSITORY_PORT,
-  FRIENDSHIP_REPOSITORY_PORT,
-} from '@/modules/social/domain/ports';
+  decodeBase64JsonCursor,
+  encodeBase64JsonCursor,
+  isIsoDateString,
+  isUuid,
+} from '@/common/utils/cursor.util';
+
+import { BLOCK_REPOSITORY_PORT, FRIENDSHIP_REPOSITORY_PORT } from '@/modules/social/domain/ports';
 
 import {
   ChatBlockedError,
@@ -23,10 +27,7 @@ import {
 } from '../types';
 
 import type { PaginatedResult } from '@/common/responses/paginated-result';
-import type {
-  BlockRepositoryPort,
-  FriendshipRepositoryPort,
-} from '@/modules/social/domain/ports';
+import type { BlockRepositoryPort, FriendshipRepositoryPort } from '@/modules/social/domain/ports';
 import type { ChatRepositoryPort, ConversationRecord } from '../ports';
 import type {
   ConversationCursorPayload,
@@ -35,14 +36,31 @@ import type {
   MessageCursorPayload,
 } from '../types';
 
-function encodeCursor<T extends object>(payload: T): string {
-  return Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+function encodeCursor(payload: Record<string, unknown>): string {
+  return encodeBase64JsonCursor(payload);
 }
 
-function decodeCursor<T>(raw?: string | null): T | null {
+function decodeConversationCursor(raw?: string | null): ConversationCursorPayload | null {
   if (!raw) return null;
   try {
-    return JSON.parse(Buffer.from(raw, 'base64url').toString('utf-8')) as T;
+    const parsed = decodeBase64JsonCursor<ConversationCursorPayload>(raw);
+    if (isIsoDateString(parsed.sortAt) && isUuid(parsed.conversationId)) {
+      return { sortAt: parsed.sortAt, conversationId: parsed.conversationId };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function decodeMessageCursor(raw?: string | null): MessageCursorPayload | null {
+  if (!raw) return null;
+  try {
+    const parsed = decodeBase64JsonCursor<MessageCursorPayload>(raw);
+    if (isIsoDateString(parsed.createdAt) && isUuid(parsed.messageId)) {
+      return { createdAt: parsed.createdAt, messageId: parsed.messageId };
+    }
+    return null;
   } catch {
     return null;
   }
@@ -156,9 +174,12 @@ export class ChatService {
       Math.max(params.limit ?? CHAT_DEFAULT_PAGE_LIMIT, 1),
       CHAT_MAX_PAGE_LIMIT,
     );
-    const cursor = decodeCursor<ConversationCursorPayload>(params.cursor);
-    const blocked = await this.blockRepository.getBlockedUsers(userId);
-    const excludedPeerIds = blocked.map((b) => b.blockedId);
+    const cursor = decodeConversationCursor(params.cursor);
+    const excludedPeerIds =
+      typeof this.blockRepository.getBlockedPeerIds === 'function'
+        ? await this.blockRepository.getBlockedPeerIds(userId)
+        : (await this.blockRepository.getBlockedUsers(userId)).map((b) => b.blockedId);
+    const excludedPeerSet = new Set(excludedPeerIds);
 
     const rows = await this.chatRepository.listConversationsForUser({
       userId,
@@ -170,18 +191,36 @@ export class ChatService {
 
     const hasNextPage = rows.length > limit;
     const pageRows = hasNextPage ? rows.slice(0, limit) : rows;
+    const peerIds = pageRows.map((row) => row.peer.userId);
+
+    const acceptedFriendIds =
+      typeof this.friendshipRepository.getAcceptedFriendIdsAmong === 'function'
+        ? await this.friendshipRepository.getAcceptedFriendIdsAmong(userId, peerIds)
+        : new Set(
+            (
+              await Promise.all(
+                peerIds.map(async (peerId) =>
+                  (await this.friendshipRepository.findAcceptedFriendship(userId, peerId))
+                    ? peerId
+                    : null,
+                ),
+              )
+            ).filter((id): id is string => id !== null),
+          );
 
     const visibleItems: ConversationSummary[] = [];
     for (const row of pageRows) {
       const peerId = row.peer.userId;
-      const [blockedEither, friendship] = await Promise.all([
-        this.isEitherBlocked(userId, peerId),
-        this.friendshipRepository.findAcceptedFriendship(userId, peerId),
-      ]);
-      if (blockedEither) {
+      if (excludedPeerSet.has(peerId)) {
         continue;
       }
-      const canSend = Boolean(friendship);
+      if (
+        typeof this.blockRepository.getBlockedPeerIds !== 'function' &&
+        (await this.isEitherBlocked(userId, peerId))
+      ) {
+        continue;
+      }
+      const canSend = acceptedFriendIds.has(peerId);
       visibleItems.push({
         conversationId: row.conversationId,
         peer: row.peer,
@@ -200,7 +239,7 @@ export class ChatService {
     const lastRow = pageRows.at(-1);
     const nextCursor =
       hasNextPage && lastRow
-        ? encodeCursor<ConversationCursorPayload>({
+        ? encodeCursor({
             sortAt: lastRow.lastMessageAt ?? lastRow.createdAt,
             conversationId: lastRow.conversationId,
           })
@@ -232,7 +271,7 @@ export class ChatService {
       Math.max(params.limit ?? CHAT_DEFAULT_PAGE_LIMIT, 1),
       CHAT_MAX_PAGE_LIMIT,
     );
-    const cursor = decodeCursor<MessageCursorPayload>(params.cursor);
+    const cursor = decodeMessageCursor(params.cursor);
 
     const rows = await this.chatRepository.listMessages({
       conversationId,
@@ -251,7 +290,7 @@ export class ChatService {
         limit,
         nextCursor:
           hasNextPage && lastRow
-            ? encodeCursor<MessageCursorPayload>({
+            ? encodeCursor({
                 createdAt: lastRow.createdAt,
                 messageId: lastRow.messageId,
               })
@@ -299,6 +338,9 @@ export class ChatService {
     conversationId: string,
   ): Promise<{ conversationId: string; readerId: string; readAt: string; peerId: string }> {
     const { peerId } = await this.assertParticipant(conversationId, userId);
+    if (await this.isEitherBlocked(userId, peerId)) {
+      throw new ChatBlockedError();
+    }
     const readAtIso = new Date().toISOString();
     const { readAt } = await this.chatRepository.markConversationRead({
       conversationId,
@@ -324,6 +366,9 @@ export class ChatService {
     }
 
     const { peerId } = await this.assertParticipant(existing.conversationId, userId);
+    if (await this.isEitherBlocked(userId, peerId)) {
+      throw new ChatBlockedError();
+    }
 
     if (existing.senderId !== userId) {
       throw new ChatMessageForbiddenError();
@@ -353,8 +398,10 @@ export class ChatService {
   }
 
   async getUnreadCount(userId: string): Promise<{ totalUnread: number }> {
-    const blocked = await this.blockRepository.getBlockedUsers(userId);
-    const excludedPeerIds = blocked.map((b) => b.blockedId);
+    const excludedPeerIds =
+      typeof this.blockRepository.getBlockedPeerIds === 'function'
+        ? await this.blockRepository.getBlockedPeerIds(userId)
+        : (await this.blockRepository.getBlockedUsers(userId)).map((b) => b.blockedId);
     const totalUnread = await this.chatRepository.getTotalUnreadCount(userId, excludedPeerIds);
     return { totalUnread };
   }

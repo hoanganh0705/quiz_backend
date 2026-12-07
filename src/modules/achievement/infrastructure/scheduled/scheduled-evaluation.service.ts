@@ -1,6 +1,6 @@
 import { Inject, Injectable, OnModuleInit, OnModuleDestroy, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { Cron, CronExpression, SchedulerRegistry } from '@nestjs/schedule';
+import { Cron, CronExpression } from '@nestjs/schedule';
 import { ACHIEVEMENT_REPOSITORY_PORT } from '../repositories/achievement.repository';
 import type {
   AchievementRepositoryPort,
@@ -57,7 +57,6 @@ export class ScheduledEvaluationService implements OnModuleInit, OnModuleDestroy
     private readonly ruleEngineService: RuleEngineService,
     @InjectPinoLogger(ScheduledEvaluationService.name)
     private readonly logger: PinoLogger,
-    private readonly schedulerRegistry: SchedulerRegistry,
     @Inject(CACHE_PROVIDER)
     private readonly cache: CacheProvider,
     @Inject(REDIS_CIRCUIT_PORT)
@@ -200,9 +199,9 @@ export class ScheduledEvaluationService implements OnModuleInit, OnModuleDestroy
     const rules = await this.achievementRepository.getBadgeRules(badge.badgeId);
     const results: EvaluationResult[] = [];
     const batchSize = this.evaluationConfig.batchSize;
-    let offset = 0;
 
     for (const rule of rules) {
+      let offset = 0;
       let hasMore = true;
 
       while (hasMore) {
@@ -314,24 +313,25 @@ export class ScheduledEvaluationService implements OnModuleInit, OnModuleDestroy
       }
 
       case 'count': {
-        const users = await this.achievementRepository.getUsersEligibleForStreakBadge(
-          1,
+        const minQuizzes = typeof config.threshold === 'number' ? config.threshold : 1;
+        const users = await this.achievementRepository.getUsersEligibleForQuizCountBadge(
+          minQuizzes,
           badgeId,
           limit,
           offset,
         );
-        return users.map((u) => ({ userId: u.userId }));
+        return users.map((u) => ({ userId: u.userId, quizCount: u.quizCount }));
       }
 
       case 'xp_total': {
         const minXp = typeof config.threshold === 'number' ? config.threshold : 1000;
-        const users = await this.achievementRepository.getUsersEligibleForStreakBadge(
-          1,
+        const users = await this.achievementRepository.getUsersEligibleForXpBadge(
+          minXp,
           badgeId,
           limit,
           offset,
         );
-        return users.map((u) => ({ userId: u.userId, xpTotal: minXp }));
+        return users.map((u) => ({ userId: u.userId, xpTotal: u.xpTotal }));
       }
 
       default:
@@ -344,94 +344,55 @@ export class ScheduledEvaluationService implements OnModuleInit, OnModuleDestroy
     }
   }
 
-  async validateStreakAchievements(): Promise<BatchEvaluationResult> {
-    this.logger.info({
-      event: 'validating_streak_achievements',
-    });
-
-    const streakRules = await this.achievementRepository.getRulesByType('streak');
-    const results: EvaluationResult[] = [];
-
-    for (const rule of streakRules) {
-      const config = rule.config;
-      const threshold = typeof config.threshold === 'number' ? config.threshold : 7;
-
-      this.logger.debug({
-        event: 'streak_validation',
-        ruleId: rule.ruleId,
-        threshold,
-      });
-    }
-
-    return {
-      processedUsers: results.length,
-      awardedBadges: 0,
-      errors: 0,
-      results,
-    };
-  }
-
-  async validateTimeBoundedAchievements(): Promise<BatchEvaluationResult> {
-    this.logger.info({
-      event: 'validating_time_bounded_achievements',
-    });
-
-    const seasonalBadges = await this.achievementRepository.getBadgesByCategory('seasonal');
-    const results: EvaluationResult[] = [];
-
-    for (const badge of seasonalBadges) {
-      if (!this.achievementRepository.isBadgeValid(badge)) {
-        this.logger.info({
-          event: 'seasonal_badge_expired',
-          badgeId: badge.badgeId,
-          slug: badge.slug,
-        });
-
-        results.push({
-          badgeId: badge.badgeId,
-          slug: badge.slug,
-          userId: '',
-          awarded: false,
-        });
-      }
-    }
-
-    return {
-      processedUsers: 0,
-      awardedBadges: 0,
-      errors: 0,
-      results,
-    };
-  }
-
   async reevaluateUserBadges(userId: string): Promise<EvaluationResult[]> {
     this.logger.info({
       event: 'reevaluating_user_badges',
       userId,
     });
 
-    const allBadges = await this.achievementRepository.getAllActiveBadges();
-    const results: EvaluationResult[] = [];
+    const [allBadges, metrics] = await Promise.all([
+      this.achievementRepository.getAllActiveBadges({ includeHidden: true }),
+      this.achievementRepository.getUserMetricsForReevaluation(userId),
+    ]);
 
     const badgeIds = allBadges.map((b) => b.badgeId);
     const ownershipMap = await this.achievementRepository.hasBadges(userId, badgeIds);
+    const results: EvaluationResult[] = [];
 
     for (const badge of allBadges) {
       if (ownershipMap[badge.badgeId]) continue;
 
       try {
-        await this.ruleEngineService.evaluateEvent({
-          userId,
-          eventType: 'reevaluation',
-          eventData: {},
-        });
+        const rules = await this.achievementRepository.getBadgeRules(badge.badgeId);
+        if (rules.length === 0) {
+          results.push({
+            badgeId: badge.badgeId,
+            slug: badge.slug,
+            userId,
+            awarded: false,
+          });
+          continue;
+        }
 
-        results.push({
-          badgeId: badge.badgeId,
-          slug: badge.slug,
-          userId,
-          awarded: false,
-        });
+        const satisfied = rules.every((rule) => this.isRuleSatisfiedByMetrics(rule, metrics));
+        if (satisfied) {
+          await this.ruleEngineService.awardBadge(userId, badge.badgeId, {
+            evaluationType: 'admin_reevaluation',
+          });
+          results.push({
+            badgeId: badge.badgeId,
+            slug: badge.slug,
+            userId,
+            awarded: true,
+          });
+        } else {
+          results.push({
+            badgeId: badge.badgeId,
+            slug: badge.slug,
+            userId,
+            awarded: false,
+          });
+        }
       } catch (error) {
         results.push({
           badgeId: badge.badgeId,
@@ -444,6 +405,77 @@ export class ScheduledEvaluationService implements OnModuleInit, OnModuleDestroy
     }
 
     return results;
+  }
+
+  private isRuleSatisfiedByMetrics(
+    rule: BadgeRuleRow,
+    metrics: {
+      streakDays: number;
+      xpTotal: number;
+      quizCount: number;
+      quizzesPassed: number;
+      perfectScores: number;
+      globalRank: number | null;
+      weeklyRank: number | null;
+      monthlyRank: number | null;
+    },
+  ): boolean {
+    const config = rule.config;
+    const metric = typeof config.metric === 'string' ? config.metric : null;
+    const threshold = typeof config.threshold === 'number' ? config.threshold : null;
+    const operator = typeof config.operator === 'string' ? config.operator : '>=';
+    if (!metric || threshold === null) return false;
+
+    let current: number | null;
+    switch (metric) {
+      case 'quizzes_completed':
+        current = metrics.quizCount;
+        break;
+      case 'quizzes_passed':
+        current = metrics.quizzesPassed;
+        break;
+      case 'perfect_scores':
+        current = metrics.perfectScores;
+        break;
+      case 'streak_days':
+        current = metrics.streakDays;
+        break;
+      case 'xp_total':
+        current = metrics.xpTotal;
+        break;
+      case 'global_rank':
+      case 'current_rank':
+        current = metrics.globalRank;
+        break;
+      case 'period_rank':
+        current =
+          config.period === 'weekly'
+            ? metrics.weeklyRank
+            : config.period === 'monthly'
+              ? metrics.monthlyRank
+              : metrics.globalRank;
+        break;
+      default:
+        return false;
+    }
+
+    if (current === null) return false;
+    switch (operator) {
+      case '>=':
+        return current >= threshold;
+      case '<=':
+        return current <= threshold;
+      case '==':
+        return current === threshold;
+      case '>':
+        return current > threshold;
+      case '<':
+        return current < threshold;
+      case '!=':
+        return current !== threshold;
+      default:
+        return false;
+    }
   }
 
   updateConfig(config: Partial<ScheduledEvaluationConfig>): void {

@@ -2,11 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { v7 as uuidv7 } from 'uuid';
 import {
-  S3Client,
-  PutObjectCommand,
   DeleteObjectCommand,
+  GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
@@ -142,6 +143,38 @@ export class R2StorageAdapter implements StoragePort {
       throw new StorageProviderError(
         'UPLOAD_PROVIDER_UNAVAILABLE',
         'Failed to inspect uploaded object in storage.',
+        { cause: err },
+      );
+    }
+  }
+
+  async getObjectHeaderBytes(publicId: string, maxBytes = 16): Promise<Buffer | null> {
+    const endByte = Math.max(0, maxBytes - 1);
+    try {
+      const response = await this.s3Client.send(
+        new GetObjectCommand({
+          Bucket: this.bucketName,
+          Key: publicId,
+          Range: `bytes=0-${endByte}`,
+        }),
+      );
+      if (!response.Body) {
+        return null;
+      }
+      const bytes = await response.Body.transformToByteArray();
+      return Buffer.from(bytes);
+    } catch (err) {
+      if (isNotFoundS3Error(err)) {
+        return null;
+      }
+      this.logger.warn({
+        event: 'r2_get_object_header_failed',
+        publicId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      throw new StorageProviderError(
+        'UPLOAD_PROVIDER_UNAVAILABLE',
+        'Failed to inspect uploaded object bytes in storage.',
         { cause: err },
       );
     }

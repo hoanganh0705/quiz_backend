@@ -64,7 +64,7 @@ export class TournamentSchedulerService {
     try {
       await this.runRegistrationOpen();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -116,7 +116,7 @@ export class TournamentSchedulerService {
     try {
       await this.runTournamentStart();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -163,7 +163,7 @@ export class TournamentSchedulerService {
     try {
       await this.runTournamentFinalize();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -209,7 +209,7 @@ export class TournamentSchedulerService {
     try {
       await this.runParticipantTotalsReconcile();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -267,7 +267,7 @@ export class TournamentSchedulerService {
     try {
       await this.runOpenDueRounds();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -320,7 +320,7 @@ export class TournamentSchedulerService {
     try {
       await this.runCloseDueRounds();
     } finally {
-      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+      await this.safeReleaseLock(lockKey, lockToken);
     }
   }
 
@@ -338,6 +338,18 @@ export class TournamentSchedulerService {
     } catch (error) {
       this.logger.error({
         event: 'tournament_scheduler_round_close_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private async safeReleaseLock(lockKey: string, lockToken: string): Promise<void> {
+    try {
+      await this.cache.releaseAdvisoryLock(lockKey, lockToken);
+    } catch (error) {
+      this.logger.warn({
+        event: 'tournament_scheduler_lock_release_failed',
+        lockKey,
         error: error instanceof Error ? error.message : String(error),
       });
     }

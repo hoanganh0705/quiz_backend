@@ -1,27 +1,20 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Delete,
-  All,
-  Param,
-  Query,
-  ParseIntPipe,
-  DefaultValuePipe,
+  BadRequestException,
   Body,
-  ParseUUIDPipe,
-  HttpException,
+  Controller,
+  DefaultValuePipe,
+  Delete,
+  Get,
+  HttpCode,
   HttpStatus,
+  Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
+  Post,
+  Query,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import {
-  ApiTags,
-  ApiOperation,
-  ApiParam,
-  ApiOkResponse,
-  ApiQuery,
-  ApiBody,
-} from '@nestjs/swagger';
+import { ApiTags, ApiOperation, ApiParam, ApiOkResponse, ApiQuery, ApiBody } from '@nestjs/swagger';
 import { Public } from '@/common/decorators/public.decorator';
 import { Transactional } from '@/common/interceptors/transactional.interceptor';
 import { ApiAuthAction, ApiAuthActionNoContent } from '@/common/swagger/swagger-decorators';
@@ -36,7 +29,6 @@ import { SocialPresenter } from '../presenters/social.presenter';
 import {
   FriendRequestDto,
   FriendDto,
-  SocialCountsDto,
   RelationshipStatusDto,
   BlockedUserDto,
   SearchableUserDto,
@@ -101,7 +93,7 @@ export class SocialController {
   @Get('users/search')
   @ApiAuthAction()
   @ApiOperation({ summary: 'Search users by username' })
-  @ApiOkResourceList(SearchableUserDto, 'cursor', { description: 'Search results returned' })
+  @ApiOkResourceArray(SearchableUserDto, { description: 'Search results returned' })
   @ApiQuery({ name: 'q', description: 'Search query', schema: { type: 'string' } })
   @ApiQuery({
     name: 'limit',
@@ -124,50 +116,17 @@ export class SocialController {
   @ApiOkResource(FriendLeaderboardDto, { description: 'Friend leaderboard returned' })
   async getFriendLeaderboard(
     @CurrentUser() user: JwtPayload,
-    @Query('period', new DefaultValuePipe('weekly')) period: 'weekly' | 'monthly' | 'all_time',
+    @Query('period', new DefaultValuePipe('weekly')) period: string,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
   ) {
-    const raw = await this.socialService.getFriendLeaderboard(user, period, limit);
-    return this.presenter.getFriendLeaderboard(this.normaliseFriendLeaderboard(raw));
-  }
-
-  private normaliseFriendLeaderboard(
-    raw: unknown,
-  ): import('@/modules/social/dto/response').FriendLeaderboardDto {
-    const source = raw as {
-      period: 'weekly' | 'monthly' | 'all_time';
-      entries: Array<{
-        rank: number;
-        userId: string;
-        username: string;
-        displayName: string | null;
-        avatarUrl: string | null;
-        xp: number;
-        friendSince: string;
-      }>;
-      currentUserRank?: number | null | { rank: number; xp: number; totalParticipants: number };
-      totalParticipants: number;
-    };
-    const total = source.totalParticipants;
-    let currentUserRank: { rank: number; xp: number; totalParticipants: number } | null = null;
-    if (typeof source.currentUserRank === 'number' && source.currentUserRank !== null) {
-      currentUserRank = {
-        rank: source.currentUserRank,
-        xp: 0,
-        totalParticipants: total,
-      };
-    } else if (source.currentUserRank && typeof source.currentUserRank === 'object') {
-      currentUserRank = source.currentUserRank;
+    if (period !== 'weekly' && period !== 'monthly' && period !== 'all_time') {
+      throw new BadRequestException('period must be one of: weekly, monthly, all_time');
     }
-
-    return {
-      period: source.period,
-      entries: source.entries,
-      currentUserRank,
-      totalParticipants: total,
-      staleAt: null,
-      isStale: false,
-    };
+    if (limit < 1 || limit > 100) {
+      throw new BadRequestException('limit must be between 1 and 100');
+    }
+    const raw = await this.socialService.getFriendLeaderboard(user, period, limit);
+    return this.presenter.getFriendLeaderboard(raw);
   }
 
   // ─── Friend Requests ──────────────────────────────────────────────────────
@@ -210,8 +169,8 @@ export class SocialController {
   }
 
   @throttle('respondFriendRequest')
-  @Transactional()
   @Post('friend-requests/:friendshipId/respond')
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Accept or decline a friend request' })
   @ApiAuthActionNoContent('Friend request responded to')
   @ApiBody({ type: RespondFriendRequestDto })
@@ -224,8 +183,8 @@ export class SocialController {
   }
 
   @throttle('cancelFriendRequest')
-  @Transactional()
   @Delete('friend-requests/:friendshipId')
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Cancel a sent friend request' })
   @ApiAuthActionNoContent('Friend request cancelled')
   async cancelFriendRequest(
@@ -254,14 +213,17 @@ export class SocialController {
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
     @Query('cursor') cursor?: string,
   ) {
+    if (limit < 1 || limit > 100) {
+      throw new BadRequestException('limit must be between 1 and 100');
+    }
     return this.presenter.getFriendsOfUser(
       await this.socialService.getFriendsOfUser(user.sub, targetUserId, limit, cursor ?? null),
     );
   }
 
   @throttle('removeFriend')
-  @Transactional()
   @Delete('friends/:userId')
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Remove a friend' })
   @ApiAuthActionNoContent('Friend removed')
   @ApiParam({
@@ -312,10 +274,10 @@ export class SocialController {
   // ─── Blocking ────────────────────────────────────────────────────────────
 
   @throttle('blockUser')
-  @Transactional()
   @Post('block/:userId')
+  @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Block a user' })
-  @ApiAuthActionNoContent('User blocked')
+  @ApiAuthAction()
   @ApiCreatedResource(MessageResponseDto, { description: 'User blocked' })
   @ApiParam({
     name: 'userId',
@@ -334,8 +296,8 @@ export class SocialController {
   }
 
   @throttle('unblockUser')
-  @Transactional()
   @Delete('block/:userId')
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Unblock a user' })
   @ApiAuthActionNoContent('User unblocked')
   @ApiParam({

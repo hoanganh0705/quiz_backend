@@ -1,15 +1,24 @@
-import { IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Type } from 'class-transformer';
+import { IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+
+import {
+  BOOKMARK_DEFAULT_PAGE_LIMIT,
+  BOOKMARK_SEARCH_MAX_LENGTH,
+  BOOKMARK_SEARCH_MIN_LENGTH,
+} from '../../bookmark.constants';
 
 export class SearchBookmarksQueryDto {
   @ApiProperty({
     description: 'Search term matched against quiz title and slug',
     example: 'react',
-    minLength: 2,
+    minLength: BOOKMARK_SEARCH_MIN_LENGTH,
+    maxLength: BOOKMARK_SEARCH_MAX_LENGTH,
   })
   @IsString()
-  @MinLength(2)
+  @MinLength(BOOKMARK_SEARCH_MIN_LENGTH)
+  @MaxLength(BOOKMARK_SEARCH_MAX_LENGTH)
   q!: string;
 
   @ApiPropertyOptional({
@@ -25,12 +34,12 @@ export class SearchBookmarksQueryDto {
     description: 'Maximum number of items to return (1–100)',
     minimum: 1,
     maximum: 100,
-    default: 10,
+    default: BOOKMARK_DEFAULT_PAGE_LIMIT,
   })
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
   @Max(100)
-  limit?: number = 10;
+  limit?: number = BOOKMARK_DEFAULT_PAGE_LIMIT;
 }

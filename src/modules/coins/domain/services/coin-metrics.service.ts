@@ -1,55 +1,23 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
-import type { CoinReason } from '../types/coin.types';
-import type { CoinSpendCategory } from '../ports/coin-spend.port';
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
 
-type _CoinMetricEvent =
-  | {
-      event: 'coin_event_processed' | 'coin_event_truncated_by_cap';
-      metric: 'coin_events_processed_total';
-      reason: CoinReason;
-      outcome: 'committed' | 'truncated_by_cap';
-    }
-  | {
-      event: 'coin_event_rejected_validation';
-      metric: 'coin_events_processed_total';
-      reason: string;
-      outcome: 'rejected_validation';
-    }
-  | {
-      event: 'coin_wallet_balance_drift_detected';
-      metric: 'coin_wallet_balance_drift_total';
-    }
-  | {
-      event: 'coin_insufficient_error';
-      metric: 'coin_insufficient_errors_total';
-      category: CoinSpendCategory;
-    }
-  | {
-      event: 'coin_refund_processed' | 'coin_refund_replay';
-      metric: 'coin_refunds_total';
-      outcome: 'processed' | 'idempotent_replay';
-    }
-  | {
-      event: 'coin_admin_adjustment_ok';
-      metric: 'coin_admin_adjustments_total';
-      outcome: 'ok';
-    }
-  | {
-      event: 'coin_admin_adjustment_refused';
-      metric: 'coin_admin_adjustments_total';
-      outcome: 'refused';
-    };
+import type { CoinSpendCategory } from '../ports/coin-spend.port';
+import type { CoinReason } from '../types/coin.types';
 
 @Injectable()
 export class CoinMetricsService {
   constructor(
     @InjectPinoLogger(CoinMetricsService.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly registry?: MetricsRegistry,
   ) {}
 
   recordEventProcessed(reason: CoinReason): void {
+    this.registry?.incCoinCounter('eventsProcessed', { reason, outcome: 'committed' });
     this.logger.info({
       metric: 'coin_events_processed_total',
       metricType: 'counter',
@@ -61,6 +29,7 @@ export class CoinMetricsService {
   }
 
   recordEventTruncatedByCap(reason: CoinReason): void {
+    this.registry?.incCoinCounter('eventsProcessed', { reason, outcome: 'truncated_by_cap' });
     this.logger.warn({
       metric: 'coin_events_processed_total',
       metricType: 'counter',
@@ -72,6 +41,7 @@ export class CoinMetricsService {
   }
 
   recordEventRejectedValidation(reason: string): void {
+    this.registry?.incCoinCounter('eventsProcessed', { reason, outcome: 'rejected_validation' });
     this.logger.warn({
       metric: 'coin_events_processed_total',
       metricType: 'counter',
@@ -83,6 +53,7 @@ export class CoinMetricsService {
   }
 
   recordWalletBalanceDrift(): void {
+    this.registry?.incCoinCounter('walletBalanceDrift');
     this.logger.error({
       metric: 'coin_wallet_balance_drift_total',
       metricType: 'counter',
@@ -92,6 +63,7 @@ export class CoinMetricsService {
   }
 
   recordInsufficientCoins(category: CoinSpendCategory): void {
+    this.registry?.incCoinCounter('insufficientErrors', { category });
     this.logger.warn({
       metric: 'coin_insufficient_errors_total',
       metricType: 'counter',
@@ -101,17 +73,8 @@ export class CoinMetricsService {
     });
   }
 
-  recordRefund(outcome: 'processed' | 'idempotent_replay'): void {
-    this.logger.info({
-      metric: 'coin_refunds_total',
-      metricType: 'counter',
-      increment: 1,
-      event: outcome === 'processed' ? 'coin_refund_processed' : 'coin_refund_replay',
-      outcome,
-    });
-  }
-
   recordAdminAdjustmentOk(): void {
+    this.registry?.incCoinCounter('adminAdjustments', { outcome: 'ok' });
     this.logger.info({
       metric: 'coin_admin_adjustments_total',
       metricType: 'counter',
@@ -122,6 +85,7 @@ export class CoinMetricsService {
   }
 
   recordAdminAdjustmentRefused(): void {
+    this.registry?.incCoinCounter('adminAdjustments', { outcome: 'refused' });
     this.logger.warn({
       metric: 'coin_admin_adjustments_total',
       metricType: 'counter',

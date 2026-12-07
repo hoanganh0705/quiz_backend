@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { NotificationChannelService } from '../../infrastructure/adapters/notification-channel.service';
+import {
+  NOTIFICATION_CHANNEL_SERVICE,
+  type NotificationSenderPort,
+} from '../ports/notification-ports';
 
 export interface ReviewSubmittedParams {
   quizCreatorId: string;
@@ -23,7 +26,8 @@ export interface ReviewDeletedParams {
 @Injectable()
 export class ReviewNotificationService {
   constructor(
-    private readonly channelService: NotificationChannelService,
+    @Inject(NOTIFICATION_CHANNEL_SERVICE)
+    private readonly channelService: NotificationSenderPort,
     @InjectPinoLogger(ReviewNotificationService.name)
     private readonly logger: PinoLogger,
   ) {}

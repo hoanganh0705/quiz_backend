@@ -15,14 +15,12 @@ import { DatabaseModule } from '@/core/database/database.module';
 import { USER_REPOSITORY_PORT } from './domain/ports/user-repository.port';
 import { USER_DOMAIN_EVENT_BUS } from './domain/events/user-domain-event-bus.port';
 import { USER_SEARCH_PORT } from './domain/ports/user-search.port';
-import { QUIZ_LISTING_PORT } from '@/modules/quiz/domain/analytics/ports/quiz-listing.port';
 import {
   USER_ACTIVITY_SERVICE,
   UserActivityServiceImpl,
 } from './application/user-activity.service';
 import { UserPresenter } from './transport/presenters/user.presenter';
 import { QuizModule } from '@/modules/quiz/quiz.module';
-import { QuizApplicationService } from '@/modules/quiz/application/quiz.application.service';
 import { StreakService } from './domain/services/streak.service';
 import { RankingModule } from '@/modules/ranking/ranking.module';
 import { RankingXpStreakListenerAdapter } from './infrastructure/adapters/ranking-xp-streak-listener.adapter';
@@ -61,7 +59,6 @@ import { UserActivityCleanupScheduler } from './infrastructure/scheduler/user-ac
     { provide: USER_DOMAIN_EVENT_BUS, useExisting: UserDomainEventBus },
     { provide: USER_SEARCH_PORT, useExisting: UserSearchAdapter },
     { provide: USER_ACTIVITY_SERVICE, useExisting: UserActivityServiceImpl },
-    { provide: QUIZ_LISTING_PORT, useExisting: QuizApplicationService },
     { provide: USER_DOMAIN_SERVICE, useExisting: UserDomainService },
     StreakService,
     RankingXpStreakListenerAdapter,
@@ -73,17 +70,12 @@ import { UserActivityCleanupScheduler } from './infrastructure/scheduler/user-ac
     UserActivityCleanupScheduler,
   ],
   exports: [
-    UserApplicationService,
     UserDomainService,
     USER_REPOSITORY_PORT,
     USER_DOMAIN_EVENT_BUS,
     USER_SEARCH_PORT,
     USER_ACTIVITY_SERVICE,
     USER_DOMAIN_SERVICE,
-    UserDomainEventBus,
-    UserActivityServiceImpl,
-    StreakService,
-    UserProfileBundleService,
   ],
 })
 export class UserModule {}

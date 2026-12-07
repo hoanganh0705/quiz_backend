@@ -200,7 +200,7 @@ describe('CommentGateway.serializeEvent (via pushToQuiz/pushToUser)', () => {
     });
   });
 
-  it('serialises comment_hidden with snapshot into the wire payload', () => {
+  it('serialises comment_hidden with redacted snapshot and omits moderatorId', () => {
     const { gateway, toRoom } = makeGateway();
 
     const event: CommentHiddenEvent = {
@@ -219,14 +219,15 @@ describe('CommentGateway.serializeEvent (via pushToQuiz/pushToUser)', () => {
       eventType: 'comment_hidden',
       commentId: 'comment-1',
       quizId: 'quiz-1',
-      moderatorId: 'mod-1',
     });
+    expect(payload).not.toHaveProperty('moderatorId');
     const hiddenSnapshot = payload.snapshot as CommentSnapshot;
     expect(hiddenSnapshot.isHidden).toBe(true);
+    expect(hiddenSnapshot.body).toBe('');
     expect(hiddenSnapshot.id).toBe('comment-1');
   });
 
-  it('serialises comment_restored with snapshot into the wire payload', () => {
+  it('serialises comment_restored with snapshot and omits moderatorId', () => {
     const { gateway, toRoom } = makeGateway();
 
     const event: CommentRestoredEvent = {
@@ -245,8 +246,8 @@ describe('CommentGateway.serializeEvent (via pushToQuiz/pushToUser)', () => {
       eventType: 'comment_restored',
       commentId: 'comment-1',
       quizId: 'quiz-1',
-      moderatorId: 'mod-1',
     });
+    expect(payload).not.toHaveProperty('moderatorId');
     const restoredSnapshot = payload.snapshot as CommentSnapshot;
     expect(restoredSnapshot.isHidden).toBe(false);
   });

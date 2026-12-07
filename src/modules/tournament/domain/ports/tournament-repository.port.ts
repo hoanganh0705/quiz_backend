@@ -251,6 +251,7 @@ export interface TournamentRepositoryPort {
     tournamentId: string;
     userId: string;
     nowIso: string;
+    allowedStatuses?: readonly TournamentStatus[];
     /** Optional transaction client. When provided, the operation joins the caller's transaction. */
     tx?: unknown;
   }): Promise<TournamentParticipantRow | null>;
@@ -337,6 +338,17 @@ export interface TournamentRepositoryPort {
   listTournamentsStartingSoon(params: {
     windowStartIso: string;
     windowEndIso: string;
+  }): Promise<TournamentRow[]>;
+
+  markStartingSoonNotified(params: {
+    tournamentId: string;
+    nowIso: string;
+    tx?: unknown;
+  }): Promise<TournamentRow | null>;
+
+  listDueTournamentFinalizations(params: {
+    limit: number;
+    nowIso: string;
   }): Promise<TournamentRow[]>;
 
   /**

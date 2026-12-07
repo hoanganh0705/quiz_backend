@@ -1,13 +1,23 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { sql } from 'drizzle-orm';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { parsePositiveIntEnv } from '@/core/config/env.parsers';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import { userActivityEvents } from '@/core/database/schema/user/schema';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import type { DrizzleDB } from '@/core/database/database.module';
 
-const USER_ACTIVITY_RETENTION_DAYS = Number(process.env['USER_ACTIVITY_RETENTION_DAYS'] ?? 180);
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+
+const USER_ACTIVITY_RETENTION_DAYS = parsePositiveIntEnv(
+  process.env['USER_ACTIVITY_RETENTION_DAYS'],
+  180,
+  'USER_ACTIVITY_RETENTION_DAYS',
+);
 const USER_ACTIVITY_CLEANUP_LOCK_KEY = 'user:cron:activity_cleanup';
 const USER_ACTIVITY_CLEANUP_LOCK_TTL_MS = 15 * 60 * 1000;
 
@@ -52,17 +62,29 @@ export class UserActivityCleanupScheduler implements OnModuleDestroy {
     }
 
     try {
-      const cutoff = new Date(Date.now() - USER_ACTIVITY_RETENTION_DAYS * 86_400_000)
-        .toISOString()
-        .slice(0, 19)
-        .replace('T', ' ');
+      const cutoff = new Date(Date.now() - USER_ACTIVITY_RETENTION_DAYS * 86_400_000).toISOString();
+      const batchSize = 1_000;
+      let deletedCount = 0;
 
-      const deletedCount =
-        (
-          (await this.db
-            .delete(userActivityEvents)
-            .where(sql`created_at < ${cutoff}::timestamptz`)) as { rowCount?: number }
-        ).rowCount ?? 0;
+      while (true) {
+        const result = (await this.db.execute(sql`
+          WITH doomed AS (
+            SELECT event_id
+            FROM ${userActivityEvents}
+            WHERE created_at < ${cutoff}::timestamptz
+            LIMIT ${batchSize}
+          )
+          DELETE FROM ${userActivityEvents} e
+          USING doomed d
+          WHERE e.event_id = d.event_id
+        `)) as { rowCount?: number };
+
+        const batchDeleted = result.rowCount ?? 0;
+        deletedCount += batchDeleted;
+        if (batchDeleted < batchSize) {
+          break;
+        }
+      }
 
       this.logger.info({
         event: 'user_activity_cleanup_complete',

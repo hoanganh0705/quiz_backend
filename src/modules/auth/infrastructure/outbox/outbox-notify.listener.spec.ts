@@ -241,4 +241,44 @@ describe('OutboxNotifyListener', () => {
     ).processPendingEvents;
     expect(processPendingEvents).toHaveBeenCalledTimes(1);
   });
+
+  it('advances exponential backoff delays on consecutive scheduleReconnect calls and stops after onModuleDestroy', async () => {
+    jest.useFakeTimers();
+    const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+
+    try {
+      const processor = {
+        processPendingEvents: jest.fn().mockResolvedValue(undefined),
+      } as unknown as OutboxProcessorService;
+
+      const listener = new OutboxNotifyListener(
+        makeDrizzleStub() as never,
+        processor,
+        makeLogger() as never,
+      );
+
+      const internals = listener as unknown as {
+        scheduleReconnect(): void;
+        reconnectTimer: NodeJS.Timeout | null;
+      };
+
+      internals.scheduleReconnect();
+      expect(setTimeoutSpy).toHaveBeenLastCalledWith(expect.any(Function), 100);
+      clearTimeout(internals.reconnectTimer!);
+      internals.reconnectTimer = null;
+
+      internals.scheduleReconnect();
+      expect(setTimeoutSpy).toHaveBeenLastCalledWith(expect.any(Function), 500);
+      clearTimeout(internals.reconnectTimer!);
+      internals.reconnectTimer = null;
+
+      await listener.onModuleDestroy();
+      const callsBefore = setTimeoutSpy.mock.calls.length;
+      internals.scheduleReconnect();
+      expect(setTimeoutSpy.mock.calls.length).toBe(callsBefore);
+    } finally {
+      setTimeoutSpy.mockRestore();
+      jest.useRealTimers();
+    }
+  });
 });

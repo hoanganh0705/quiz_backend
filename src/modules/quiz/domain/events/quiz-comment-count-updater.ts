@@ -1,11 +1,13 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  COMMENT_DOMAIN_EVENT_BUS,
-  type CommentDomainEventBusPort,
-} from '@/modules/comment/domain/events/comment-event-bus.port';
+
+import { COMMENT_DOMAIN_EVENT_BUS } from '@/modules/comment/domain/events/comment-event-bus.port';
+
+import { QuizCacheService } from '../../application/quiz-cache.service';
+
+import type { CommentDomainEventBusPort } from '@/modules/comment/domain/events/comment-event-bus.port';
 import type { CommentDomainEvent } from '@/modules/comment/domain/events/comment.events';
-import { QUIZ_ANALYTICS_PORT, type QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
 
 @Injectable()
 export class QuizCommentCountUpdater implements OnModuleInit, OnModuleDestroy {
@@ -14,8 +16,7 @@ export class QuizCommentCountUpdater implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(forwardRef(() => COMMENT_DOMAIN_EVENT_BUS))
     private readonly commentEventBus: CommentDomainEventBusPort,
-    @Inject(QUIZ_ANALYTICS_PORT)
-    private readonly quizAnalytics: QuizAnalyticsPort,
+    private readonly quizCache: QuizCacheService,
     @InjectPinoLogger(QuizCommentCountUpdater.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -38,9 +39,12 @@ export class QuizCommentCountUpdater implements OnModuleInit, OnModuleDestroy {
     }
 
     try {
-      await this.quizAnalytics.invalidateQuizMetrics(quizId);
+      await Promise.all([
+        this.quizCache.invalidateStats(quizId),
+        this.quizCache.invalidateAggregate(quizId),
+      ]);
       this.logger.debug({
-        event: 'quiz_comment_event_invalidated_metrics',
+        event: 'quiz_comment_event_invalidated_cache',
         eventType: event.eventType,
         quizId,
       });
@@ -54,7 +58,6 @@ export class QuizCommentCountUpdater implements OnModuleInit, OnModuleDestroy {
   }
 
   private extractQuizId(event: CommentDomainEvent): string | null {
-    const candidate = (event as { quizId?: unknown }).quizId;
-    return typeof candidate === 'string' ? candidate : null;
+    return 'quizId' in event && typeof event.quizId === 'string' ? event.quizId : null;
   }
 }

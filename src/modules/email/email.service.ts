@@ -19,6 +19,25 @@ type EmailJobName =
 type EmailJobData =
   SendVerificationEmailJobData | SendPasswordResetEmailJobData | SendPaymentReceiptEmailJobData;
 
+const ENQUEUE_ERROR_MESSAGES: Record<EmailJobName, string> = {
+  [EMAIL_JOB_NAMES.SEND_VERIFICATION_EMAIL]: 'Unable to queue verification email',
+  [EMAIL_JOB_NAMES.SEND_PASSWORD_RESET_EMAIL]: 'Unable to queue password reset email',
+  [EMAIL_JOB_NAMES.SEND_PAYMENT_RECEIPT_EMAIL]: 'Unable to queue payment receipt email',
+};
+
+const SENSITIVE_AUTH_EMAIL_JOB_NAMES = new Set<EmailJobName>([
+  EMAIL_JOB_NAMES.SEND_VERIFICATION_EMAIL,
+  EMAIL_JOB_NAMES.SEND_PASSWORD_RESET_EMAIL,
+]);
+
+const SENSITIVE_AUTH_JOB_REMOVAL_POLICY = {
+  removeOnComplete: true,
+  removeOnFail: {
+    age: 3_600,
+    count: 500,
+  },
+} as const;
+
 @Injectable()
 export class EmailService implements EmailProvider, OnModuleDestroy {
   constructor(
@@ -62,9 +81,14 @@ export class EmailService implements EmailProvider, OnModuleDestroy {
     const correlationId = getCorrelationId() ?? createCorrelationId();
     const data = { ...payload, correlationId } as EmailJobData;
 
+    const removalPolicy = SENSITIVE_AUTH_EMAIL_JOB_NAMES.has(jobName)
+      ? SENSITIVE_AUTH_JOB_REMOVAL_POLICY
+      : {};
+
     try {
       const job = await this.emailQueue.add(jobName, data, {
         ...DEFAULT_BULLMQ_JOB_OPTIONS,
+        ...removalPolicy,
         ...(jobId ? { jobId } : {}),
       });
       this.logger.info({
@@ -81,12 +105,7 @@ export class EmailService implements EmailProvider, OnModuleDestroy {
         correlationId,
         message: error instanceof Error ? error.message : 'Unknown enqueue error',
       });
-      throw new Error(
-        jobName === EMAIL_JOB_NAMES.SEND_PASSWORD_RESET_EMAIL
-          ? 'Unable to queue password reset email'
-          : 'Unable to queue verification email',
-        { cause: error },
-      );
+      throw new Error(ENQUEUE_ERROR_MESSAGES[jobName], { cause: error });
     }
   }
 }

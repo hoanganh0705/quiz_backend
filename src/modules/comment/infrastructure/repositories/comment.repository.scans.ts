@@ -289,7 +289,8 @@ export async function multiReplyScan(
     .select(commentScanSelection)
     .from(commentRows)
     .where(and(inArray(commentRows.parentCommentId, topLevelIds), isNull(commentRows.deletedAt)))
-    .orderBy(asc(commentRows.createdAt));
+    .orderBy(asc(commentRows.createdAt))
+    .limit(topLevelIds.length * limitPerParent);
 
   if (rows.length === 0) return [];
 

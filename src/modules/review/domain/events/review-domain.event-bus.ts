@@ -1,11 +1,15 @@
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
-import type {
-  ReviewDomainEventBusPort,
-  PublishedReviewDomainEvent,
-} from './review-domain-event-bus.port';
+
 import { TracingProvider } from '@/core/observability/tracing.provider';
+
+import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
+
+import type {
+  PublishedReviewDomainEvent,
+  ReviewDomainEventBusPort,
+} from './review-domain-event-bus.port';
 
 @Injectable()
 export class ReviewDomainEventBus
@@ -20,17 +24,5 @@ export class ReviewDomainEventBus
     tracing?: TracingProvider,
   ) {
     super(logger, { logEventName: 'review_event' }, tracing);
-  }
-
-  subscribe(handler: (event: PublishedReviewDomainEvent) => void): () => void {
-    return super.subscribe(handler);
-  }
-
-  dispatchToSubscribers(event: PublishedReviewDomainEvent): void {
-    super.dispatchToSubscribers(event);
-  }
-
-  async dispatchStrict(event: PublishedReviewDomainEvent): Promise<void> {
-    await super.dispatchStrict(event);
   }
 }

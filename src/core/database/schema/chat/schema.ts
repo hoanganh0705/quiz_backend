@@ -43,10 +43,6 @@ export const conversations = pgTable(
       .notNull(),
   },
   (table) => [
-    index('idx_conversations_participant_a').using(
-      'btree',
-      table.participantAId.asc().nullsLast().op('uuid_ops'),
-    ),
     index('idx_conversations_participant_b').using(
       'btree',
       table.participantBId.asc().nullsLast().op('uuid_ops'),

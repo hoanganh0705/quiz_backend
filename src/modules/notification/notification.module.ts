@@ -40,6 +40,7 @@ import { NotificationGateway } from './transport/gateway/notification.gateway';
 import { NotificationWebSocketListener } from './infrastructure/adapters/notification-websocket-listener.adapter';
 import { NotificationPresenter } from './transport/presenters/notification.presenter';
 import { NotificationCleanupScheduler } from './infrastructure/scheduler/notification-cleanup.scheduler';
+import { NotificationOutboxAdapter } from './infrastructure/outbox/notification-outbox.adapter';
 
 import { CommentModule } from '@/modules/comment/comment.module';
 import { UserModule } from '@/modules/user/user.module';
@@ -82,6 +83,7 @@ import { ReviewModule } from '@/modules/review/review.module';
     NotificationDomainEventBus,
     NotificationApplicationService,
     NotificationCleanupScheduler,
+    NotificationOutboxAdapter,
     RankNotificationService,
     {
       provide: RANK_NOTIFICATION_PORT,
@@ -128,25 +130,14 @@ import { ReviewModule } from '@/modules/review/review.module';
     NOTIFICATION_REPOSITORY_PORT,
     NOTIFICATION_PREFERENCES_REPOSITORY_PORT,
     NOTIFICATION_CHANNEL_SERVICE,
-    NOTIFICATION_CHANNEL_SERVICE_INSTANCE,
-    NOTIFICATION_DOMAIN_EVENT_BUS,
     NotificationService,
     NotificationChannelService,
-    NotificationDomainEventBus,
-    NotificationApplicationService,
-    NotificationCleanupScheduler,
-    RankNotificationService,
+    NotificationOutboxAdapter,
     RANK_NOTIFICATION_PORT,
-    TournamentNotificationService,
     TOURNAMENT_NOTIFICATION_PORT,
-    InstanceNotificationService,
     INSTANCE_NOTIFICATION_PORT,
-    SocialNotificationService,
     SOCIAL_NOTIFICATION_PORT,
-    AchievementNotificationService,
     ACHIEVEMENT_NOTIFICATION_PORT,
-
-    AuthSecurityNotificationService,
     AUTH_SECURITY_NOTIFICATION_PORT,
   ],
 })

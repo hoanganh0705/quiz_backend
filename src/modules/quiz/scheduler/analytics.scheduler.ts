@@ -8,6 +8,7 @@ import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.he
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 
 const ANALYTICS_LOCK_TTL_MS = 10 * 60 * 1000;
+const ANALYTICS_HEAVY_JOB_LOCK_TTL_MS = 30 * 60 * 1000;
 
 const ANALYTICS_LOCK_KEYS = Object.freeze({
   TRENDING: 'analytics:cron:trending_refresh',
@@ -35,9 +36,14 @@ export class AnalyticsSchedulerService {
   private async runIfLockAcquired(args: {
     lockKey: string;
     job: string;
+    lockTtlMs?: number;
     body: () => Promise<void>;
   }): Promise<void> {
-    const lockToken = await this.acquireLockOrSkip(args.lockKey, args.job);
+    const lockToken = await this.acquireLockOrSkip(
+      args.lockKey,
+      args.job,
+      args.lockTtlMs ?? ANALYTICS_LOCK_TTL_MS,
+    );
     if (lockToken === null) return;
     try {
       await args.body();
@@ -46,13 +52,17 @@ export class AnalyticsSchedulerService {
     }
   }
 
-  private async acquireLockOrSkip(lockKey: string, job: string): Promise<string | null> {
+  private async acquireLockOrSkip(
+    lockKey: string,
+    job: string,
+    lockTtlMs: number,
+  ): Promise<string | null> {
     const result = await acquireSchedulerLockOrRecordSkip({
       cache: this.cache,
       circuit: this.redisCircuit,
       metrics: this.metrics,
       lockKey,
-      lockTtlMs: ANALYTICS_LOCK_TTL_MS,
+      lockTtlMs,
       job,
     });
     if (result.acquired) return result.token;
@@ -114,14 +124,15 @@ export class AnalyticsSchedulerService {
   }
 
   /**
-   * Full metrics rebuild every Sunday at 3 AM
-   * Complete metric recalculation
+   * Full metrics rebuild every Sunday at 3:15 AM (staggered away from
+   * the hourly popularity job at :00 and 5-minute trending bursts).
    */
-  @Cron('0 3 * * 0')
+  @Cron('15 3 * * 0')
   async handleFullRebuild(): Promise<void> {
     return this.runIfLockAcquired({
       lockKey: ANALYTICS_LOCK_KEYS.FULL_REBUILD,
       job: 'analytics-full-rebuild',
+      lockTtlMs: ANALYTICS_HEAVY_JOB_LOCK_TTL_MS,
       body: async () => {
         this.logger.info({ event: 'cron_full_rebuild_start' });
         try {

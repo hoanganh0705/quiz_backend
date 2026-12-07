@@ -20,12 +20,10 @@ import {
   ApiOkResourceArray,
   ApiOkResourceList,
 } from '@/common/swagger/api-ok';
-import { FollowedTagItemDto } from '../../dto/response/parity-response.dto';
 import { DeleteTagResponseDto } from '../../dto/response/delete-tag-response.dto';
-import {
-  RankedTagResponseDto,
-  TagAnalyticsResponseDto,
-} from '../../dto/response/parity-response.dto';
+import { FollowedTagItemDto } from '../../dto/response/followed-tag-item.dto';
+import { RankedTagResponseDto } from '../../dto/response/ranked-tag-response.dto';
+import { TagAnalyticsResponseDto } from '../../dto/response/tag-analytics-response.dto';
 import { TagResponseDto } from '../../dto/response/tag-response.dto';
 import { QuizListItemDto } from '@/modules/quiz/dto/response/quiz-list-item.dto';
 import { TAG_QUIZZES_EXAMPLE } from './examples/tag.examples';
@@ -66,15 +64,12 @@ import {
   restoreUnauthorizedExample,
   tagBySlugInternalErrorExample,
   tagBySlugNotFoundExample,
-  tagByIdInternalErrorExample,
-  tagByIdNotFoundExample,
   tagQuizzesInternalErrorExample,
   tagQuizzesNotFoundExample,
   trendingBadRequestExample,
   trendingInternalErrorExample,
   unfollowForbiddenExample,
   unfollowInternalErrorExample,
-  unfollowNotFoundExample,
   unfollowTooManyRequestsExample,
   unfollowUnauthorizedExample,
   unfollowBadRequestExample,
@@ -146,9 +141,6 @@ const problem = {
 const resourceOk = <T extends Type>(model: T, description: string, example?: unknown) =>
   ApiOkResource(model, { description, example });
 
-const resourceOkArray = <T extends Type>(model: T, description: string) =>
-  ApiOkResourceArray(model, { description });
-
 const resourceCreated = <T extends Type>(model: T, description: string, example?: unknown) =>
   ApiCreatedResource(model, { description, example });
 
@@ -185,6 +177,7 @@ export const ApiTagQuizzesResponse = (): MethodDecorator =>
       description: 'Returns the quizzes in the tag.',
       example: TAG_QUIZZES_EXAMPLE,
     }),
+    ApiBadRequestResponse(problem.badRequest(listTagsBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(tagQuizzesNotFoundExample)),
     ApiInternalServerErrorResponse(problem.internalError(tagQuizzesInternalErrorExample)),
   );
@@ -230,12 +223,11 @@ export const ApiUnfollowTagResponse = (): MethodDecorator =>
   applyDecorators(
     ApiBearerAuth(AUTH_SECURITY_NAME),
     ApiNoContentResponse({
-      description: 'Tag unfollowed successfully',
+      description: 'Tag unfollowed successfully (idempotent — succeeds silently if not following)',
     }),
     ApiBadRequestResponse(problem.badRequest(unfollowBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(unfollowUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(unfollowForbiddenExample)),
-    ApiNotFoundResponse(problem.notFound(unfollowNotFoundExample)),
     ApiTooManyRequestsResponse(problem.tooManyRequests(unfollowTooManyRequestsExample)),
     ApiInternalServerErrorResponse(problem.internalError(unfollowInternalErrorExample)),
   );
@@ -248,6 +240,7 @@ export const ApiRestoreTagResponse = (): MethodDecorator =>
       'Returns the restored tag.',
       TAG_RESTORED_EXAMPLE,
     ),
+    ApiBadRequestResponse(problem.badRequest(updateTagBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(restoreUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(restoreForbiddenExample)),
     ApiNotFoundResponse(problem.notFound(restoreNotFoundExample)),
@@ -274,29 +267,9 @@ export const ApiTagBySlugResponse = (): MethodDecorator =>
       'Returns the requested tag.',
       TAG_DETAIL_EXAMPLE,
     ),
+    ApiBadRequestResponse(problem.badRequest(listTagsBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(tagBySlugNotFoundExample)),
     ApiInternalServerErrorResponse(problem.internalError(tagBySlugInternalErrorExample)),
-  );
-
-export const ApiTagBySlugsResponse = (): MethodDecorator =>
-  applyDecorators(
-    resourceOkArray<typeof TagResponseDto>(
-      TagResponseDto,
-      'Returns the tags matching the supplied slugs. Missing slugs are silently omitted.',
-    ),
-    ApiBadRequestResponse(problem.badRequest(listTagsBadRequestExample)),
-    ApiInternalServerErrorResponse(problem.internalError(listTagsInternalErrorExample)),
-  );
-
-export const ApiTagByIdResponse = (): MethodDecorator =>
-  applyDecorators(
-    resourceOk<typeof TagResponseDto>(
-      TagResponseDto,
-      'Returns the requested tag.',
-      TAG_DETAIL_EXAMPLE,
-    ),
-    ApiNotFoundResponse(problem.notFound(tagByIdNotFoundExample)),
-    ApiInternalServerErrorResponse(problem.internalError(tagByIdInternalErrorExample)),
   );
 
 export const ApiCreateTagResponse = (): MethodDecorator =>
@@ -338,6 +311,7 @@ export const ApiDeleteTagResponse = (): MethodDecorator =>
       'Confirms the tag was deleted.',
       TAG_DELETE_MESSAGE_EXAMPLE,
     ),
+    ApiBadRequestResponse(problem.badRequest(updateTagBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(deleteTagUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(deleteTagForbiddenExample)),
     ApiNotFoundResponse(problem.notFound(deleteTagNotFoundExample)),

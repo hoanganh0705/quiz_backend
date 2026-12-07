@@ -126,14 +126,6 @@ function makeMetrics(): CoinMetricsService {
   return new CoinMetricsService(logger as never);
 }
 
-function makeConfigService(overrides: Record<string, unknown> = {}): {
-  get: (path: string) => unknown;
-} {
-  return {
-    get: (path: string) => overrides[path] ?? null,
-  };
-}
-
 const DEFAULT_DAILY_CAP = 10_000_000;
 
 function makeService(
@@ -148,10 +140,13 @@ function makeService(
   const repo = overrides.repo ?? new FakeCoinRepository();
   const spend = overrides.spend ?? new FakeCoinSpend();
   const ingestion = overrides.ingestion ?? new FakeCoinIngestion();
-  const config = makeConfigService(overrides.config ?? {});
+  const adminCfg = {
+    dailyCapPerAdmin:
+      (overrides.config?.['coinAdmin.dailyCapPerAdmin'] as number | undefined) ?? DEFAULT_DAILY_CAP,
+  };
   const metrics = overrides.metrics ?? makeMetrics();
-  const service = new CoinApplicationService(repo, spend, ingestion, config as never, metrics);
-  return { service, repo, spend, ingestion, config, metrics };
+  const service = new CoinApplicationService(repo as never, spend, ingestion, adminCfg, metrics);
+  return { service, repo, spend, ingestion, config: adminCfg, metrics };
 }
 
 describe('CoinApplicationService adminAdjust', () => {

@@ -15,6 +15,13 @@ export class CategoryAnalyticsNotFoundError extends CategoryDomainError {
   }
 }
 
+export class CategoryNameConflictError extends CategoryDomainError {
+  readonly code = 'CATEGORY_NAME_CONFLICT';
+  constructor(message = 'A category with this name already exists') {
+    super(message);
+  }
+}
+
 export class CategorySlugConflictError extends CategoryDomainError {
   readonly code = 'CATEGORY_SLUG_CONFLICT';
   constructor(message = 'A category with this slug already exists') {

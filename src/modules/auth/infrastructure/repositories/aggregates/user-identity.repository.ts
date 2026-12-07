@@ -1,16 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { and, eq, isNull, max, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
-import { activeCurrentStreakSql } from '@/common/database/streak.helper';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { users, userSessions } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { USER_IDENTITY_COLUMNS } from './user.types';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { users, userProfiles, userRanking, userSessions } from '@/core/database/schema';
-import type { UserMeRow } from '@/modules/user/domain/ports/user-repository.port';
-import {
-  type UserIdentityRow,
-  type UserWithPasswordRow,
-  USER_IDENTITY_COLUMNS,
-} from './user.types';
+import type { UserRole } from '@/common/types/user-role.type';
+import type { UserIdentityRow, UserWithPasswordRow } from './user.types';
 
 @Injectable()
 export class UserIdentityRepository {
@@ -21,7 +22,7 @@ export class UserIdentityRepository {
     username: string;
     email: string;
     isVerified: boolean;
-    role: 'admin' | 'moderator' | 'user';
+    role: UserRole;
   } | null> {
     const [user] = await this.db
       .select({
@@ -42,7 +43,7 @@ export class UserIdentityRepository {
     userId: string;
     username: string;
     email: string;
-    role: 'admin' | 'moderator' | 'user';
+    role: UserRole;
     isVerified: boolean;
   } | null> {
     const [user] = await this.db
@@ -102,31 +103,6 @@ export class UserIdentityRepository {
     return user ?? null;
   }
 
-  async findMeById(userId: string): Promise<UserMeRow | null> {
-    const [user] = await this.db
-      .select({
-        userId: users.userId,
-        username: users.username,
-        email: users.email,
-        xpTotal: sql<number>`COALESCE(${userRanking.allTimeXp}, 0)`,
-        currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
-        longestStreak: users.longestStreak,
-        settings: users.settings,
-        createdAt: users.createdAt,
-        updatedAt: users.updatedAt,
-        displayName: userProfiles.displayName,
-        avatarUrl: userProfiles.avatarUrl,
-        bio: userProfiles.bio,
-      })
-      .from(users)
-      .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
-      .leftJoin(userRanking, eq(users.userId, userRanking.userId))
-      .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
-      .limit(1);
-
-    return (user as UserMeRow | undefined) ?? null;
-  }
-
   async isEmailAvailable(email: string): Promise<boolean> {
     const result = await this.db
       .select({ userId: users.userId })
@@ -160,7 +136,7 @@ export class UserIdentityRepository {
         emailVerified: users.isVerified,
         lastPasswordChangedAt: users.passwordChangedAt,
         lastLoginAt: max(userSessions.lastUsedAt),
-        activeSessionCount: sql<number>`count(${userSessions.sessionId})`,
+        activeSessionCount: sql<number>`count(${userSessions.sessionId})::int`,
       })
       .from(users)
       .leftJoin(

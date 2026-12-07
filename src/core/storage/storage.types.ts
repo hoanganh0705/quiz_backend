@@ -48,6 +48,7 @@ export interface StoragePort {
   upload(input: UploadInput): Promise<UploadResult>;
   delete(publicId: string): Promise<void>;
   headObject(publicId: string): Promise<HeadObjectResult>;
+  getObjectHeaderBytes?(publicId: string, maxBytes?: number): Promise<Buffer | null>;
   deriveUrl(publicId: string, purpose: UploadPurpose): string;
 
   ping(): Promise<void>;

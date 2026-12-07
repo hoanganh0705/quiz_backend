@@ -1,5 +1,6 @@
-import type { ProblemCodeInfo } from '../problem-code.types';
 import { HttpStatus } from '@nestjs/common';
+
+import type { ProblemCodeInfo } from '../problem-code.types';
 
 export const CategoryProblemCodeMapping = {
   CATEGORY_NOT_FOUND: {
@@ -16,6 +17,11 @@ export const CategoryProblemCodeMapping = {
     status: HttpStatus.NOT_FOUND,
     title: 'NotFound',
     typeUri: 'https://api.quiz.local/problems/category-analytics-not-found',
+  },
+  CATEGORY_NAME_CONFLICT: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/category-name-conflict',
   },
   CATEGORY_SLUG_CONFLICT: {
     status: HttpStatus.CONFLICT,

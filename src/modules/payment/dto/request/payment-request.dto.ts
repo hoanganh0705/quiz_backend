@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Type } from 'class-transformer';
 import {
   IsIn,
@@ -11,6 +12,9 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
+
+import { PAYMENT_ORDER_STATUSES, PAYMENT_PRODUCT_TYPES } from '../../domain/types/payment.types';
+
 import type { PaymentOrderStatus, PaymentProductType } from '../../domain/types/payment.types';
 
 export class ListPaymentProductsQueryDto {
@@ -20,9 +24,9 @@ export class ListPaymentProductsQueryDto {
   @MaxLength(3)
   currency?: string;
 
-  @ApiPropertyOptional({ enum: ['coin_pack', 'subscription_pass'] })
+  @ApiPropertyOptional({ enum: PAYMENT_PRODUCT_TYPES })
   @IsOptional()
-  @IsIn(['coin_pack', 'subscription_pass'])
+  @IsIn(PAYMENT_PRODUCT_TYPES)
   type?: PaymentProductType;
 }
 
@@ -43,33 +47,9 @@ export class CancelPaymentOrderDto {
 }
 
 export class ListPaymentOrdersQueryDto {
-  @ApiPropertyOptional({
-    enum: [
-      'pending',
-      'paid',
-      'fulfilled',
-      'fulfillment_failed',
-      'partially_refunded',
-      'refunded',
-      'cancelled',
-      'expired',
-      'failed',
-      'requires_review',
-    ],
-  })
+  @ApiPropertyOptional({ enum: PAYMENT_ORDER_STATUSES })
   @IsOptional()
-  @IsIn([
-    'pending',
-    'paid',
-    'fulfilled',
-    'fulfillment_failed',
-    'partially_refunded',
-    'refunded',
-    'cancelled',
-    'expired',
-    'failed',
-    'requires_review',
-  ])
+  @IsIn(PAYMENT_ORDER_STATUSES)
   status?: PaymentOrderStatus;
 
   @ApiPropertyOptional({ description: 'Opaque cursor from previous page' })

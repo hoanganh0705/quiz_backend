@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
@@ -14,18 +16,10 @@ import { Throttle } from '@nestjs/throttler';
 import { CHAT_THROTTLE_VALUES } from '@/core/config';
 
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import {
-  ApiCreatedResource,
-  ApiOkResource,
-  ApiOkResourceList,
-} from '@/common/swagger/api-ok';
+import { ApiCreatedResource, ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 
 import { ChatApplicationService } from '../../application/chat-application.service';
-import {
-  ListConversationsQueryDto,
-  ListMessagesQueryDto,
-  SendMessageDto,
-} from '../../dto/request';
+import { ListConversationsQueryDto, ListMessagesQueryDto, SendMessageDto } from '../../dto/request';
 import {
   ChatUnreadCountDto,
   ConversationSummaryDto,
@@ -122,6 +116,7 @@ export class ChatController {
 
   @throttle('markRead')
   @Post('conversations/:conversationId/read')
+  @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Mark a conversation as read up to now' })
   @ApiParam({ name: 'conversationId', format: 'uuid' })
   @ApiOkResource(MarkReadResponseDto, {
