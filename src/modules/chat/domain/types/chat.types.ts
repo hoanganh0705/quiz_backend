@@ -12,6 +12,8 @@ export const CHAT_WS_EVENTS = {
   MESSAGE_DELETED: 'chat:message_deleted',
   TYPING: 'chat:typing',
   PRESENCE: 'chat:presence',
+  PRESENCE_SYNC: 'chat:presence_sync',
+  PING: 'ping',
 } as const;
 
 export type ChatReadOnlyReason = 'not_friends' | 'blocked';

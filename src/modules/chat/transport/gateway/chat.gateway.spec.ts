@@ -37,7 +37,9 @@ const makeSocket = (id: string, userId?: string): FakeSocket => ({
 describe('ChatGateway', () => {
   let wsJwtGuard: jest.Mocked<Pick<WsJwtGuard, 'attachAuthMiddleware' | 'resolveConnectionUser'>>;
   let chatRepo: jest.Mocked<Pick<ChatRepositoryPort, 'findConversationById'>>;
-  let friendshipRepo: jest.Mocked<Pick<FriendshipRepositoryPort, 'getFriends'>>;
+  let friendshipRepo: jest.Mocked<
+    Pick<FriendshipRepositoryPort, 'getFriends' | 'findAcceptedFriendship'>
+  >;
   let blockRepo: jest.Mocked<Pick<BlockRepositoryPort, 'isBlocked'>>;
   let logger: PinoLogger;
   let roomEmit: jest.Mock;
@@ -57,6 +59,7 @@ describe('ChatGateway', () => {
     };
     friendshipRepo = {
       getFriends: jest.fn(async () => []),
+      findAcceptedFriendship: jest.fn(async () => ({ friendshipId: 'f-1' }) as never),
     };
     blockRepo = {
       isBlocked: jest.fn(async () => false),

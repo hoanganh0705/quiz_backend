@@ -1,16 +1,20 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { ACHIEVEMENT_REPOSITORY_PORT } from '../../infrastructure/repositories/achievement.repository';
-import type { AchievementRepositoryPort } from '../../infrastructure/repositories/achievement.repository';
+
+import { ACHIEVEMENT_CACHE_PORT } from '../ports/achievement-cache.port';
+import { ACHIEVEMENT_REPOSITORY_PORT } from '../ports/achievement-repository.port';
+
 import type {
-  BadgeDefinitionRow,
-  UserBadgeRow,
-} from '../../infrastructure/repositories/achievement.repository';
-import { AchievementCacheService } from '../../infrastructure/cache/achievement-cache.service';
-import type {
+  AchievementCachePort,
   BadgeCacheEntry,
   RuleCacheEntry,
-} from '../../infrastructure/cache/achievement-cache.service';
+} from '../ports/achievement-cache.port';
+import type {
+  AchievementRepositoryPort,
+  BadgeDefinitionRow,
+  UserBadgeRow,
+} from '../ports/achievement-repository.port';
 
 export interface EvaluationContext {
   userId: string;
@@ -39,7 +43,8 @@ export class RuleEngineService {
   constructor(
     @Inject(ACHIEVEMENT_REPOSITORY_PORT)
     private readonly achievementRepository: AchievementRepositoryPort,
-    private readonly cacheService: AchievementCacheService,
+    @Inject(ACHIEVEMENT_CACHE_PORT)
+    private readonly cacheService: AchievementCachePort,
     @InjectPinoLogger(RuleEngineService.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -199,19 +204,21 @@ export class RuleEngineService {
 
       if (conditionMet) {
         const alreadyHas = ownershipMap[rule.badgeId] ?? false;
+        let newlyAwarded = false;
         if (!alreadyHas) {
           await this.awardBadge(context.userId, rule.badgeId, {
             triggeredBy: context.eventType,
             ruleId: rule.ruleId,
           });
           ownershipMap[rule.badgeId] = true;
+          newlyAwarded = true;
         }
 
         return {
           badgeId: rule.badgeId,
           slug: badge.slug,
           name: badge.name,
-          awarded: true,
+          awarded: newlyAwarded,
         };
       }
 
@@ -265,11 +272,27 @@ export class RuleEngineService {
       case 'quizzes_completed':
         return typeof eventData.quizCount === 'number' ? eventData.quizCount : null;
 
+      case 'quizzes_passed':
+        return typeof eventData.quizzesPassed === 'number' ? eventData.quizzesPassed : null;
+
+      case 'global_rank':
+        return typeof eventData.globalRank === 'number'
+          ? eventData.globalRank
+          : typeof eventData.currentRank === 'number'
+            ? eventData.currentRank
+            : typeof eventData.rank === 'number'
+              ? eventData.rank
+              : null;
+
       case 'period_rank':
         return typeof eventData.rank === 'number' ? eventData.rank : null;
 
       case 'streak_days':
-        return typeof eventData.streakDays === 'number' ? eventData.streakDays : null;
+        return typeof eventData.streakDays === 'number'
+          ? eventData.streakDays
+          : typeof eventData.currentStreak === 'number'
+            ? eventData.currentStreak
+            : null;
 
       case 'tournaments_won':
         return typeof eventData.tournamentsWon === 'number' ? eventData.tournamentsWon : null;
@@ -284,7 +307,11 @@ export class RuleEngineService {
         return typeof eventData.currentRank === 'number' ? eventData.currentRank : null;
 
       case 'score_percentage':
-        return typeof eventData.scorePercentage === 'number' ? eventData.scorePercentage : null;
+        return typeof eventData.scorePercentage === 'number'
+          ? eventData.scorePercentage
+          : typeof eventData.scorePercent === 'number'
+            ? eventData.scorePercent
+            : null;
 
       default:
         this.logger.error({

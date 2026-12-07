@@ -1,6 +1,9 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -10,7 +13,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { trimString } from '@/common/utils/text.util';
 
 export class CreateTournamentRoundDto {
@@ -57,7 +60,7 @@ export class CreateTournamentRoundDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsDateString()
   startAt?: string | null;
 
   @ApiPropertyOptional({
@@ -69,7 +72,7 @@ export class CreateTournamentRoundDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsDateString()
   endAt?: string | null;
 
   @ApiPropertyOptional({

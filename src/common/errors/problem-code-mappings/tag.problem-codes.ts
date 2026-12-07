@@ -1,5 +1,6 @@
-import type { ProblemCodeInfo } from '../problem-code.types';
 import { HttpStatus } from '@nestjs/common';
+
+import type { ProblemCodeInfo } from '../problem-code.types';
 
 export const TagProblemCodeMapping = {
   TAG_NOT_FOUND: {
@@ -11,6 +12,11 @@ export const TagProblemCodeMapping = {
     status: HttpStatus.NOT_FOUND,
     title: 'NotFound',
     typeUri: 'https://api.quiz.local/problems/tag-analytics-not-found',
+  },
+  TAG_NAME_CONFLICT: {
+    status: HttpStatus.CONFLICT,
+    title: 'Conflict',
+    typeUri: 'https://api.quiz.local/problems/tag-name-conflict',
   },
   TAG_SLUG_CONFLICT: {
     status: HttpStatus.CONFLICT,

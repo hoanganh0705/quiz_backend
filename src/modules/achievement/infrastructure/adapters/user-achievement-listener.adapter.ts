@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit, forwardRef } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { getCorrelationId, createCorrelationId } from '@/common/interceptors/correlation-id';
 import {
@@ -13,7 +13,7 @@ export class UserAchievementListenerAdapter implements OnModuleInit, OnModuleDes
   private unsubscribe: (() => void) | null = null;
 
   constructor(
-    @Inject(forwardRef(() => USER_DOMAIN_EVENT_BUS))
+    @Inject(USER_DOMAIN_EVENT_BUS)
     private readonly userEventBus: {
       subscribe(handler: (event: UserDomainEvent) => void): () => void;
     },
@@ -54,6 +54,7 @@ export class UserAchievementListenerAdapter implements OnModuleInit, OnModuleDes
         userId: event.userId,
         eventType: 'user.streak_updated',
         eventData: {
+          streakDays: event.currentStreak,
           currentStreak: event.currentStreak,
           longestStreak: event.longestStreak,
           previousStreak: event.previousStreak,

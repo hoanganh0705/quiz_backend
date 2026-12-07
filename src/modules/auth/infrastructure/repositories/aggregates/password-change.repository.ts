@@ -1,12 +1,18 @@
-import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { users, passwordHistory, userSessions } from '@/core/database/schema';
-import { OUTBOX_PORT } from '@/modules/auth/domain/ports/outbox.port';
-import type { OutboxPort } from '@/modules/auth/domain/ports/outbox.port';
-import { UserNotFoundError } from '@/modules/auth/domain/errors';
+import { passwordHistory, users, userSessions } from '@/core/database/schema';
+
 import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { UserNotFoundError } from '@/modules/auth/domain/errors';
+import { OUTBOX_PORT } from '@/modules/auth/domain/ports/outbox.port';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { OutboxPort } from '@/modules/auth/domain/ports/outbox.port';
+import type { RevokedSessionRef } from '@/modules/auth/domain/ports/session-repository.port';
 
 @Injectable()
 export class PasswordChangeRepository {
@@ -27,13 +33,9 @@ export class PasswordChangeRepository {
   }
 
   /**
-   * Atomically updates a user's password hash, archives the previous hash to
-   * password history (pruning oldest entries when the cap is exceeded), and
-   * revokes all sessions except the current one.
-   *
-   * Serialization: pg_advisory_xact_lock(hashtext(userId)) is held for the
-   * duration of the transaction, blocking any concurrent change-password,
-   * reset-password, or account-deletion for the same user.
+   * Atomically updates a user's password hash, records the newly set hash in
+   * `password_history` (pruning oldest entries beyond `maxHistorySize`), and
+   * revokes all sessions except `currentSessionId` inside a per-user advisory lock.
    *
    * @throws {UserNotFoundError} user not found or already deleted
    */
@@ -45,37 +47,37 @@ export class PasswordChangeRepository {
     previousPasswordHash: string | null;
     maxHistorySize: number;
     eventPayload?: Record<string, unknown>;
-  }): Promise<void> {
-    const {
-      userId,
-      passwordHash,
-      currentSessionId,
-      nowIso,
-      previousPasswordHash,
-      maxHistorySize,
-      eventPayload,
-    } = params;
+  }): Promise<{ revokedSessions: RevokedSessionRef[] }> {
+    const { userId, passwordHash, currentSessionId, nowIso, maxHistorySize, eventPayload } = params;
 
     const [user] = await this.db
       .select({ userId: users.userId })
       .from(users)
       .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to validate user before password change');
-      });
+      .limit(1);
 
     if (!user) {
       throw new UserNotFoundError('User not found or already deleted');
     }
 
-    await this.db.transaction(async (tx) => {
+    const revokedSessions = await this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
 
-      if (previousPasswordHash !== null) {
+      const [updatedUser] = await tx
+        .update(users)
+        .set({ passwordHash, passwordChangedAt: nowIso, updatedAt: nowIso })
+        .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
+        .returning({ userId: users.userId });
+
+      if (!updatedUser) {
+        throw new UserNotFoundError('User not found or already deleted');
+      }
+
+      // Consistent convention with registration and reset: archive every newly set hash.
+      if (maxHistorySize > 0) {
         await tx.insert(passwordHistory).values({
           userId,
-          passwordHash: previousPasswordHash,
+          passwordHash,
           createdAt: nowIso,
         });
 
@@ -91,21 +93,21 @@ export class PasswordChangeRepository {
         }
       }
 
-      await tx
-        .update(users)
-        .set({ passwordHash, passwordChangedAt: nowIso, updatedAt: nowIso })
-        .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)));
-
-      await tx
+      const revoked = await tx
         .update(userSessions)
-        .set({ revokedAt: nowIso })
+        .set({ revokedAt: nowIso, lastUsedAt: nowIso })
         .where(
           and(
             eq(userSessions.userId, userId),
             isNull(userSessions.revokedAt),
             sql`${userSessions.sessionId} <> ${currentSessionId}`,
           ),
-        );
+        )
+        .returning({
+          sessionId: userSessions.sessionId,
+          jti: userSessions.jti,
+          refreshTokenHash: userSessions.refreshTokenHash,
+        });
 
       if (eventPayload) {
         await this.outbox.scheduleEvent(
@@ -118,6 +120,10 @@ export class PasswordChangeRepository {
           tx,
         );
       }
+
+      return revoked;
     });
+
+    return { revokedSessions };
   }
 }

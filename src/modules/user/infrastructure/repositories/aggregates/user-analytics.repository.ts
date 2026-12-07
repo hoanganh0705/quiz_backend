@@ -50,6 +50,7 @@ export class UserAnalyticsRepository {
           INNER JOIN users u ON u.user_id = a.user_id
           WHERE a.user_id = ${userId}::uuid
             AND u.deleted_at IS NULL
+            AND q.deleted_at IS NULL
             AND c.deleted_at IS NULL
           GROUP BY c.category_id, c.name
         ),
@@ -61,11 +62,13 @@ export class UserAnalyticsRepository {
             ROW_NUMBER() OVER (ORDER BY COUNT(*) DESC, t.name ASC) AS rn
           FROM quiz_attempts a
           INNER JOIN quiz_versions v ON v.quiz_version_id = a.quiz_version_id
+          INNER JOIN quizzes q ON q.quiz_id = v.quiz_id
           INNER JOIN quiz_tags qt ON qt.quiz_id = v.quiz_id
           INNER JOIN tags t ON t.tag_id = qt.tag_id
           INNER JOIN users u ON u.user_id = a.user_id
           WHERE a.user_id = ${userId}::uuid
             AND u.deleted_at IS NULL
+            AND q.deleted_at IS NULL
             AND t.deleted_at IS NULL
           GROUP BY t.tag_id, t.name
         )

@@ -1,8 +1,11 @@
-import { createHash } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
-import { paymentConfig, type PaymentConfig } from '@/core/config';
+
+import { paymentConfig } from '@/core/config';
+
 import { PAYMENT_CONSTANTS } from '../../payment.constants';
-import { PaymentSignatureInvalidError } from '../../domain/errors/payment-domain.errors';
+import { verifyAndParsePayosWebhook } from './payos-signature.util';
+
+import type { PaymentConfig } from '@/core/config';
 import type {
   CancelCheckoutParams,
   CreateCheckoutParams,
@@ -15,7 +18,6 @@ import type {
   NormalizedWebhookEvent,
   ProviderPaymentStatusResult,
 } from '../../domain/types/payment.types';
-import { verifyPayosWebhookSignature } from './payos-signature.util';
 
 type FakeStoredPayment = {
   providerOrderCode: number;
@@ -126,68 +128,7 @@ export class FakePaymentGatewayAdapter implements PaymentGatewayPort {
   }
 
   verifyAndParseWebhook(params: VerifyWebhookParams): NormalizedWebhookEvent {
-    const body = params.body;
-    const rawData = body.data;
-    if (!rawData || typeof rawData !== 'object' || Array.isArray(rawData)) {
-      throw new PaymentSignatureInvalidError('fake');
-    }
-
-    const data = rawData as Record<string, unknown>;
-    const checksumKey = this.config.payos.checksumKey;
-    const valid = verifyPayosWebhookSignature(data, body.signature, checksumKey);
-    if (!valid) {
-      throw new PaymentSignatureInvalidError('fake');
-    }
-
-    const orderCode = Number(data.orderCode);
-    const amountMinor = Number(data.amount ?? 0);
-    const currency =
-      typeof data.currency === 'string' && data.currency.trim().length === 3
-        ? data.currency.trim().toUpperCase()
-        : 'VND';
-    const reference =
-      typeof data.reference === 'string' && data.reference.trim().length > 0
-        ? data.reference.trim()
-        : null;
-    const transactionDateTime =
-      typeof data.transactionDateTime === 'string' && data.transactionDateTime.trim().length > 0
-        ? data.transactionDateTime.trim()
-        : null;
-    const isProbe = orderCode === PAYMENT_CONSTANTS.PAYOS_WEBHOOK_PROBE_ORDER_CODE;
-    const isSuccess = body.code === '00' && (body.success === undefined || body.success === true);
-
-    const bodyCode = typeof body.code === 'string' ? body.code : '';
-    const providerEventId = reference
-      ? `fake:ref:${reference}`
-      : `fake:hash:${createHash('sha256')
-          .update(`${orderCode}:${amountMinor}:${transactionDateTime ?? ''}:${bodyCode}`)
-          .digest('hex')}`;
-
-    return {
-      provider: 'fake',
-      providerEventId,
-      eventType: isProbe
-        ? 'fake.webhook.probe'
-        : isSuccess
-          ? 'fake.payment.paid'
-          : 'fake.payment.failed',
-      isProbe,
-      providerOrderCode: Number.isFinite(orderCode) ? orderCode : null,
-      providerPaymentId:
-        typeof data.paymentLinkId === 'string' && data.paymentLinkId.trim().length > 0
-          ? data.paymentLinkId.trim()
-          : null,
-      status: isSuccess ? 'PAID' : 'FAILED',
-      amountMinor: Number.isFinite(amountMinor) ? amountMinor : 0,
-      currency,
-      occurredAt: transactionDateTime,
-      rawPayload: {
-        code: body.code,
-        desc: body.desc,
-        success: body.success,
-        data,
-      },
-    };
+    return verifyAndParsePayosWebhook('fake', params, this.config.payos.checksumKey);
   }
 
   /** Test helper to mutate in-memory payment status for reconciliation/pullback tests. */

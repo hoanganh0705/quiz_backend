@@ -79,6 +79,7 @@ export class AchievementAttemptEventListenerAdapter implements OnModuleInit, OnM
           attemptId: event.attemptId,
           quizId: event.quizId,
           scorePercent,
+          scorePercentage: scorePercent,
           correctCount: event.correctCount,
           totalQuestions: event.totalQuestions,
           xpEarned: event.xpEarned,

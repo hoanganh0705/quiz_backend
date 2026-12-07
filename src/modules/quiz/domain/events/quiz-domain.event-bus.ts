@@ -1,26 +1,22 @@
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { TracingProvider } from '@/core/observability/tracing.provider';
+
 import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
+
+import { QUIZ_DOMAIN_EVENT_BUS } from '../ports/quiz-domain-event-bus.port';
+
+import type { QuizDomainEventBusPort, QuizEventHandler } from '../ports/quiz-domain-event-bus.port';
 import type {
   QuizCreatedEvent,
-  QuizUpdatedEvent,
   QuizDeletedEvent,
+  QuizDomainEvent,
+  QuizUpdatedEvent,
   QuizVersionCreatedEvent,
   QuizVersionPublishedEvent,
 } from './quiz-domain.events';
-import {
-  type QuizDomainEventBusPort,
-  type QuizEventHandler,
-  QUIZ_DOMAIN_EVENT_BUS,
-} from '../ports/quiz-domain-event-bus.port';
-import { TracingProvider } from '@/core/observability/tracing.provider';
-
-export type QuizDomainEvent =
-  | QuizCreatedEvent
-  | QuizUpdatedEvent
-  | QuizDeletedEvent
-  | QuizVersionCreatedEvent
-  | QuizVersionPublishedEvent;
 
 @Injectable()
 export class QuizDomainEventBus
@@ -34,7 +30,7 @@ export class QuizDomainEventBus
     @Inject(TracingProvider)
     tracing?: TracingProvider,
   ) {
-    super(logger, { logEventName: 'quiz_domain_event' }, tracing);
+    super(logger, { logEventName: 'quiz_domain_event', propagateCorrelationId: true }, tracing);
   }
 
   subscribe(handler: QuizEventHandler): () => void {
@@ -67,3 +63,4 @@ export class QuizDomainEventBus
 }
 
 export { QUIZ_DOMAIN_EVENT_BUS };
+export type { QuizDomainEvent };

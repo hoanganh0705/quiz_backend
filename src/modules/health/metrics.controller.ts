@@ -1,19 +1,25 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+
 import { Controller, Get, Header, Inject, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ApiExcludeController } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import type { Request, Response } from 'express';
+
+import { sql } from 'drizzle-orm';
+
+import { DRIZZLE_READ } from '@/core/database/drizzle.constants';
+import { METRICS_REGISTRY } from '@/core/observability/metrics.registry';
+import { TRACING_PROVIDER, TracingProvider } from '@/core/observability/tracing.provider';
+import { RedisService } from '@/core/redis/redis.service';
+
 import { Public } from '@/common/decorators/public.decorator';
 import { SkipResponseEnvelope } from '@/common/decorators/skip-response-envelope.decorator';
-import { ApiExcludeController } from '@nestjs/swagger';
-import { METRICS_REGISTRY, type MetricsRegistry } from '@/core/observability/metrics.registry';
-import { RedisService } from '@/core/redis/redis.service';
-import { TracingProvider } from '@/core/observability/tracing.provider';
-import { TRACING_PROVIDER } from '@/core/observability/tracing.provider';
+
 import { HealthQueueProbe } from './health-queue-probe';
-import { DRIZZLE_READ } from '@/core/database/drizzle.constants';
+
+import type { Request, Response } from 'express';
 import type { DrizzleDB } from '@/core/database/database.module';
-import { sql } from 'drizzle-orm';
+import type { MetricsRegistry } from '@/core/observability/metrics.registry';
 
 const METRICS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 const PROMETHEUS_TOKEN_HEADER = 'x-prometheus-token';
@@ -64,10 +70,12 @@ export class MetricsController {
     }
 
     this.refreshCircuitGauge();
-    await this.refreshQueueDepthGauge();
     this.refreshTracingGauge();
-    await this.refreshOutboxLagGauge();
-    await this.refreshOutboxDlqGauge();
+    await Promise.all([
+      this.refreshQueueDepthGauge(),
+      this.refreshOutboxLagGauge(),
+      this.refreshOutboxDlqGauge(),
+    ]);
 
     res.status(200);
     return this.metrics.render();
@@ -87,10 +95,29 @@ export class MetricsController {
 
   private async refreshQueueDepthGauge(): Promise<void> {
     try {
-      const probe = await this.queueProbe.probeEmailQueue();
-      this.metrics.setBullmqQueueDepth('email', probe.depth);
+      if (typeof this.queueProbe.probeEmailQueueWithStatus === 'function') {
+        const emailProbe = await this.queueProbe.probeEmailQueueWithStatus();
+        this.metrics.setBullmqQueueDepth('email', emailProbe.ok ? emailProbe.depth : -1);
+      } else {
+        const emailProbe = await this.queueProbe.probeEmailQueue();
+        this.metrics.setBullmqQueueDepth('email', emailProbe.depth);
+      }
     } catch {
       this.metrics.setBullmqQueueDepth('email', -1);
+    }
+
+    if (typeof this.queueProbe.probeTournamentQueueWithStatus === 'function') {
+      try {
+        const tournamentProbe = await this.queueProbe.probeTournamentQueueWithStatus();
+        if (tournamentProbe !== null) {
+          this.metrics.setBullmqQueueDepth(
+            'tournament-events',
+            tournamentProbe.ok ? tournamentProbe.depth : -1,
+          );
+        }
+      } catch {
+        this.metrics.setBullmqQueueDepth('tournament-events', -1);
+      }
     }
   }
 

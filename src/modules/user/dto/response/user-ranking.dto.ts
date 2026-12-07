@@ -23,7 +23,7 @@ export class UserRankingResponseDto {
 
   @ApiProperty({
     description: 'Derived level = floor(totalScore / 500) + 1. Reflects all-time XP progression.',
-    example: 14,
+    example: 31,
   })
   level!: number;
 

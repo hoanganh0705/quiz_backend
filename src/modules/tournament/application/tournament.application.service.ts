@@ -275,32 +275,19 @@ export class TournamentApplicationService {
   async createTournamentRound(
     tournamentId: string,
     payload: CreateTournamentRoundDto,
+    user: JwtPayload,
   ): Promise<TournamentRoundResponseDto> {
     this.logger.info({
       event: 'app_create_tournament_round',
       tournamentId,
+      userId: user.sub,
       quizVersionId: payload.quizVersionId,
       name: payload.name,
     });
 
-    const round = await this.tournamentService.createTournamentRound(tournamentId, payload);
+    const round = await this.tournamentService.createTournamentRound(tournamentId, payload, user);
 
-    return {
-      roundId: round.roundId,
-      tournamentId: round.tournamentId,
-      roundNumber: round.roundNumber,
-      name: round.name,
-      description: round.description,
-      quizVersionId: round.quizVersionId,
-      startAt: round.startAt,
-      endAt: round.endAt,
-      durationMs: round.durationMs,
-      status: round.status,
-      isElimination: round.isElimination,
-      participantLimit: round.participantLimit,
-      createdAt: round.createdAt,
-      updatedAt: round.updatedAt,
-    };
+    return this.mapper.toRoundResponse(round);
   }
 
   async getTournamentParticipants(

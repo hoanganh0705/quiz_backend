@@ -1,26 +1,26 @@
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { QUIZ_DOMAIN_EVENT_BUS, type QuizEventHandler } from '../ports/quiz-domain-event-bus.port';
-import type { QuizDomainEventBusPort } from '../ports/quiz-domain-event-bus.port';
+
 import { QuizAnalyticsService } from '../analytics/quiz-analytics.service';
+import { QUIZ_DOMAIN_EVENT_BUS } from '../ports/quiz-domain-event-bus.port';
+
 import {
   QuizCreatedEvent,
-  QuizUpdatedEvent,
   QuizDeletedEvent,
+  QuizUpdatedEvent,
   QuizVersionCreatedEvent,
   QuizVersionPublishedEvent,
 } from './quiz-domain.events';
 
+import type { QuizDomainEventBusPort, QuizEventHandler } from '../ports/quiz-domain-event-bus.port';
+
 /**
  * Bootstraps in-process event subscriptions between the quiz domain event bus
- * and downstream handlers.
- *
- * All subscriptions are registered once in `onModuleInit`. Handlers run
- * synchronously within the same request lifecycle — keep them fast and
- * fault-tolerant (errors are caught and logged by QuizDomainEventBus).
+ * and downstream analytics handlers.
  */
 @Injectable()
-export class QuizDomainEventBootstrapService implements OnModuleInit {
+export class QuizDomainEventBootstrapService implements OnModuleInit, OnModuleDestroy {
   constructor(
     @Inject(QUIZ_DOMAIN_EVENT_BUS) private readonly eventBus: QuizDomainEventBusPort,
     private readonly quizAnalyticsService: QuizAnalyticsService,
@@ -40,6 +40,13 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
     this.logger.info({ event: 'quiz_event_subscriptions_initialized' });
   }
 
+  onModuleDestroy(): void {
+    for (const unsubscribe of this.unsubscribers) {
+      unsubscribe();
+    }
+    this.unsubscribers.length = 0;
+  }
+
   private subscribe(handler: QuizEventHandler): void {
     this.unsubscribers.push(this.eventBus.subscribe(handler));
   }
@@ -49,13 +56,19 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
       return;
     }
 
-    void this.runAnalyticsRefresh('quiz_created_received', event.quizId, [
-      () => this.quizAnalyticsService.refreshQuizMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshReviewMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshBookmarkMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
-      () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
-    ]);
+    void this.runStagedAnalyticsRefresh(
+      'quiz_created_received',
+      event.quizId,
+      [
+        () => this.quizAnalyticsService.refreshQuizMetrics(event.quizId),
+        () => this.quizAnalyticsService.refreshReviewMetrics(event.quizId),
+        () => this.quizAnalyticsService.refreshBookmarkMetrics(event.quizId),
+      ],
+      [
+        () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
+        () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
+      ],
+    );
   }
 
   private handleQuizUpdated(event: unknown): void {
@@ -63,10 +76,15 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
       return;
     }
 
-    void this.runAnalyticsRefresh('quiz_updated_received', event.quizId, [
-      () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
-      () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
-    ]);
+    void this.runStagedAnalyticsRefresh(
+      'quiz_updated_received',
+      event.quizId,
+      [],
+      [
+        () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
+        () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
+      ],
+    );
   }
 
   private handleQuizDeleted(event: unknown): void {
@@ -74,13 +92,22 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
       return;
     }
 
-    void this.quizAnalyticsService.invalidateQuizMetrics(event.quizId);
-
-    this.logger.info({
-      event: 'quiz_deleted_analytics_invalidated',
-      quizId: event.quizId,
-      deletedBy: event.deletedByUserId,
-    });
+    void this.quizAnalyticsService
+      .deleteQuizMetrics(event.quizId)
+      .then(() => {
+        this.logger.info({
+          event: 'quiz_deleted_analytics_removed',
+          quizId: event.quizId,
+          deletedBy: event.deletedByUserId,
+        });
+      })
+      .catch((error: unknown) => {
+        this.logger.error({
+          event: 'quiz_deleted_analytics_removal_failed',
+          quizId: event.quizId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
   }
 
   private handleQuizVersionCreated(event: unknown): void {
@@ -88,10 +115,15 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
       return;
     }
 
-    void this.runAnalyticsRefresh('quiz_version_created_received', event.quizId, [
-      () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
-      () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
-    ]);
+    void this.runStagedAnalyticsRefresh(
+      'quiz_version_created_received',
+      event.quizId,
+      [],
+      [
+        () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
+        () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
+      ],
+    );
   }
 
   private handleQuizVersionPublished(event: unknown): void {
@@ -99,21 +131,48 @@ export class QuizDomainEventBootstrapService implements OnModuleInit {
       return;
     }
 
-    void this.runAnalyticsRefresh('quiz_version_published_received', event.quizId, [
-      () => this.quizAnalyticsService.refreshQuizMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshReviewMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshBookmarkMetrics(event.quizId),
-      () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
-      () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
-    ]);
+    void this.runStagedAnalyticsRefresh(
+      'quiz_version_published_received',
+      event.quizId,
+      [
+        () => this.quizAnalyticsService.refreshQuizMetrics(event.quizId),
+        () => this.quizAnalyticsService.refreshReviewMetrics(event.quizId),
+        () => this.quizAnalyticsService.refreshBookmarkMetrics(event.quizId),
+      ],
+      [
+        () => this.quizAnalyticsService.refreshTrendingScore(event.quizId),
+        () => this.quizAnalyticsService.refreshPopularityScore(event.quizId),
+      ],
+    );
   }
 
-  private async runAnalyticsRefresh(
+  /**
+   * Executes base metric refreshes before derived score refreshes (trending/popularity)
+   * so popularity never reads stale `quiz_stats` concurrently with metric writers.
+   * Catches and logs all failures to prevent unhandled Promise rejections.
+   */
+  private async runStagedAnalyticsRefresh(
     eventName: string,
     quizId: string,
-    tasks: Array<() => Promise<void>>,
+    metricTasks: Array<() => Promise<void>>,
+    scoreTasks: Array<() => Promise<void>>,
   ): Promise<void> {
     this.logger.debug({ event: eventName, quizId });
-    await Promise.all(tasks.map((task) => task()));
+
+    try {
+      if (metricTasks.length > 0) {
+        await Promise.all(metricTasks.map((task) => task()));
+      }
+      if (scoreTasks.length > 0) {
+        await Promise.all(scoreTasks.map((task) => task()));
+      }
+    } catch (error) {
+      this.logger.error({
+        event: 'quiz_domain_event_analytics_refresh_failed',
+        sourceEvent: eventName,
+        quizId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }

@@ -1,13 +1,14 @@
-import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsString, Max, Min, MinLength } from 'class-validator';
-import { Transform } from 'class-transformer';
+
+import { Transform, Type } from 'class-transformer';
+import { IsInt, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 
 export class SearchQueryDto {
   @ApiProperty({
-    description: 'Search term used across users, quizzes, and comments',
+    description: 'Search term used across users, quizzes, comments, categories, and tags',
     example: 'nestjs advanced',
     minLength: 2,
+    maxLength: 100,
   })
   @Transform(({ value }: { value: unknown }) => {
     if (typeof value !== 'string') {
@@ -17,6 +18,7 @@ export class SearchQueryDto {
   })
   @IsString()
   @MinLength(2)
+  @MaxLength(100)
   q!: string;
 
   @ApiPropertyOptional({

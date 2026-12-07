@@ -1,12 +1,7 @@
-import { Inject, Injectable } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { commentRows } from '@/core/database/schema';
-import {
-  QUIZ_REPOSITORY_PORT,
-  type QuizRepositoryPort,
-} from '../domain/ports/quiz-repository.port';
+import { Injectable } from '@nestjs/common';
+
+import { QuizStatsHistoryRepository } from '../infrastructure/repositories/quiz-stats-history.repository';
+
 import type { QuizStatsHistoryPointDto } from '../dto/response/quiz-stats-history-point.dto';
 
 type HistoryRange = '7d' | '30d';
@@ -14,17 +9,10 @@ type HistoryBucket = 'day' | 'hour';
 
 @Injectable()
 export class QuizStatsHistoryService {
-  constructor(
-    @Inject(DRIZZLE) private readonly db: DrizzleDB,
-    @Inject(QUIZ_REPOSITORY_PORT) private readonly quizRepository: QuizRepositoryPort,
-  ) {}
+  constructor(private readonly historyRepository: QuizStatsHistoryRepository) {}
 
   async countCommentsForQuiz(quizId: string): Promise<number> {
-    const [row] = await this.db
-      .select({ count: sql<number>`COUNT(*)::int` })
-      .from(commentRows)
-      .where(and(eq(commentRows.quizId, quizId), isNull(commentRows.deletedAt)));
-    return Number(row?.count ?? 0);
+    return this.historyRepository.countCommentsForQuiz(quizId);
   }
 
   fetchRecentActivity(quizId: string, days: number): Promise<QuizStatsHistoryPointDto[]> {
@@ -37,38 +25,15 @@ export class QuizStatsHistoryService {
     bucket: HistoryBucket,
   ): Promise<QuizStatsHistoryPointDto[]> {
     const days = range === '7d' ? 7 : 30;
-    const bucketColumn = bucket === 'hour' ? 'hour' : 'day';
-
-    const attempts = await this.db.execute(sql`
-      WITH version_ids AS (
-        SELECT quiz_version_id FROM quiz_versions WHERE quiz_id = ${quizId}
-      )
-      SELECT
-        date_trunc(${bucketColumn}, quiz_attempts.started_at) AS bucket_start,
-        COUNT(*)::int AS attempts,
-        COUNT(*) FILTER (WHERE quiz_attempts.status = 'completed')::int AS completions,
-        COUNT(DISTINCT quiz_attempts.user_id)::int AS unique_players
-      FROM quiz_attempts
-      WHERE quiz_attempts.quiz_version_id IN (SELECT quiz_version_id FROM version_ids)
-        AND quiz_attempts.started_at >= NOW() - (${days} || ' days')::interval
-      GROUP BY 1
-    `);
-
-    type BucketRow = {
-      bucket_start: Date | string;
-      attempts: number;
-      completions: number;
-      unique_players: number;
-    };
-
-    const rawRows = (attempts as unknown as { rows?: BucketRow[] }).rows ?? [];
+    const rawRows = await this.historyRepository.fetchRawHistoryBuckets(quizId, days, bucket);
 
     const buckets = new Map<
       string,
       { attempts: number; completions: number; uniquePlayers: number }
     >();
     for (const r of rawRows) {
-      const key = formatBucketKey(new Date(r.bucket_start), bucket);
+      const parsed = parseUtcTimestamp(r.bucket_start);
+      const key = formatBucketKey(parsed, bucket);
       buckets.set(key, {
         attempts: Number(r.attempts ?? 0),
         completions: Number(r.completions ?? 0),
@@ -83,7 +48,7 @@ export class QuizStatsHistoryService {
       if (bucket === 'hour') {
         for (let h = 0; h < 24; h++) {
           const slot = new Date(point);
-          slot.setHours(h, 0, 0, 0);
+          slot.setUTCHours(h, 0, 0, 0);
           if (slot.getTime() > now.getTime()) continue;
           const key = formatBucketKey(slot, 'hour');
           const v = buckets.get(key);
@@ -108,6 +73,14 @@ export class QuizStatsHistoryService {
 
     return points;
   }
+}
+
+function parseUtcTimestamp(raw: Date | string): Date {
+  if (raw instanceof Date) {
+    return raw;
+  }
+  const hasOffset = /[zZ]|[+-]\d{2}:?\d{2}$/.test(raw);
+  return new Date(hasOffset ? raw : `${raw.replace(' ', 'T')}Z`);
 }
 
 function formatBucketKey(date: Date, bucket: HistoryBucket): string {

@@ -4,15 +4,9 @@ import type { SQL } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
-import {
-  quizAttempts,
-  quizVersions,
-  quizzes,
-  quizAttemptEvents,
-  outboxEvents,
-} from '@/core/database/schema';
+import { quizAttempts, quizVersions, quizzes, quizAttemptEvents } from '@/core/database/schema';
 import { notDeleted } from '@/common/database/soft-delete.helper';
-import { parseAttemptXpOutboxPayload } from '@/common/outbox/payload-schema';
+import { ATTEMPT_OUTBOX_PORT, type AttemptOutboxPort } from '../outbox/attempt-outbox.adapter';
 import type { AttemptContextType } from '@/modules/attempt/types/attempt.types';
 import type {
   AttemptListCursorPayload,
@@ -22,18 +16,12 @@ import type {
   AttemptRow,
   AttemptDetailRow,
   AttemptListRow,
-  AttemptAnalyticsRow,
   UserAttemptStatsRow,
   AttemptRepositoryPort,
 } from '@/modules/attempt/domain/ports';
-import {
-  AttemptNotFoundError,
-  AttemptNotActiveError,
-} from '@/modules/attempt/domain/errors/attempt-domain.errors';
-import {
-  ATTEMPT_NOT_FOUND_MESSAGE,
-  ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE,
-} from '@/modules/attempt/attempt.constants';
+import { AttemptNotActiveError } from '@/modules/attempt/domain/errors/attempt-domain.errors';
+import { AttemptScoringService } from '@/modules/attempt/domain/attempt-scoring.service';
+import { ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE } from '@/modules/attempt/attempt.constants';
 
 const QUIZ_COLUMNS = quizzes as unknown as {
   quizId: AnyPgColumn;
@@ -66,7 +54,11 @@ const ATTEMPT_LIST_DEFAULT_SORT: AttemptListSortField = 'createdAt';
 
 @Injectable()
 export class AttemptRepository implements AttemptRepositoryPort {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Inject(ATTEMPT_OUTBOX_PORT)
+    private readonly outboxAdapter: AttemptOutboxPort,
+  ) {}
 
   async getAttemptById(attemptId: string): Promise<AttemptRow | null> {
     const [row] = await this.db
@@ -189,22 +181,42 @@ export class AttemptRepository implements AttemptRepositoryPort {
 
     const cursorCondition = params.cursor
       ? sortBy === 'score'
-        ? or(
-            sql`${sortColumn}::numeric < ${params.cursor.sortValue as number}`,
-            and(
-              sql`${sortColumn}::numeric = ${params.cursor.sortValue as number}`,
+        ? params.cursor.sortValue === null
+          ? and(
+              sql`${sortColumn} IS NULL`,
               sql`${quizAttempts.attemptId} < ${params.cursor.attemptId}`,
-            ),
-          )
-        : params.cursor.sortValue === null
-          ? sql`false`
+            )
           : or(
-              sql`${sortColumn} < ${params.cursor.sortValue as string}`,
+              sql`${sortColumn}::double precision < ${params.cursor.sortValue as number}`,
               and(
-                eq(sortColumn, params.cursor.sortValue as string),
+                sql`${sortColumn}::double precision = ${params.cursor.sortValue as number}`,
                 sql`${quizAttempts.attemptId} < ${params.cursor.attemptId}`,
               ),
+              sql`${sortColumn} IS NULL`,
             )
+        : sortBy === 'completedAt'
+          ? params.cursor.sortValue === null
+            ? and(
+                sql`${sortColumn} IS NULL`,
+                sql`${quizAttempts.attemptId} < ${params.cursor.attemptId}`,
+              )
+            : or(
+                sql`${sortColumn} < ${params.cursor.sortValue as string}`,
+                and(
+                  eq(sortColumn, params.cursor.sortValue as string),
+                  sql`${quizAttempts.attemptId} < ${params.cursor.attemptId}`,
+                ),
+                sql`${sortColumn} IS NULL`,
+              )
+          : params.cursor.sortValue === null
+            ? sql`false`
+            : or(
+                sql`${sortColumn} < ${params.cursor.sortValue as string}`,
+                and(
+                  eq(sortColumn, params.cursor.sortValue as string),
+                  sql`${quizAttempts.attemptId} < ${params.cursor.attemptId}`,
+                ),
+              )
       : undefined;
 
     const filters: SQL[] = [
@@ -270,7 +282,7 @@ export class AttemptRepository implements AttemptRepositoryPort {
         difficulty: QUIZ_VERSION_COLUMNS.difficulty,
         sortCompletedAt: quizAttempts.finishedAt,
         sortCreatedAt: quizAttempts.createdAt,
-        sortScore: sql<number | null>`${quizAttempts.scorePercent}::numeric`,
+        sortScore: sql<number | null>`${quizAttempts.scorePercent}::double precision`,
       })
       .from(quizAttempts)
       .innerJoin(
@@ -279,7 +291,10 @@ export class AttemptRepository implements AttemptRepositoryPort {
       )
       .innerJoin(quizzes, eq(QUIZ_VERSION_COLUMNS.quizId, QUIZ_COLUMNS.quizId))
       .where(and(...filters))
-      .orderBy(desc(sortColumn), desc(quizAttempts.attemptId))
+      .orderBy(
+        sortBy === 'createdAt' ? desc(sortColumn) : sql`${sortColumn} DESC NULLS LAST`,
+        desc(quizAttempts.attemptId),
+      )
       .limit(params.limit + 1);
 
     return rows as AttemptListRow[];
@@ -362,7 +377,7 @@ export class AttemptRepository implements AttemptRepositoryPort {
         });
 
       if (!updated) {
-        throw new AttemptNotFoundError(ATTEMPT_NOT_FOUND_MESSAGE);
+        throw new AttemptNotActiveError(ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE);
       }
 
       await tx.insert(quizAttemptEvents).values({
@@ -379,10 +394,10 @@ export class AttemptRepository implements AttemptRepositoryPort {
 
   async completeAttemptAndSideEffects(params: {
     attemptId: string;
-    scorePercent: string;
-    correctCount: number;
-    timeTakenMs: number;
-    xpEarned: number;
+    quizVersionId: string;
+    startedAt: string;
+    passingScorePercent: number;
+    rewardXp: number;
     nowIso: string;
     quizId: string;
     userId: string;
@@ -390,26 +405,114 @@ export class AttemptRepository implements AttemptRepositoryPort {
       idempotencyKey: string;
       correlationId?: string;
     };
-  }): Promise<{ completed: AttemptRow; preCompletionCount: number }> {
+  }): Promise<{
+    completed: AttemptRow;
+    preCompletionCount: number;
+    totalQuestions: number;
+    correctCount: number;
+    scorePercent: string;
+    timeTakenMs: number;
+    xpEarned: number;
+  }> {
     return this.db.transaction(async (tx) => {
+      // Lock the attempt row first so concurrent submitAnswer / withdrawAnswer /
+      // completeAttempt calls serialize cleanly before scoring is computed.
+      const [lockedAttempt] = await tx
+        .select({ attemptId: quizAttempts.attemptId, status: quizAttempts.status })
+        .from(quizAttempts)
+        .where(eq(quizAttempts.attemptId, params.attemptId))
+        .limit(1)
+        .for('update');
+
+      if (!lockedAttempt || lockedAttempt.status !== 'started') {
+        throw new AttemptNotActiveError(ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE);
+      }
+
+      // Compute scoring data and question count inside the locked transaction
+      // so answers submitted right before completion are always included.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      const scoringResult = await tx.execute<{ total: number | string; correct: number | string }>(
+        sql`
+          SELECT
+            COUNT(*)::int AS total,
+            COALESCE(
+              SUM(CASE WHEN qao.is_correct THEN 1 ELSE 0 END),
+              0
+            )::int AS correct
+          FROM quiz_attempt_answers qaa
+          INNER JOIN quiz_answer_options qao
+            ON qaa.selected_option_id = qao.option_id
+          WHERE qaa.attempt_id = ${params.attemptId}::uuid
+        `,
+      );
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const scoringRow = scoringResult.rows[0] as
+        { total: number | string; correct: number | string } | undefined;
+      const totalAnswers = Number(scoringRow?.total ?? 0);
+      const correctCount = Number(scoringRow?.correct ?? 0);
+
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      const questionCountResult = await tx.execute<{ count: number | string }>(sql`
+        SELECT COUNT(*)::int AS count
+        FROM quiz_questions
+        WHERE quiz_version_id = ${params.quizVersionId}::uuid
+      `);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const questionCountRow = questionCountResult.rows[0] as
+        { count: number | string } | undefined;
+      const questionCount = Number(questionCountRow?.count ?? 0);
+
+      const totalQuestions = questionCount > 0 ? questionCount : totalAnswers;
+      const timeTakenMs = AttemptScoringService.calculateTimeTakenMs(
+        params.startedAt,
+        params.nowIso,
+      );
+      const scorePercent = AttemptScoringService.calculateScorePercent(
+        correctCount,
+        totalQuestions,
+      );
+      const xpEarned = AttemptScoringService.calculateXpEarned(
+        scorePercent,
+        params.passingScorePercent,
+        params.rewardXp,
+      );
+
       // Count BEFORE updating so we can atomically determine the milestone
-      // inside the same transaction. This avoids a race where a concurrent
-      // completion could increment the count between the commit and a
-      // separate count query.
+      // inside the same transaction.
       const [countRow] = await tx
         .select({ count: sql<number>`count(*)::int` })
         .from(quizAttempts)
         .where(and(eq(quizAttempts.userId, params.userId), eq(quizAttempts.status, 'completed')));
       const preCompletionCount = countRow?.count ?? 0;
 
+      // Check whether this user has already completed any attempt for this quiz
+      // BEFORE marking the current attempt as completed so quiz_stats.total_players
+      // increments accurately for distinct players.
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
+      const priorPlayerResult = await tx.execute<{ exists: boolean }>(sql`
+        SELECT EXISTS (
+          SELECT 1
+          FROM quiz_attempts qa
+          INNER JOIN quiz_versions qv ON qv.quiz_version_id = qa.quiz_version_id
+          WHERE qa.user_id = ${params.userId}::uuid
+            AND qv.quiz_id = ${params.quizId}::uuid
+            AND qa.status = 'completed'
+        ) AS exists
+      `);
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+      const hasPriorCompletionForQuiz = Boolean(
+        (priorPlayerResult.rows[0] as { exists?: boolean } | undefined)?.exists,
+      );
+      const playerIncrement = hasPriorCompletionForQuiz ? 0 : 1;
+
       const [updated] = await tx
         .update(quizAttempts)
         .set({
           status: 'completed',
-          scorePercent: params.scorePercent,
-          correctCount: params.correctCount,
-          timeTakenMs: params.timeTakenMs,
-          xpEarned: params.xpEarned,
+          scorePercent,
+          correctCount,
+          timeTakenMs,
+          xpEarned,
           finishedAt: params.nowIso,
           updatedAt: params.nowIso,
         })
@@ -450,14 +553,15 @@ export class AttemptRepository implements AttemptRepositoryPort {
           ${params.quizId}::uuid,
           1,
           1,
-          ${params.scorePercent}::numeric(5,2),
+          ${scorePercent}::numeric(5,2),
           ${params.nowIso}::timestamptz,
           ${params.nowIso}::timestamptz
         )
         ON CONFLICT (quiz_id) DO UPDATE SET
           total_attempts = quiz_stats.total_attempts + 1,
+          total_players = quiz_stats.total_players + ${playerIncrement},
           avg_score_percent = (
-            (quiz_stats.avg_score_percent * quiz_stats.total_attempts + ${params.scorePercent}::numeric(5,2))
+            (quiz_stats.avg_score_percent * quiz_stats.total_attempts + ${scorePercent}::numeric(5,2))
             / (quiz_stats.total_attempts + 1)
           )::numeric(5,2),
           last_attempt_at = ${params.nowIso}::timestamptz,
@@ -468,38 +572,27 @@ export class AttemptRepository implements AttemptRepositoryPort {
         attemptId: params.attemptId,
         eventType: 'attempt.completed',
         payload: {
-          scorePercent: params.scorePercent,
-          correctCount: params.correctCount,
-          timeTakenMs: params.timeTakenMs,
-          xpEarned: params.xpEarned,
+          scorePercent,
+          correctCount,
+          timeTakenMs,
+          xpEarned,
           completedAt: params.nowIso,
         },
       });
 
-      if (params.xpEarned > 0 && params.xpOutbox) {
-        const xpPayload = parseAttemptXpOutboxPayload({
-          userId: params.userId,
-          attemptId: params.attemptId,
-          amount: params.xpEarned,
-          idempotencyKey: params.xpOutbox.idempotencyKey,
-          correlationId: params.xpOutbox.correlationId,
-          timestamp: params.nowIso,
-        });
-
-        await tx
-          .insert(outboxEvents)
-          .values({
-            aggregateType: 'attempt',
-            eventType: 'attempt.xp_to_publish',
-            payload: xpPayload,
-            createdAt: params.nowIso,
-            idempotencyKey: xpPayload.idempotencyKey,
-            correlationId: xpPayload.correlationId,
-          })
-          .onConflictDoNothing({
-            target: outboxEvents.idempotencyKey,
-            where: sql`processed_at IS NULL AND idempotency_key IS NOT NULL`,
-          });
+      if (xpEarned > 0 && params.xpOutbox) {
+        await this.outboxAdapter.scheduleXpOutbox(
+          {
+            userId: params.userId,
+            attemptId: params.attemptId,
+            amount: xpEarned,
+            idempotencyKey: params.xpOutbox.idempotencyKey,
+            correlationId: params.xpOutbox.correlationId,
+            timestamp: params.nowIso,
+          },
+          tx,
+          params.nowIso,
+        );
       }
 
       const finishedAtIso = params.nowIso;
@@ -539,84 +632,16 @@ export class AttemptRepository implements AttemptRepositoryPort {
             OR u.last_streak_day IS DISTINCT FROM GREATEST(u.last_streak_day, ${finishedAtIso}::date))
       `);
 
-      return { completed: updated, preCompletionCount };
+      return {
+        completed: updated,
+        preCompletionCount,
+        totalQuestions,
+        correctCount,
+        scorePercent,
+        timeTakenMs,
+        xpEarned,
+      };
     });
-  }
-
-  async getAttemptAnalytics(attemptId: string): Promise<AttemptAnalyticsRow | null> {
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-    const result = await this.db.execute<{
-      attempt_id: string;
-      quiz_version_id: string;
-      score_percent: string | null;
-      correct_count: number | null;
-      total_questions: number;
-      time_taken_ms: number | null;
-      percentile_rank: number;
-      finished_at: string | null;
-    }>(sql`
-      WITH ranked AS (
-        SELECT
-          attempt_id,
-          quiz_version_id,
-          score_percent,
-          correct_count,
-          time_taken_ms,
-          finished_at,
-          PERCENT_RANK() OVER (
-            PARTITION BY quiz_version_id
-            ORDER BY score_percent::numeric ASC
-          ) AS percentile_rank
-        FROM quiz_attempts
-        WHERE status = 'completed'
-      ),
-      question_counts AS (
-        SELECT quiz_version_id, COUNT(*) AS total_questions
-        FROM quiz_questions
-        GROUP BY quiz_version_id
-      )
-      SELECT
-        r.attempt_id,
-        r.quiz_version_id,
-        r.score_percent,
-        r.correct_count,
-        r.time_taken_ms,
-        r.finished_at,
-        COALESCE(qc.total_questions, 0)::int AS total_questions,
-        ROUND((r.percentile_rank * 100)::numeric, 2)::float8 AS percentile_rank
-      FROM ranked r
-      LEFT JOIN question_counts qc ON qc.quiz_version_id = r.quiz_version_id
-      WHERE r.attempt_id = ${attemptId}
-      LIMIT 1
-    `);
-
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-    const row = result.rows[0] as
-      | {
-          attempt_id: string;
-          quiz_version_id: string;
-          score_percent: string | null;
-          correct_count: number | null;
-          total_questions: number;
-          time_taken_ms: number | null;
-          percentile_rank: number;
-          finished_at: string | null;
-        }
-      | undefined;
-
-    if (!row) return null;
-
-    const attemptAnalyticsRow: AttemptAnalyticsRow = {
-      attemptId: row.attempt_id,
-      quizVersionId: row.quiz_version_id,
-      scorePercent: row.score_percent,
-      correctCount: row.correct_count !== null ? Number(row.correct_count) : null,
-      totalQuestions: Number(row.total_questions),
-      timeTakenMs: row.time_taken_ms !== null ? Number(row.time_taken_ms) : null,
-      percentileRank: Number(row.percentile_rank),
-      finishedAt: row.finished_at,
-    };
-    return attemptAnalyticsRow;
   }
 
   async getUserAttemptStats(userId: string): Promise<UserAttemptStatsRow> {
@@ -734,14 +759,5 @@ export class AttemptRepository implements AttemptRepositoryPort {
           ? { tagId: row.favoriteTagId, name: row.favoriteTagName }
           : null,
     };
-  }
-
-  async countCompletedAttempts(userId: string): Promise<number> {
-    const [row] = await this.db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(quizAttempts)
-      .where(and(eq(quizAttempts.userId, userId), eq(quizAttempts.status, 'completed')));
-
-    return row?.count ?? 0;
   }
 }

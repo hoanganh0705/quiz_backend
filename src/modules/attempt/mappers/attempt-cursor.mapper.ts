@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+
 import {
   decodeBase64JsonCursor,
   encodeBase64JsonCursor,
@@ -14,15 +15,21 @@ export type AttemptListCursorPayload = {
   attemptId: string;
 };
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class AttemptCursorMapper {
-  static parse(cursor: string): AttemptListCursorPayload {
+  static parse(cursor: string, expectedSortBy?: AttemptListSortField): AttemptListCursorPayload {
     const parsed = decodeBase64JsonCursor<AttemptListCursorPayload>(cursor);
 
     if (!this.isSortField(parsed.sortBy)) {
       throw new BadRequestException('Invalid cursor');
     }
 
-    if (typeof parsed.attemptId !== 'string' || parsed.attemptId.length === 0) {
+    if (expectedSortBy && parsed.sortBy !== expectedSortBy) {
+      throw new BadRequestException('Cursor sort field does not match requested sortBy');
+    }
+
+    if (typeof parsed.attemptId !== 'string' || !UUID_REGEX.test(parsed.attemptId)) {
       throw new BadRequestException('Invalid cursor');
     }
 
@@ -49,7 +56,7 @@ export class AttemptCursorMapper {
 
   private static isValidSortValue(sortBy: AttemptListSortField, value: unknown): boolean {
     if (sortBy === 'score') {
-      return value === null || typeof value === 'number';
+      return value === null || (typeof value === 'number' && Number.isFinite(value));
     }
 
     return value === null || isIsoDateString(value);

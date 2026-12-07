@@ -1,3 +1,5 @@
+import type { QuizStatsRow } from '../../ports/quiz-repository.port';
+
 export interface QuizMetrics {
   totalAttempts: number;
   uniquePlayers: number;
@@ -115,6 +117,7 @@ export interface AttemptAggregation {
   completedAttempts: number;
   uniquePlayers: number;
   averageScore: number;
+  lastAttemptAt?: string | null;
 }
 
 export interface ReviewAggregation {
@@ -122,7 +125,7 @@ export interface ReviewAggregation {
   ratingCount: number;
 }
 
-export type QuizStatsRow = (typeof import('@/core/database/schema').quizStats)['$inferSelect'];
+export type { QuizStatsRow };
 
 export interface QuizStatsWithQuiz extends QuizStatsRow {
   title: string;

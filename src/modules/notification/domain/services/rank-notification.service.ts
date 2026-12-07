@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import {
   RANK_NOTIFICATION_TITLES,
@@ -8,12 +8,16 @@ import {
   PeriodWinnerParams,
   NotificationType,
 } from '../types/notification.types';
-import { NotificationChannelService } from '../../infrastructure/adapters/notification-channel.service';
+import {
+  NOTIFICATION_CHANNEL_SERVICE,
+  type NotificationSenderPort,
+} from '../ports/notification-ports';
 
 @Injectable()
 export class RankNotificationService implements RankNotificationPort {
   constructor(
-    private readonly channelService: NotificationChannelService,
+    @Inject(NOTIFICATION_CHANNEL_SERVICE)
+    private readonly channelService: NotificationSenderPort,
     @InjectPinoLogger(RankNotificationService.name)
     private readonly logger: PinoLogger,
   ) {}

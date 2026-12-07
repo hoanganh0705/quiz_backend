@@ -29,13 +29,13 @@ describe('HealthQueueProbe.emailQueue', () => {
 
     const result: EmailQueueProbeDto = await probe.probeEmailQueue();
 
-    expect(result).toEqual({
+      expect(result).toEqual({
       depth: 7,
       active: 2,
       waiting: 4,
       delayed: 1,
       failed: 7,
-      stalled: 3,
+      stalled: 0,
       workerConnected: true,
     });
   });
@@ -125,7 +125,7 @@ describe('HealthQueueProbe.tournamentQueue', () => {
       waiting: 2,
       delayed: 0,
       failed: 0,
-      stalled: 4,
+      stalled: 0,
       workerConnected: true,
     });
   });

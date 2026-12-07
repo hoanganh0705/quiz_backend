@@ -71,9 +71,9 @@ import {
  * Operators that want a different window can call `setTtlMs(...)` or
  * pass a different default through the constructor.
  */
-const DEFAULT_TTL_MS = 5 * 60 * 1000;
+const DEFAULT_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours (covers long-running quizzes)
 
-const KEY_PREFIX = 'socket-connection:';
+const KEY_PREFIX = 'instance:socket:';
 
 const buildKey = (socketId: string): string => `${KEY_PREFIX}${socketId}`;
 

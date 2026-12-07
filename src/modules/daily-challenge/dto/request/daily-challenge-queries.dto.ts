@@ -1,6 +1,16 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Transform, Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
+import {
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 
 /**
  * Cursor + limit for `GET /daily-challenge/history`.
@@ -29,33 +39,12 @@ export class DailyChallengeHistoryQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number;
 }
 
 /**
- * Period discriminator for `GET /daily-challenge/leaderboard`.
- */
-export class DailyChallengeLeaderboardQueryDto {
-  @ApiPropertyOptional({
-    description: 'Aggregation period',
-    enum: ['daily', 'weekly', 'monthly'],
-    default: 'daily',
-    example: 'daily',
-    nullable: true,
-  })
-  @IsOptional()
-  @IsIn(['daily', 'weekly', 'monthly'])
-  period?: 'daily' | 'weekly' | 'monthly';
-}
-
-/**
  * Body for `POST /daily-challenge/answer`.
- *
- * The endpoint is stateful — the server tracks the in-flight
- * attempt and only resolves `correct` against the question at
- * `questionIndex`. Submitting an answer for a different index
- * after the attempt has already advanced returns 409 (out of
- * sync).
  */
 export class DailyChallengeAnswerDto {
   @ApiProperty({
@@ -77,7 +66,7 @@ export class DailyChallengeAnswerDto {
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => (value === '' ? null : value))
   @ValidateIf((_obj, value) => value !== null && value !== undefined)
-  @IsString()
+  @IsUUID()
   selectedOptionId?: string | null;
 }
 

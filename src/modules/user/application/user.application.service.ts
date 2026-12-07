@@ -45,12 +45,18 @@ export class UserApplicationService {
     return this.mapper.toUserLookupResponse(row);
   }
 
-  async getUserRanking(userId: string, requesterId: string): Promise<UserRankingResponseDto> {
+  async getUserRanking(
+    userId: string,
+    requesterId: string | null,
+  ): Promise<UserRankingResponseDto> {
     const summary = await this.userDomainService.getUserRanking(userId, requesterId);
     return summary;
   }
 
-  async getUserAnalytics(userId: string, requesterId: string): Promise<UserAnalyticsResponseDto> {
+  async getUserAnalytics(
+    userId: string,
+    requesterId: string | null,
+  ): Promise<UserAnalyticsResponseDto> {
     const analytics = await this.userDomainService.getUserAnalytics(userId, requesterId);
     return UserAnalyticsResponseMapper.toResponse(analytics);
   }
@@ -75,11 +81,20 @@ export class UserApplicationService {
     // the lifecycle service can delete the replaced object from storage.
     const previousAvatarPublicId = await this.userRepository.findAvatarPublicIdByUserId(userId);
 
-    const command: UpdateProfileCommand = {
-      displayName: dto.displayName,
-      bio: dto.bio,
-      avatarPublicId: dto.avatarPublicId,
-    };
+    const command: UpdateProfileCommand = {};
+    if (dto.displayName !== undefined) {
+      command.displayName = dto.displayName;
+    }
+    if (dto.bio !== undefined) {
+      command.bio = dto.bio;
+    }
+    if (dto.avatarPublicId !== undefined) {
+      command.avatarPublicId = dto.avatarPublicId;
+    }
+    if (dto.avatarUrl !== undefined) {
+      command.avatarUrl = dto.avatarUrl;
+    }
+
     const row = await this.userDomainService.updateProfile(userId, command);
     if (!row) {
       throw new BadRequestException({
@@ -88,35 +103,38 @@ export class UserApplicationService {
       });
     }
 
-    const newPublicId = dto.avatarPublicId !== undefined ? dto.avatarPublicId : row.avatarPublicId;
-    // Fail open: the profile update has already succeeded. The avatar
-    // (if any) is auxiliary metadata and the lifecycle service is best
-    // effort — surface failures as a warn log rather than failing the
-    // whole PATCH. See issue `user_profile_update_lifecycle_fail_open`.
-    try {
-      await this.storageLifecycle.replaceAvatar(userId, newPublicId, () =>
-        Promise.resolve(previousAvatarPublicId),
-      );
-    } catch (err) {
-      this.logger.warn({
-        event: 'storage_lifecycle_unexpected_error',
-        userId,
-        err: err instanceof Error ? err.message : String(err),
-      });
+    if (dto.avatarPublicId !== undefined) {
+      // Fail open: the profile update has already succeeded. The avatar
+      // (if any) is auxiliary metadata and the lifecycle service is best
+      // effort — surface failures as a warn log rather than failing the
+      // whole PATCH. See issue `user_profile_update_lifecycle_fail_open`.
+      try {
+        await this.storageLifecycle.replaceAvatar(userId, dto.avatarPublicId, () =>
+          Promise.resolve(previousAvatarPublicId),
+        );
+      } catch (err) {
+        this.logger.warn({
+          event: 'storage_lifecycle_unexpected_error',
+          userId,
+          err: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     return this.mapper.toUserMeResponse(row);
   }
 
   async updateSettings(userId: string, dto: UpdateMeSettingsDto): Promise<UserMeResponseDto> {
-    if (dto.preferences === undefined && dto.privacy === undefined) {
+    const preferences = dto.preferences ?? undefined;
+    const privacy = dto.privacy ?? undefined;
+    if (preferences === undefined && privacy === undefined) {
       throw new BadRequestException(
         'UpdateMeSettings requires at least one of `preferences` or `privacy`',
       );
     }
     const command: UpdateSettingsCommand = {
-      preferences: dto.preferences,
-      privacy: dto.privacy,
+      ...(preferences !== undefined ? { preferences } : {}),
+      ...(privacy !== undefined ? { privacy } : {}),
     };
     const row = await this.userDomainService.updateSettings(userId, command);
     return this.mapper.toUserMeResponse(row);

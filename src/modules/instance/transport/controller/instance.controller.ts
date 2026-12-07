@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseUUIDPipe,
   Post,
@@ -21,14 +23,18 @@ import {
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { Transactional } from '@/common/interceptors/transactional.interceptor';
 import { ProblemDetailDto, ErrorResponseExamples } from '@/common/swagger/swagger-schemas';
-import { decodeInstancePlayerCursor, decodeLeaderboardCursor } from '../utils/instance-cursor.util';
+import {
+  decodeInstanceCursor,
+  decodeInstancePlayerCursor,
+  decodeLeaderboardCursor,
+} from '../utils/instance-cursor.util';
 import { type JwtPayload } from '@/common/guards/jwt.guard';
 import { AUTH_SECURITY_NAME } from '@/core/swagger/swagger.config';
 import { InstanceApplicationService } from '../../application/instance.application.service';
 import {
   CreateInstanceDto,
+  FinishPlayerDto,
   GetInstancePlayersQueryDto,
   GetLeaderboardQueryDto,
   ListInstancesQueryDto,
@@ -39,8 +45,8 @@ import {
   CancelCountdownResponseDto,
   CreateInstanceResponseDto,
   InstanceDetailResponseDto,
-  InstanceLeaderboardResponseDto,
-  InstanceListResponseDto,
+  InstanceLeaderboardEntryDto,
+  InstanceListItemDto,
   InstancePlayerResponseDto,
   JoinInstanceResponseDto,
   StartCountdownResponseDto,
@@ -173,7 +179,6 @@ export class InstanceController {
   ) {}
 
   @Post()
-  @Transactional()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @instanceUnauthorizedResponse()
   @ApiCreatedResource(CreateInstanceResponseDto, { description: 'Instance created' })
@@ -205,22 +210,23 @@ export class InstanceController {
 
   @Get()
   @instanceUnauthorizedResponse()
-  @ApiOkResourceList(InstanceListResponseDto, 'cursor', { description: 'Instance list returned' })
+  @ApiOkResourceList(InstanceListItemDto, 'cursor', { description: 'Instance list returned' })
   @ApiOperation({
     summary: 'List instances',
     operationId: 'listInstances',
     description:
       'Returns a paginated cursor-based list of quiz instances. Requires a valid JWT bearer token. ' +
       'Query parameters: `cursor` (opaque pagination cursor), `limit` (1–100, default 20), ' +
-      '`status` (one of `open`, `running`, `closed`, `finished`), `difficulty` (`easy`, `medium`, `hard`), ' +
+      '`status` (one of `open`, `countdown`, `running`, `closed`, `finished`), `difficulty` (`easy`, `medium`, `hard`), ' +
       '`quizId` (filter by quiz UUID), `creatorId` (filter by host UUID). ' +
       '400 is returned only when the query parameters fail validation.',
   })
   @instanceBadRequestResponse()
   async listInstances(@Query() query: ListInstancesQueryDto) {
+    const cursor = query.cursor ? decodeInstanceCursor(query.cursor) : null;
     const result = await this.applicationService.listInstancesForController({
       limit: query.limit ?? 20,
-      cursor: query.cursor,
+      cursor,
       filters: {
         status: query.status,
         difficulty: query.difficulty,
@@ -282,7 +288,6 @@ export class InstanceController {
   }
 
   @Post(':id/join')
-  @Transactional()
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @instanceUnauthorizedResponse()
   @ApiCreatedResource(JoinInstanceResponseDto, { description: 'Joined successfully' })
@@ -308,6 +313,7 @@ export class InstanceController {
   }
 
   @Post(':id/start')
+  @HttpCode(HttpStatus.ACCEPTED)
   @instanceUnauthorizedResponse()
   @ApiAcceptedResource(StartInstanceResponseDto, { description: 'Instance started' })
   @ApiOperation({
@@ -337,6 +343,7 @@ export class InstanceController {
   }
 
   @Post(':id/close')
+  @HttpCode(HttpStatus.ACCEPTED)
   @instanceUnauthorizedResponse()
   @ApiAcceptedResource(CloseInstanceResponseDto, { description: 'Instance closed' })
   @ApiOperation({
@@ -362,7 +369,7 @@ export class InstanceController {
   }
 
   @Post(':id/countdown')
-  @Transactional()
+  @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @instanceUnauthorizedResponse()
   @ApiOkResource(StartCountdownResponseDto, { description: 'Countdown started' })
@@ -397,7 +404,7 @@ export class InstanceController {
   }
 
   @Post(':id/countdown/cancel')
-  @Transactional()
+  @HttpCode(HttpStatus.ACCEPTED)
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @instanceUnauthorizedResponse()
   @ApiAcceptedResource(CancelCountdownResponseDto, { description: 'Countdown cancelled' })
@@ -449,7 +456,7 @@ export class InstanceController {
   async finishPlayer(
     @Param('id', new ParseUUIDPipe({ version: '7' })) instanceId: string,
     @CurrentUser() user: JwtPayload,
-    @Body() body?: { attemptId?: string | null },
+    @Body() body?: FinishPlayerDto,
   ) {
     const result = await this.applicationService.finishPlayerForController(
       instanceId,
@@ -461,7 +468,7 @@ export class InstanceController {
 
   @Get(':id/leaderboard')
   @instanceUnauthorizedResponse()
-  @ApiOkResourceList(InstanceLeaderboardResponseDto, 'cursor', {
+  @ApiOkResourceList(InstanceLeaderboardEntryDto, 'cursor', {
     description: 'Leaderboard returned',
   })
   @ApiOperation({

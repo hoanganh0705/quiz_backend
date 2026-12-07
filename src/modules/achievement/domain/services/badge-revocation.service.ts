@@ -31,6 +31,7 @@ export interface RevocationRecord {
 
 export interface RevocationResult {
   success: boolean;
+  notFound?: boolean;
   revocation?: RevocationRecord;
   error?: string;
 }
@@ -83,17 +84,18 @@ export class BadgeRevocationService {
     try {
       const hasBadge = await this.achievementRepository.hasBadge(request.userId, request.badgeId);
       if (!hasBadge) {
-        return { success: false, error: 'Badge not found or already revoked' };
+        return { success: false, notFound: true, error: 'Badge not found or already revoked' };
       }
 
       const revokedBadge = await this.achievementRepository.revokeBadge(
         request.userId,
         request.badgeId,
         request.reason,
+        request.revokedBy,
       );
 
       if (!revokedBadge) {
-        return { success: false, error: 'Badge not found or already revoked' };
+        return { success: false, notFound: true, error: 'Badge not found or already revoked' };
       }
 
       const enrichedRevocation = this.enrichWithRevoker(revokedBadge, request.revokedBy);
@@ -295,8 +297,8 @@ export class BadgeRevocationService {
     };
   }
 
-  private resolveRevokedBy(revocationReason: string | null): string {
-    return revocationReason ?? DEFAULT_REVOKED_BY;
+  private resolveRevokedBy(_revocationReason: string | null): string {
+    return DEFAULT_REVOKED_BY;
   }
 
   private validateRequest(request: RevocationRequest): string | null {

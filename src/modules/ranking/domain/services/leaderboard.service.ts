@@ -76,8 +76,15 @@ export class LeaderboardService {
       userPosition = (await this.getUserPosition(currentUserId, periodEnum)) ?? null;
     }
 
+    const entries = currentUserId
+      ? cachedPayload.entries.map((entry) => ({
+          ...entry,
+          isCurrentUser: entry.userId === currentUserId,
+        }))
+      : cachedPayload.entries;
+
     return {
-      entries: cachedPayload.entries,
+      entries,
       totalParticipants: cachedPayload.totalParticipants,
       userPosition,
       period: this.buildPeriodInfo(period),
@@ -181,7 +188,7 @@ export class LeaderboardService {
         const [snapshots, totalParticipants, nextRankXp] = await Promise.all([
           this.rankingRepository.getLatestRankSnapshots({
             userId,
-            period: RankingPeriod.ALL_TIME,
+            period,
           }),
           this.getCachedTotalParticipants(period),
           this.getCachedNextRankXp(period, rank),
@@ -223,7 +230,10 @@ export class LeaderboardService {
       const entry = entries[i];
 
       const prevEntry = i > 0 ? entries[i - 1] : null;
-      const isTied = prevEntry !== null && entry.xp === prevEntry.xp;
+      const nextEntry = i + 1 < entries.length ? entries[i + 1] : null;
+      const isTied =
+        (prevEntry !== null && entry.xp === prevEntry.xp) ||
+        (nextEntry !== null && entry.xp === nextEntry.xp);
 
       leaderboardEntries.push({
         rank: entry.rank,
@@ -246,7 +256,10 @@ export class LeaderboardService {
   private buildPeriodInfo(period: RankingPeriod): PeriodInfoDto {
     const now = new Date();
     const nextReset = this.periodResetService.getNextResetTime(period, now);
-    const resetInSeconds = Math.max(0, Math.floor((nextReset.getTime() - now.getTime()) / 1000));
+    const resetInSeconds =
+      period === RankingPeriod.ALL_TIME
+        ? 0
+        : Math.max(0, Math.floor((nextReset.getTime() - now.getTime()) / 1000));
 
     let start: Date;
     let end: Date | null;
@@ -345,7 +358,8 @@ export class LeaderboardService {
   private static readonly NEXT_RANK_XP_CACHE_TTL_SECONDS = 3600; // 1 hour
 
   private async getCachedNextRankXp(period: RankingPeriod, rank: number): Promise<number | null> {
-    const cacheKey = `nxp:${period}:${rank}`;
+    const version = await this.versionService.getVersion(period);
+    const cacheKey = `nxp:${period}:${rank}:v${version}`;
     const ttlMs = LeaderboardService.NEXT_RANK_XP_CACHE_TTL_SECONDS * 1000;
 
     return this.cache.getOrSetWithStampedeProtection<number | null>(cacheKey, ttlMs, async () => {

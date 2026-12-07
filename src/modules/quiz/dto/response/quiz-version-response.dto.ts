@@ -1,6 +1,7 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import type { QuizDifficulty, QuizVersionStatus } from '@/modules/quiz/types/quiz.types';
 import { QuizQuestionAuthorDto } from './quiz-question-author.dto';
+import { QuizQuestionPlayerDto } from './quiz-question-player.dto';
 
 /**
  * Author-only version detail response (used by `GET /quizzes/:id/versions/:versionId`).
@@ -150,4 +151,16 @@ export class QuizVersionResponseDto {
     nullable: true,
   })
   questions?: QuizQuestionAuthorDto[];
+}
+
+export class QuizPublishedVersionPlayerResponseDto extends OmitType(QuizVersionResponseDto, [
+  'questions',
+] as const) {
+  @ApiPropertyOptional({
+    description:
+      'Questions included in this published version (player view — `isCorrect` is intentionally omitted)',
+    type: () => [QuizQuestionPlayerDto],
+    nullable: true,
+  })
+  questions?: QuizQuestionPlayerDto[];
 }

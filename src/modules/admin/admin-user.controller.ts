@@ -59,8 +59,8 @@ export class AdminUserController {
   @Permissions(Permission.USER_MANAGE)
   @ApiOperation({ summary: 'Create a new user account as administrator' })
   @ApiCreatedResource(AdminUserRowDto, { description: 'The newly created user record.' })
-  async createUser(@Body() body: AdminCreateUserDto) {
-    const created = await this.adminUserService.createUser(body);
+  async createUser(@CurrentUser() admin: JwtPayload, @Body() body: AdminCreateUserDto) {
+    const created = await this.adminUserService.createUser(body, admin.sub);
     return ApiResponse.created(created);
   }
 

@@ -59,10 +59,12 @@ export class LeaderboardQueryDto {
     description: 'Number of items to skip',
     default: 0,
     minimum: 0,
+    maximum: 10_000,
   })
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(10_000)
   @IsOptional()
   offset?: number = 0;
 }

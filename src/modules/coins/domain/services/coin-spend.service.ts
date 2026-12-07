@@ -1,33 +1,31 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { sql } from 'drizzle-orm';
-import type { DrizzleDB } from '@/core/database/database.module';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 
-import { COIN_OUTBOX_PORT, type CoinOutboxPort } from '../ports/coin-outbox.port';
-import { COIN_REPOSITORY_PORT, type CoinRepositoryPort } from '../ports/coin-repository.port';
-import {
-  type CoinSpendInput,
-  type CoinSpendPort,
-  type CoinSpendResult,
-} from '../ports/coin-spend.port';
-import {
-  InsufficientCoinsError,
-  CoinFlairBadgeNotOwnedError,
-  CoinSuppressAlreadyActiveError,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  CoinSuppressQuizNotFoundError,
-  CoinTipDailyCapExceededError,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  CoinTipRecipientNotFoundError,
-  CoinTipSelfNotAllowedError,
-  CoinSpendValidationError,
-  InsufficientCoinsDeferredError,
-} from '../errors/coin-spend.errors';
-import { CoinMetricsService } from './coin-metrics.service';
-import { COIN_ECONOMY_LIMITS, COIN_SPEND_DURATIONS_DAYS } from '../../coin.constants';
-import { startOfUtcDay } from '../utils/utc-day';
 import { ReferentialValidatorService } from '@/common/database/referential-validator.service';
+
+import { COIN_ECONOMY_LIMITS, COIN_SPEND_DURATIONS_DAYS } from '../../coin.constants';
+import {
+  CoinFlairBadgeNotOwnedError,
+  CoinSpendValidationError,
+  CoinSuppressAlreadyActiveError,
+  CoinTipDailyCapExceededError,
+  CoinTipSelfNotAllowedError,
+  InsufficientCoinsDeferredError,
+  InsufficientCoinsError,
+} from '../errors/coin-spend.errors';
+import { COIN_OUTBOX_PORT } from '../ports/coin-outbox.port';
+import { COIN_REPOSITORY_PORT } from '../ports/coin-repository.port';
+import { startOfUtcDay } from '../utils/utc-day';
+import { CoinMetricsService } from './coin-metrics.service';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { CoinOutboxPort } from '../ports/coin-outbox.port';
+import type { CoinRepositoryPort, CoinTx } from '../ports/coin-repository.port';
+import type { CoinSpendInput, CoinSpendPort, CoinSpendResult } from '../ports/coin-spend.port';
 
 @Injectable()
 export class CoinSpendService implements CoinSpendPort {
@@ -47,7 +45,7 @@ export class CoinSpendService implements CoinSpendPort {
     this.validateInput(input);
     const nowIso = now.toISOString();
 
-    await this.runPreTransactionGuards(input, now);
+    await this.runPreTransactionExistenceChecks(input);
 
     const referenceType = mapReferenceType(input.category);
     const referenceId = input.referenceId;
@@ -57,6 +55,9 @@ export class CoinSpendService implements CoinSpendPort {
     let result: Awaited<ReturnType<CoinRepositoryPort['applySpendInTx']>>;
     try {
       result = await this.db.transaction(async (tx) => {
+        await this.acquireSpendLocksInTx(tx, input);
+        await this.runInTransactionGuards(tx, input, now);
+
         const outcome = await this.coinRepository.applySpendInTx(tx, {
           userId: input.userId,
           cost: input.amount,
@@ -72,50 +73,56 @@ export class CoinSpendService implements CoinSpendPort {
           throw new InsufficientCoinsDeferredError(input.userId, input.amount);
         }
 
-        await this.outbox.scheduleCoinEvent(
-          {
-            eventType: 'coin.spent',
-            payload: {
+        if (!outcome.isReplay) {
+          await this.outbox.scheduleCoinEvent(
+            {
               eventType: 'coin.spent',
-              userId: input.userId,
-              reason: input.reason,
-              amount: delta,
-              newBalance: outcome.wallet.balance,
-              transactionId: outcome.transactionId,
-              balanceAfter: outcome.wallet.balance,
-              referenceType,
-              referenceId,
-              category: input.category,
-              metadata,
-              ledgerCreatedAt: outcome.createdAt,
-              occurredAt: nowIso,
+              payload: {
+                eventType: 'coin.spent',
+                userId: input.userId,
+                reason: input.reason,
+                amount: delta,
+                newBalance: outcome.wallet.balance,
+                transactionId: outcome.transactionId,
+                balanceAfter: outcome.wallet.balance,
+                referenceType,
+                referenceId,
+                category: input.category,
+                metadata,
+                ledgerCreatedAt: outcome.createdAt,
+                occurredAt: nowIso,
+              },
+              nowIso,
+              idempotencyKey: input.idempotencyKey,
             },
-            nowIso,
-            idempotencyKey: input.idempotencyKey,
-          },
-          tx,
-        );
+            tx,
+          );
 
-        if (input.category === 'flair') {
-          const userBadgeId =
-            typeof input.metadata?.['userBadgeId'] === 'string'
-              ? input.metadata['userBadgeId']
-              : input.referenceId;
-          await this.coinRepository.writeFlairSlotInTx(tx, {
-            userId: input.userId,
-            userBadgeId,
-            coinTransactionId: outcome.transactionId,
-            durationDays: COIN_SPEND_DURATIONS_DAYS.PROFILE_FLAIR_SLOT,
-          });
-        }
+          if (input.category === 'tip') {
+            await this.creditTipRecipientInTx(tx, input, now, nowIso, metadata);
+          }
 
-        if (input.category === 'suppress') {
-          await this.coinRepository.writeQuizSuppressionInTx(tx, {
-            userId: input.userId,
-            quizId: input.referenceId,
-            coinTransactionId: outcome.transactionId,
-            durationDays: COIN_SPEND_DURATIONS_DAYS.SUPPRESS_RECOMMENDED,
-          });
+          if (input.category === 'flair') {
+            const userBadgeId =
+              typeof input.metadata?.['userBadgeId'] === 'string'
+                ? input.metadata['userBadgeId']
+                : input.referenceId;
+            await this.coinRepository.writeFlairSlotInTx(tx, {
+              userId: input.userId,
+              userBadgeId,
+              coinTransactionId: outcome.transactionId,
+              durationDays: COIN_SPEND_DURATIONS_DAYS.PROFILE_FLAIR_SLOT,
+            });
+          }
+
+          if (input.category === 'suppress') {
+            await this.coinRepository.writeQuizSuppressionInTx(tx, {
+              userId: input.userId,
+              quizId: input.referenceId,
+              coinTransactionId: outcome.transactionId,
+              durationDays: COIN_SPEND_DURATIONS_DAYS.SUPPRESS_RECOMMENDED,
+            });
+          }
         }
 
         return outcome;
@@ -138,6 +145,7 @@ export class CoinSpendService implements CoinSpendPort {
       newBalance: result.wallet.balance,
       transactionId: result.transactionId,
       idempotencyKey: input.idempotencyKey,
+      isReplay: Boolean(result.isReplay),
     });
 
     return {
@@ -148,14 +156,55 @@ export class CoinSpendService implements CoinSpendPort {
     };
   }
 
-  private async runPreTransactionGuards(input: CoinSpendInput, now: Date): Promise<void> {
+  private async runPreTransactionExistenceChecks(input: CoinSpendInput): Promise<void> {
     if (input.category === 'tip') {
       if (input.referenceId === input.userId) {
         throw new CoinTipSelfNotAllowedError(input.userId);
       }
       await this.referentialValidator.assertExists({ kind: 'tip', id: input.referenceId });
+    }
+
+    if (input.category === 'suppress') {
+      await this.referentialValidator.assertExists({ kind: 'suppress', id: input.referenceId });
+    }
+
+    if (input.category === 'flair') {
+      const userBadgeId =
+        typeof input.metadata?.['userBadgeId'] === 'string'
+          ? input.metadata['userBadgeId']
+          : input.referenceId;
+      await this.referentialValidator.assertExists({ kind: 'flair', id: userBadgeId });
+    }
+  }
+
+  private async acquireSpendLocksInTx(tx: CoinTx, input: CoinSpendInput): Promise<void> {
+    if (typeof this.coinRepository.acquireAdvisoryLockInTx !== 'function') {
+      return;
+    }
+
+    if (input.category === 'tip') {
+      // Lock sender and recipient in canonical sorted order to prevent deadlocks.
+      const ordered = [input.userId, input.referenceId].sort();
+      for (const userId of ordered) {
+        await this.coinRepository.acquireAdvisoryLockInTx(tx, `coin:user:${userId}`);
+      }
+      return;
+    }
+
+    await this.coinRepository.acquireAdvisoryLockInTx(tx, `coin:user:${input.userId}`);
+  }
+
+  private async runInTransactionGuards(
+    tx: CoinTx,
+    input: CoinSpendInput,
+    now: Date,
+  ): Promise<void> {
+    if (input.category === 'tip') {
       const todayMidnight = startOfUtcDay(now);
-      const tipCountToday = await this.coinRepository.getDailyTipCount(input.userId, todayMidnight);
+      const tipCountToday =
+        typeof this.coinRepository.getDailyTipCountInTx === 'function'
+          ? await this.coinRepository.getDailyTipCountInTx(tx, input.userId, todayMidnight)
+          : await this.coinRepository.getDailyTipCount(input.userId, todayMidnight);
       const cap = COIN_ECONOMY_LIMITS.DAILY_TIP_COUNT_CAP;
       if (tipCountToday + 1 > cap) {
         throw new CoinTipDailyCapExceededError(input.userId, tipCountToday, cap);
@@ -163,12 +212,19 @@ export class CoinSpendService implements CoinSpendPort {
     }
 
     if (input.category === 'suppress') {
-      await this.referentialValidator.assertExists({ kind: 'suppress', id: input.referenceId });
-      const active = await this.coinRepository.getActiveSuppression(
-        input.userId,
-        input.referenceId,
-        now.toISOString(),
-      );
+      const active =
+        typeof this.coinRepository.getActiveSuppressionInTx === 'function'
+          ? await this.coinRepository.getActiveSuppressionInTx(
+              tx,
+              input.userId,
+              input.referenceId,
+              now.toISOString(),
+            )
+          : await this.coinRepository.getActiveSuppression(
+              input.userId,
+              input.referenceId,
+              now.toISOString(),
+            );
       if (active) {
         throw new CoinSuppressAlreadyActiveError(input.userId, input.referenceId, active.expiresAt);
       }
@@ -179,15 +235,76 @@ export class CoinSpendService implements CoinSpendPort {
         typeof input.metadata?.['userBadgeId'] === 'string'
           ? input.metadata['userBadgeId']
           : input.referenceId;
-      await this.referentialValidator.assertExists({ kind: 'flair', id: userBadgeId });
-      const owns = await this.userBadgeIsOwned(input.userId, userBadgeId);
+      const owns = await this.userBadgeIsOwned(tx, input.userId, userBadgeId);
       if (!owns) {
         throw new CoinFlairBadgeNotOwnedError(input.userId, userBadgeId);
       }
     }
   }
 
-  private async userBadgeIsOwned(userId: string, userBadgeId: string): Promise<boolean> {
+  private async creditTipRecipientInTx(
+    tx: CoinTx,
+    input: CoinSpendInput,
+    now: Date,
+    nowIso: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    if (typeof this.coinRepository.applyDeltaInTx !== 'function') {
+      return;
+    }
+
+    const creditIdempotencyKey = `${input.idempotencyKey}:credit`;
+    const recipientMetadata = {
+      ...metadata,
+      senderUserId: input.userId,
+    };
+
+    const credited = await this.coinRepository.applyDeltaInTx(tx, {
+      userId: input.referenceId,
+      delta: input.amount,
+      expectedDelta: input.amount,
+      reason: 'TIP_RECEIVED',
+      referenceType: 'tip',
+      referenceId: input.userId,
+      idempotencyKey: creditIdempotencyKey,
+      now,
+      metadata: recipientMetadata,
+    });
+
+    if (!credited.isReplay && credited.appliedDelta > 0) {
+      await this.outbox.scheduleCoinEvent(
+        {
+          eventType: 'coin.added',
+          payload: {
+            eventType: 'coin.added',
+            userId: input.referenceId,
+            reason: 'TIP_RECEIVED',
+            amount: credited.appliedDelta,
+            newBalance: credited.wallet.balance,
+            transactionId: credited.transactionId,
+            balanceAfter: credited.wallet.balance,
+            referenceType: 'tip',
+            referenceId: input.userId,
+            metadata: recipientMetadata,
+            ledgerCreatedAt: credited.createdAt,
+            occurredAt: nowIso,
+          },
+          nowIso,
+          idempotencyKey: creditIdempotencyKey,
+        },
+        tx,
+      );
+    }
+  }
+
+  private async userBadgeIsOwned(
+    tx: CoinTx,
+    userId: string,
+    userBadgeId: string,
+  ): Promise<boolean> {
+    if (typeof this.coinRepository.userBadgeIsOwnedInTx === 'function') {
+      return this.coinRepository.userBadgeIsOwnedInTx(tx, userId, userBadgeId);
+    }
     const result = await this.db.execute<{ exists: boolean }>(sql`
       SELECT EXISTS(
         SELECT 1 FROM user_badges

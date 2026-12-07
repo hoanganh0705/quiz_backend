@@ -13,31 +13,36 @@
  * broadcasts them to all connected sockets subscribed to the relevant quiz room.
  */
 
+import { UseFilters, UseGuards } from '@nestjs/common';
 import {
-  WebSocketGateway,
-  WebSocketServer,
-  OnGatewayInit,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-  SubscribeMessage,
   ConnectedSocket,
   MessageBody,
+  OnGatewayConnection,
+  OnGatewayDisconnect,
+  OnGatewayInit,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { UseFilters, UseGuards } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { Server, Socket } from 'socket.io';
+
+import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
+import { WsThrottle } from '@/common/decorators/ws-throttle.decorator';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
 import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
-import { WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
-import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { WsExceptionFilter } from '@/modules/instance/transport/filters/ws-exception.filter';
+import { isUuid } from '@/common/utils/cursor.util';
 import { resolveWsCorsOrigins } from '@/common/utils/ws-cors.util';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type { CommentDomainEvent } from '@/modules/comment/domain/events';
 
 const NAMESPACE = '/comments';
 const USER_ROOM_PREFIX = 'user:';
 const QUIZ_ROOM_PREFIX = 'quiz:';
+const MAX_QUIZ_ROOMS_PER_SOCKET = 20;
 
 @WebSocketGateway({
   namespace: NAMESPACE,
@@ -118,24 +123,40 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
    * The client joins the quiz-scoped room to receive all comment events
    * for that quiz.
    */
-  @WsThrottlePublic()
+  @WsThrottle({ default: { limit: 30, ttl: 60_000 } })
   @SubscribeMessage('subscribe_quiz')
   handleSubscribeQuiz(
     @ConnectedSocket() client: Socket,
     @WsCurrentUser() _user: JwtPayload,
     @MessageBody() data: { quizId: string },
-  ): { event: 'subscribed'; type: 'quiz'; quizId: string } {
+  ): { event: 'subscribed'; type: 'quiz'; quizId: string } | { event: 'error'; message: string } {
     const quizId = data?.quizId;
-    if (!quizId || typeof quizId !== 'string') {
+    if (!isUuid(quizId)) {
       this.logger.warn({
         event: 'comment_gateway_invalid_subscribe',
         socketId: client.id,
         reason: 'invalid_quiz_id',
       });
-      return { event: 'subscribed', type: 'quiz', quizId: '' };
+      return { event: 'error', message: 'Invalid quizId' };
     }
 
-    void client.join(`${QUIZ_ROOM_PREFIX}${quizId}`);
+    const targetRoom = `${QUIZ_ROOM_PREFIX}${quizId}`;
+    const existingQuizRooms = Array.from(client.rooms ?? []).filter((room) =>
+      room.startsWith(QUIZ_ROOM_PREFIX),
+    );
+    if (
+      !existingQuizRooms.includes(targetRoom) &&
+      existingQuizRooms.length >= MAX_QUIZ_ROOMS_PER_SOCKET
+    ) {
+      this.logger.warn({
+        event: 'comment_gateway_room_limit_exceeded',
+        socketId: client.id,
+        quizId,
+      });
+      return { event: 'error', message: 'Maximum quiz room subscriptions reached' };
+    }
+
+    void client.join(targetRoom);
 
     this.logger.debug({
       event: 'comment_gateway_client_subscribed_quiz',
@@ -149,7 +170,7 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
   /**
    * Unsubscribe from a quiz's comment stream.
    */
-  @WsThrottlePublic()
+  @WsThrottle({ default: { limit: 30, ttl: 60_000 } })
   @SubscribeMessage('unsubscribe_quiz')
   handleUnsubscribeQuiz(
     @ConnectedSocket() client: Socket,
@@ -157,7 +178,7 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
     @MessageBody() data: { quizId: string },
   ): { event: 'unsubscribed'; type: 'quiz'; quizId: string } {
     const quizId = data?.quizId;
-    if (!quizId || typeof quizId !== 'string') {
+    if (!isUuid(quizId)) {
       return { event: 'unsubscribed', type: 'quiz', quizId: '' };
     }
 
@@ -175,7 +196,7 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
   /**
    * Ping handler — returns connection status for the authenticated user.
    */
-  @WsThrottlePublic()
+  @WsThrottle({ default: { limit: 60, ttl: 60_000 } })
   @SubscribeMessage('ping')
   handlePing(@WsCurrentUser() user: JwtPayload): Promise<{
     ok: boolean;
@@ -270,8 +291,11 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
           ...base,
           commentId: event.commentId,
           quizId: event.quizId,
-          moderatorId: event.moderatorId,
-          snapshot: event.snapshot,
+          snapshot: {
+            ...event.snapshot,
+            body: '',
+            isHidden: true,
+          },
         };
 
       case 'comment_restored':
@@ -279,7 +303,6 @@ export class CommentGateway implements OnGatewayInit, OnGatewayConnection, OnGat
           ...base,
           commentId: event.commentId,
           quizId: event.quizId,
-          moderatorId: event.moderatorId,
           snapshot: event.snapshot,
         };
 

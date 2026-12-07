@@ -58,7 +58,7 @@ export class OAuthLoginService {
 
   async login(command: OAuthLoginCommand, context: SessionRequestContext): Promise<LoginResult> {
     await this.runWithRateLimitFailureEvent(command.provider, () =>
-      this.identityResolver.enforceRateLimit(context),
+      this.identityResolver.enforceIpRateLimit(context),
     );
 
     // 2. Authenticate + enforce email verification
@@ -73,13 +73,17 @@ export class OAuthLoginService {
     if (existingUser) {
       await this.runWithRateLimitFailureEvent(
         command.provider,
-        () => this.identityResolver.enforceRateLimit(context, existingUser.userId),
+        () => this.identityResolver.enforceUserRateLimit(existingUser.userId),
         existingUser.userId,
       );
 
       const result = await this.sessionIssuer.issue(existingUser, context, command.provider);
       this.events.publishLoginSuccess({ userId: existingUser.userId, provider: command.provider });
-      void this.events.scheduleLoginIntegrationEvent(existingUser.userId, command.provider);
+      void this.events.scheduleLoginIntegrationEvent(
+        existingUser.userId,
+        command.provider,
+        result.sessionId,
+      );
       return result;
     }
 
@@ -91,6 +95,12 @@ export class OAuthLoginService {
         // Unverified existing user — require explicit confirmation; no writes occur
         throw new OAuthAccountLinkingRequiredError();
       }
+
+      await this.runWithRateLimitFailureEvent(
+        command.provider,
+        () => this.identityResolver.enforceUserRateLimit(linkableUser.userId),
+        linkableUser.userId,
+      );
 
       // Verified existing user → auto-link
       await this.accountLinker.autoLink({
@@ -107,7 +117,11 @@ export class OAuthLoginService {
 
       const result = await this.sessionIssuer.issue(linkableUser, context, command.provider);
       this.events.publishLoginSuccess({ userId: linkableUser.userId, provider: command.provider });
-      void this.events.scheduleLoginIntegrationEvent(linkableUser.userId, command.provider);
+      void this.events.scheduleLoginIntegrationEvent(
+        linkableUser.userId,
+        command.provider,
+        result.sessionId,
+      );
       return result;
     }
 
@@ -118,6 +132,12 @@ export class OAuthLoginService {
       email: claims.email,
     });
 
+    await this.runWithRateLimitFailureEvent(
+      command.provider,
+      () => this.identityResolver.enforceUserRateLimit(newUser.userId),
+      newUser.userId,
+    );
+
     this.events.publishAccountCreated({
       userId: newUser.userId,
       provider: command.provider,
@@ -127,7 +147,11 @@ export class OAuthLoginService {
 
     const result = await this.sessionIssuer.issue(newUser, context, command.provider);
     this.events.publishLoginSuccess({ userId: newUser.userId, provider: command.provider });
-    void this.events.scheduleLoginIntegrationEvent(newUser.userId, command.provider);
+    void this.events.scheduleLoginIntegrationEvent(
+      newUser.userId,
+      command.provider,
+      result.sessionId,
+    );
     return result;
   }
 

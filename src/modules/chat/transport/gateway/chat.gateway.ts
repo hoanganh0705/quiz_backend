@@ -1,4 +1,4 @@
-import { Inject, UseFilters, UseGuards } from '@nestjs/common';
+import { Inject, Optional, UseFilters, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -10,29 +10,28 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 
+import { IsBoolean, IsUUID } from 'class-validator';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { Server, Socket } from 'socket.io';
 
+import { CHAT_THROTTLE_VALUES } from '@/core/config';
+
 import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
-import { WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
-import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
+import { WsThrottle, WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
 import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
 import { resolveWsCorsOrigins } from '@/common/utils/ws-cors.util';
 
-import { WsExceptionFilter } from '@/modules/instance/transport/filters/ws-exception.filter';
-import {
-  BLOCK_REPOSITORY_PORT,
-  FRIENDSHIP_REPOSITORY_PORT,
-} from '@/modules/social/domain/ports';
+import { BLOCK_REPOSITORY_PORT, FRIENDSHIP_REPOSITORY_PORT } from '@/modules/social/domain/ports';
 
 import { CHAT_REPOSITORY_PORT } from '../../domain/ports';
 import { CHAT_WS_EVENTS, CHAT_WS_NAMESPACE } from '../../domain/types';
+import { ChatPresenceService } from '../../infrastructure/presence/chat-presence.service';
 
 import type { JwtPayload } from '@/common/guards/jwt.guard';
-import type {
-  BlockRepositoryPort,
-  FriendshipRepositoryPort,
-} from '@/modules/social/domain/ports';
+import type { AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
+import type { BlockRepositoryPort, FriendshipRepositoryPort } from '@/modules/social/domain/ports';
 import type { ChatRealtimePort, ChatRepositoryPort } from '../../domain/ports';
 import type {
   ChatMessageDeletedEventPayload,
@@ -45,9 +44,12 @@ import type {
 const USER_ROOM_PREFIX = 'user:';
 const PRESENCE_FANOUT_LIMIT = 200;
 
-interface TypingClientPayload {
-  readonly conversationId?: string;
-  readonly isTyping?: boolean;
+export class TypingClientDto {
+  @IsUUID()
+  readonly conversationId!: string;
+
+  @IsBoolean()
+  readonly isTyping!: boolean;
 }
 
 @WebSocketGateway({
@@ -59,13 +61,14 @@ interface TypingClientPayload {
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
+@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class ChatGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, ChatRealtimePort
 {
   @WebSocketServer()
   server!: Server;
 
-  private readonly userSockets = new Map<string, Set<string>>();
+  private readonly presenceService: ChatPresenceService;
 
   constructor(
     private readonly wsJwtGuard: WsJwtGuard,
@@ -77,44 +80,54 @@ export class ChatGateway
     private readonly blockRepository: BlockRepositoryPort,
     @InjectPinoLogger(ChatGateway.name)
     private readonly logger: PinoLogger,
-  ) {}
+    @Optional()
+    presence?: ChatPresenceService,
+  ) {
+    this.presenceService = presence ?? new ChatPresenceService();
+  }
 
   afterInit(): void {
     this.wsJwtGuard.attachAuthMiddleware(this.server);
   }
 
   async handleConnection(client: Socket): Promise<void> {
-    const user = await this.wsJwtGuard.resolveConnectionUser(client);
-    if (!user?.sub) {
+    try {
+      const user = await this.wsJwtGuard.resolveConnectionUser(client);
+      if (!user?.sub) {
+        this.logger.info({
+          event: 'ws_unauth_disconnect',
+          namespace: CHAT_WS_NAMESPACE,
+          socketId: client.id,
+        });
+        client.disconnect(true);
+        return;
+      }
+
+      const userId = user.sub;
+      await client.join(`${USER_ROOM_PREFIX}${userId}`);
+
+      const { wasOffline, activeSockets } = await this.presenceService.registerSocket(
+        userId,
+        client.id,
+      );
+
       this.logger.info({
-        event: 'ws_unauth_disconnect',
-        namespace: CHAT_WS_NAMESPACE,
+        event: 'chat_gateway_client_connected',
         socketId: client.id,
+        userId,
+        activeSockets,
+      });
+
+      if (wasOffline) {
+        await this.broadcastPresenceToOnlineFriends(userId, true);
+      }
+    } catch (error) {
+      this.logger.warn({
+        event: 'chat_gateway_connection_error',
+        socketId: client.id,
+        error: error instanceof Error ? error.message : String(error),
       });
       client.disconnect(true);
-      return;
-    }
-
-    const userId = user.sub;
-    void client.join(`${USER_ROOM_PREFIX}${userId}`);
-
-    let sockets = this.userSockets.get(userId);
-    const wasOffline = !sockets || sockets.size === 0;
-    if (!sockets) {
-      sockets = new Set();
-      this.userSockets.set(userId, sockets);
-    }
-    sockets.add(client.id);
-
-    this.logger.info({
-      event: 'chat_gateway_client_connected',
-      socketId: client.id,
-      userId,
-      activeSockets: sockets.size,
-    });
-
-    if (wasOffline) {
-      await this.broadcastPresenceToOnlineFriends(userId, true);
     }
   }
 
@@ -123,17 +136,7 @@ export class ChatGateway
     const userId = authClient.user?.sub;
     if (!userId) return;
 
-    void client.leave(`${USER_ROOM_PREFIX}${userId}`);
-
-    const sockets = this.userSockets.get(userId);
-    let wentOffline = false;
-    if (sockets) {
-      sockets.delete(client.id);
-      if (sockets.size === 0) {
-        this.userSockets.delete(userId);
-        wentOffline = true;
-      }
-    }
+    const { wentOffline } = await this.presenceService.unregisterSocket(userId, client.id);
 
     this.logger.info({
       event: 'chat_gateway_client_disconnected',
@@ -148,8 +151,7 @@ export class ChatGateway
   }
 
   isUserOnline(userId: string): boolean {
-    const sockets = this.userSockets.get(userId);
-    return Boolean(sockets && sockets.size > 0);
+    return this.presenceService.isLocallyOnline(userId);
   }
 
   emitMessage(recipientIds: readonly string[], payload: ChatMessageEventPayload): void {
@@ -168,31 +170,33 @@ export class ChatGateway
   }
 
   @WsThrottlePublic()
-  @SubscribeMessage('ping')
-  handlePing(@WsCurrentUser() user: JwtPayload): { ok: boolean; connectedCount: number } {
+  @SubscribeMessage(CHAT_WS_EVENTS.PING)
+  async handlePing(
+    @WsCurrentUser() user: JwtPayload,
+  ): Promise<{ ok: boolean; connectedCount: number }> {
     return {
       ok: true,
-      connectedCount: this.userSockets.get(user.sub)?.size ?? 0,
+      connectedCount: await this.presenceService.getActiveSocketCount(user.sub),
     };
   }
 
-  @WsThrottlePublic()
-  @SubscribeMessage('chat:presence_sync')
+  @WsThrottle({ default: CHAT_THROTTLE_VALUES.wsPresenceSync })
+  @SubscribeMessage(CHAT_WS_EVENTS.PRESENCE_SYNC)
   async handlePresenceSync(
     @WsCurrentUser() user: JwtPayload,
   ): Promise<{ onlineUserIds: string[] }> {
     const friends = await this.friendshipRepository.getFriends(user.sub, PRESENCE_FANOUT_LIMIT);
-    const onlineUserIds = friends
-      .map((f) => f.userId)
-      .filter((friendId) => this.isUserOnline(friendId));
+    const friendIds = friends.map((f) => f.userId);
+    const onlineUserIds = await this.presenceService.filterOnlineUserIds(friendIds);
     return { onlineUserIds };
   }
 
+  @WsThrottle({ default: CHAT_THROTTLE_VALUES.wsTyping })
   @SubscribeMessage(CHAT_WS_EVENTS.TYPING)
   async handleTyping(
     @ConnectedSocket() _client: Socket,
     @WsCurrentUser() user: JwtPayload,
-    @MessageBody() body: TypingClientPayload,
+    @MessageBody() body: TypingClientDto,
   ): Promise<{ ok: boolean }> {
     if (!body?.conversationId || typeof body.isTyping !== 'boolean') {
       return { ok: false };
@@ -211,11 +215,12 @@ export class ChatGateway
         ? conversation.participantBId
         : conversation.participantAId;
 
-    const [aBlockedB, bBlockedA] = await Promise.all([
+    const [aBlockedB, bBlockedA, friendship] = await Promise.all([
       this.blockRepository.isBlocked(user.sub, peerId),
       this.blockRepository.isBlocked(peerId, user.sub),
+      this.friendshipRepository.findAcceptedFriendship(user.sub, peerId),
     ]);
-    if (aBlockedB || bBlockedA) {
+    if (aBlockedB || bBlockedA || !friendship) {
       return { ok: false };
     }
 
@@ -240,14 +245,15 @@ export class ChatGateway
     if (!this.server) return;
     try {
       const friends = await this.friendshipRepository.getFriends(userId, PRESENCE_FANOUT_LIMIT);
-      const onlineFriendIds = friends
-        .map((f) => f.userId)
-        .filter((friendId) => this.isUserOnline(friendId));
+      const friendIds = friends.map((f) => f.userId);
+      const targetFriendIds = this.presenceService.hasDistributedBacking
+        ? friendIds
+        : await this.presenceService.filterOnlineUserIds(friendIds);
 
-      if (onlineFriendIds.length === 0) return;
+      if (targetFriendIds.length === 0) return;
 
       const payload: ChatPresenceEventPayload = { userId, online };
-      this.emitToUsers(onlineFriendIds, CHAT_WS_EVENTS.PRESENCE, payload);
+      this.emitToUsers(targetFriendIds, CHAT_WS_EVENTS.PRESENCE, payload);
     } catch (error) {
       this.logger.warn({
         event: 'chat_presence_broadcast_failed',

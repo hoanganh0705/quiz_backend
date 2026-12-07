@@ -1,36 +1,38 @@
-export type PaymentProvider = 'payos' | 'stripe' | 'paddle' | 'fake';
+import {
+  paymentAttemptStatus,
+  paymentCheckoutMode,
+  paymentOrderStatus,
+  paymentProductType,
+  paymentProvider,
+  paymentRefundMethod,
+  paymentRefundStatus,
+  paymentWebhookStatus,
+} from '@/core/database/schema/shared/enums';
 
-export type PaymentProductType = 'coin_pack' | 'subscription_pass';
+export const PAYMENT_PROVIDERS = paymentProvider.enumValues;
+export const PAYMENT_PRODUCT_TYPES = paymentProductType.enumValues;
+export const PAYMENT_CHECKOUT_MODES = paymentCheckoutMode.enumValues;
+export const PAYMENT_ORDER_STATUSES = paymentOrderStatus.enumValues;
+export const PAYMENT_ATTEMPT_STATUSES = paymentAttemptStatus.enumValues;
+export const PAYMENT_REFUND_METHODS = paymentRefundMethod.enumValues;
+export const PAYMENT_REFUND_STATUSES = paymentRefundStatus.enumValues;
+export const PAYMENT_WEBHOOK_STATUSES = paymentWebhookStatus.enumValues;
 
-export type PaymentCheckoutMode = 'qr_inline' | 'redirect';
+export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];
 
-export type PaymentOrderStatus =
-  | 'pending'
-  | 'paid'
-  | 'fulfilled'
-  | 'fulfillment_failed'
-  | 'partially_refunded'
-  | 'refunded'
-  | 'cancelled'
-  | 'expired'
-  | 'failed'
-  | 'requires_review';
+export type PaymentProductType = (typeof PAYMENT_PRODUCT_TYPES)[number];
 
-export type PaymentAttemptStatus =
-  | 'initiated'
-  | 'pending'
-  | 'succeeded'
-  | 'late_succeeded'
-  | 'failed'
-  | 'cancelled'
-  | 'expired'
-  | 'amount_mismatch';
+export type PaymentCheckoutMode = (typeof PAYMENT_CHECKOUT_MODES)[number];
 
-export type PaymentRefundMethod = 'manual_bank_transfer' | 'provider_api' | 'coin_credit';
+export type PaymentOrderStatus = (typeof PAYMENT_ORDER_STATUSES)[number];
 
-export type PaymentRefundStatus = 'requested' | 'processing' | 'completed' | 'failed' | 'cancelled';
+export type PaymentAttemptStatus = (typeof PAYMENT_ATTEMPT_STATUSES)[number];
 
-export type PaymentWebhookStatus = 'received' | 'processed' | 'ignored' | 'failed';
+export type PaymentRefundMethod = (typeof PAYMENT_REFUND_METHODS)[number];
+
+export type PaymentRefundStatus = (typeof PAYMENT_REFUND_STATUSES)[number];
+
+export type PaymentWebhookStatus = (typeof PAYMENT_WEBHOOK_STATUSES)[number];
 
 export type CoinPackGrantConfig = {
   coinAmount: number;

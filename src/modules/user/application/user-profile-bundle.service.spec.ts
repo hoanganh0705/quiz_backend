@@ -202,3 +202,34 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
     expect(() => service.onModuleDestroy()).not.toThrow();
   });
 });
+
+describe('UserProfileBundleService.getBundleForUser — privacy enforcement', () => {
+  it('enforces assertProfileVisible and hides analytics/activity when privacy flags are false', async () => {
+    const cache = new InMemoryCache();
+    const summary = {
+      assertProfileVisible: jest.fn().mockResolvedValue(undefined),
+      getPrivacyFlags: jest.fn().mockResolvedValue({
+        isPublic: true,
+        showStatistics: false,
+        showActivity: false,
+      }),
+      getSummary: jest.fn().mockResolvedValue({ userId: 'target-1', coinBalance: null }),
+      getAnalytics: jest.fn(),
+      getRecentActivity: jest.fn(),
+    };
+    const service = new UserProfileBundleService(summary as never, {} as never, cache as never);
+
+    const bundle = await service.getBundleForUser('target-1', null, 'en');
+
+    expect(summary.assertProfileVisible).toHaveBeenCalledWith('target-1', null);
+    expect(summary.getAnalytics).not.toHaveBeenCalled();
+    expect(summary.getRecentActivity).not.toHaveBeenCalled();
+    expect(bundle.wallet).toBeNull();
+    expect(bundle.recentActivity).toEqual([]);
+    expect(bundle.analytics.summary).toEqual({
+      totalAttempts: 0,
+      completedQuizzes: 0,
+      averageScore: 0,
+    });
+  });
+});

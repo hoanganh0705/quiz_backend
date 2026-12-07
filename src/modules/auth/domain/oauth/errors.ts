@@ -3,8 +3,6 @@ import { AuthDomainError } from '../errors/auth-domain.errors';
 /**
  * Thrown when the provider token (ID token, access token, auth code) fails
  * signature, expiry, audience, or issuer validation.
- * Does NOT produce a durable outbox event — logged/metrics only.
- *
  * 401 Unauthorized.
  */
 export class InvalidOAuthTokenError extends AuthDomainError {
@@ -15,23 +13,8 @@ export class InvalidOAuthTokenError extends AuthDomainError {
 }
 
 /**
- * @deprecated No production code path throws this. The previous
- * `AuthDomainExceptionFilter` had no `instanceof OAuthAccountAlreadyExistsError`
- * branch so it silently fell through to a 500 — the new mapping corrects
- * that bug as a side effect. Kept exported only for the RFC 7807 mapping
- * test surface. Remove in the same PR as the test entry.
- */
-export class OAuthAccountAlreadyExistsError extends AuthDomainError {
-  readonly code = 'AUTH_OAUTH_ACCOUNT_ALREADY_EXISTS';
-  constructor() {
-    super('OAuth account link already exists');
-  }
-}
-
-/**
  * Thrown when an existing (non-OAuth) account is found for the email but
  * is unverified. Requires explicit confirmation before linking.
- *
  * 409 Conflict.
  */
 export class OAuthAccountLinkingRequiredError extends AuthDomainError {
@@ -40,5 +23,44 @@ export class OAuthAccountLinkingRequiredError extends AuthDomainError {
     super(
       'Account linking requires explicit confirmation because the existing account is not verified.',
     );
+  }
+}
+
+/**
+ * Thrown when attempting to link an OAuth account that is already linked
+ * to another user, or when the current user already has a different account
+ * linked for the same provider.
+ * 409 Conflict.
+ */
+export class OAuthAccountAlreadyLinkedError extends AuthDomainError {
+  readonly code = 'AUTH_OAUTH_ACCOUNT_ALREADY_LINKED';
+  constructor(message = 'This social account is already linked to another QuizHub user') {
+    super(message);
+  }
+}
+
+/**
+ * Thrown when attempting to unlink a social provider that is not linked
+ * to the authenticated user.
+ * 404 Not Found.
+ */
+export class OAuthAccountNotFoundError extends AuthDomainError {
+  readonly code = 'AUTH_OAUTH_ACCOUNT_NOT_FOUND';
+  constructor(message = 'Linked social account not found') {
+    super(message);
+  }
+}
+
+/**
+ * Thrown when an OAuth-only user attempts to disconnect their only social
+ * sign-in method without first configuring a password.
+ * 400 Bad Request.
+ */
+export class OAuthUnlinkPasswordRequiredError extends AuthDomainError {
+  readonly code = 'AUTH_OAUTH_UNLINK_PASSWORD_REQUIRED';
+  constructor(
+    message = 'Set a password on your account before disconnecting your only social sign-in method',
+  ) {
+    super(message);
   }
 }

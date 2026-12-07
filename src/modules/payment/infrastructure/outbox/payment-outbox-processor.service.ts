@@ -1,32 +1,42 @@
-import { forwardRef, Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
+
 import { eq } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { users } from '@/core/database/schema';
-import { BaseOutboxProcessor, type BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { REDIS_CIRCUIT_PORT, type RedisCircuitPort } from '@/common/ports/redis-circuit.port';
 import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
+
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
+import { BaseOutboxProcessor } from '@/common/outbox/base-outbox-processor';
+import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
+import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
+
+import { COIN_DOMAIN_EVENT_BUS } from '@/modules/coins/domain/events/coin-domain-event-bus.port';
 import { CoinGateway } from '@/modules/coins/transport/gateway/coin.gateway';
-import {
-  COIN_DOMAIN_EVENT_BUS,
-  type CoinDomainEventBusPort,
-} from '@/modules/coins/domain/events/coin-domain-event-bus.port';
-import { NotificationService } from '@/modules/notification/domain/notification.service';
 import { EmailService } from '@/modules/email/email.service';
-import { PAYMENT_CONSTANTS, PAYMENT_OUTBOX_EVENT_TYPES } from '../../payment.constants';
-import type { NormalizedWebhookEvent } from '../../domain/types/payment.types';
+import { NOTIFICATION_CHANNEL_SERVICE } from '@/modules/notification/domain/ports';
+
 import { PaymentSettlementService } from '../../application/payment-settlement.service';
+import {
+  PAYMENT_CONSTANTS,
+  PAYMENT_CRON_LOCK_KEYS,
+  PAYMENT_CRON_LOCK_TTL_MS,
+  PAYMENT_OUTBOX_EVENT_TYPES,
+} from '../../payment.constants';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
+import type { CoinDomainEventBusPort } from '@/modules/coins/domain/events/coin-domain-event-bus.port';
+import type { NotificationSenderPort } from '@/modules/notification/domain/ports';
+import type { NormalizedWebhookEvent } from '../../domain/types/payment.types';
 
 const PAYMENT_OUTBOX_BATCH_SIZE = 50;
 const PAYMENT_OUTBOX_MAX_RETRIES = 8;
 const PAYMENT_OUTBOX_BASE_DELAY_SECONDS = 30;
-const PAYMENT_OUTBOX_LOCK_KEY = 'payment:outbox:processor:lock';
-const PAYMENT_OUTBOX_DLQ_LOCK_KEY = 'payment:outbox:dlq:lock';
-const PAYMENT_OUTBOX_LOCK_TTL_MS = 25_000;
 
 const readString = (value: unknown, fallback = ''): string =>
   typeof value === 'string' && value.length > 0 ? value : fallback;
@@ -46,9 +56,9 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
     private readonly coinGateway: CoinGateway,
     @Inject(COIN_DOMAIN_EVENT_BUS)
     private readonly coinEventBus: CoinDomainEventBusPort,
-    private readonly notificationService: NotificationService,
+    @Inject(NOTIFICATION_CHANNEL_SERVICE)
+    private readonly notificationChannel: NotificationSenderPort,
     private readonly emailService: EmailService,
-    @Inject(forwardRef(() => PaymentSettlementService))
     private readonly settlementService: PaymentSettlementService,
     @InjectPinoLogger(PaymentOutboxProcessorService.name)
     private readonly logger: PinoLogger,
@@ -62,8 +72,8 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       cache: this.cache,
       circuit: this.circuit,
       metrics: undefined,
-      lockKey: PAYMENT_OUTBOX_LOCK_KEY,
-      lockTtlMs: PAYMENT_OUTBOX_LOCK_TTL_MS,
+      lockKey: PAYMENT_CRON_LOCK_KEYS.OUTBOX_PROCESSOR,
+      lockTtlMs: PAYMENT_CRON_LOCK_TTL_MS.OUTBOX_PROCESSOR,
       job: 'payment_outbox_processor',
     });
 
@@ -91,7 +101,7 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       }
     } finally {
       await this.cache
-        .releaseAdvisoryLock(PAYMENT_OUTBOX_LOCK_KEY, lockResult.token)
+        .releaseAdvisoryLock(PAYMENT_CRON_LOCK_KEYS.OUTBOX_PROCESSOR, lockResult.token)
         .catch(() => undefined);
     }
   }
@@ -102,8 +112,8 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       cache: this.cache,
       circuit: this.circuit,
       metrics: undefined,
-      lockKey: PAYMENT_OUTBOX_DLQ_LOCK_KEY,
-      lockTtlMs: PAYMENT_OUTBOX_LOCK_TTL_MS,
+      lockKey: PAYMENT_CRON_LOCK_KEYS.OUTBOX_DLQ,
+      lockTtlMs: PAYMENT_CRON_LOCK_TTL_MS.OUTBOX_PROCESSOR,
       job: 'payment_outbox_dlq_monitor',
     });
 
@@ -121,7 +131,7 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       }
     } finally {
       await this.cache
-        .releaseAdvisoryLock(PAYMENT_OUTBOX_DLQ_LOCK_KEY, lockResult.token)
+        .releaseAdvisoryLock(PAYMENT_CRON_LOCK_KEYS.OUTBOX_DLQ, lockResult.token)
         .catch(() => undefined);
     }
   }
@@ -201,11 +211,11 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       });
     }
 
-    await this.notificationService.create({
+    await this.notificationChannel.send({
       userId,
       type: 'payment_succeeded',
       title: 'Payment confirmed',
-      message: coinsCredited
+      body: coinsCredited
         ? `Your purchase of ${productName} succeeded (+${coinsCredited.toLocaleString('en-US')} coins).`
         : `Your purchase of ${productName} succeeded.`,
       metadata: { orderId, amountMinor, currency, coinsCredited },
@@ -253,11 +263,11 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       timestamp: occurredAt,
     });
 
-    await this.notificationService.create({
+    await this.notificationChannel.send({
       userId,
       type: 'payment_action_required',
       title: 'Payment received — finalizing order',
-      message: `We received your payment for Order #${orderId.slice(0, 8)} and our team is finalizing your credit.`,
+      body: `We received your payment for Order #${orderId.slice(0, 8)} and our team is finalizing your credit.`,
       metadata: { orderId, status, reason: payload.reason },
     });
   }
@@ -283,11 +293,24 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
       timestamp: occurredAt,
     });
 
-    await this.notificationService.create({
+    if (clawbackCoins !== undefined && clawbackCoins > 0) {
+      this.coinEventBus.emitBalanceChanged({
+        eventType: 'coin.balance_changed',
+        userId,
+        delta: -clawbackCoins,
+        newBalance: 0,
+        reason: 'COIN_PACK_REFUND',
+        referenceType: 'payment_order',
+        referenceId: orderId,
+        timestamp: new Date(occurredAt),
+      });
+    }
+
+    await this.notificationChannel.send({
       userId,
       type: 'payment_refunded',
       title: 'Refund completed',
-      message: `Your refund of ${amountMinor.toLocaleString('en-US')} ${currency} for Order #${orderId.slice(0, 8)} has been completed.`,
+      body: `Your refund of ${amountMinor.toLocaleString('en-US')} ${currency} for Order #${orderId.slice(0, 8)} has been completed.`,
       metadata: { orderId, refundId, amountMinor, currency, clawbackCoins },
     });
 

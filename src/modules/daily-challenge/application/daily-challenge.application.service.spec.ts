@@ -4,18 +4,15 @@ import { SKIPPED_ANSWER_SENTINEL } from '../domain/types/daily-challenge.types';
 import { OutboxPayloadValidationError } from '@/common/outbox/payload-schema';
 import type {
   DailyChallengeAttemptRow,
-  DailyChallengeCategoryBreakdownRow,
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
-  DailyChallengeLeaderboardEntry,
-  DailyChallengePeriod,
   DailyChallengeRepositoryPort,
   DailyChallengeRow,
   DailyChallengeTx,
 } from '../domain/ports/daily-challenge-repository.port';
 import type { QuizQuestionRepositoryPort } from '@/modules/quiz/domain/ports/quiz-question-repository.port';
 import type { DailyChallengeDomainEventBus } from '../domain/events/daily-challenge-domain.event-bus';
-import type { DailyChallengeOutboxPort } from '../infrastructure/outbox/daily-challenge-xp-outbox.adapter';
+import type { DailyChallengeOutboxPort } from '../domain/ports/daily-challenge-outbox.port';
 import {
   DailyChallengeConflictError,
   DailyChallengeNotFoundError,
@@ -25,9 +22,7 @@ type Row = DailyChallengeRow & DailyChallengeHistoryItem;
 
 class FakeRepository implements DailyChallengeRepositoryPort {
   rows: Row[] = [];
-  breakdown: DailyChallengeCategoryBreakdownRow[] = [];
   completedDatesDesc: string[] = [];
-  leaderboard: DailyChallengeLeaderboardEntry[] = [];
   attempts = new Map<string, DailyChallengeAttemptRow>();
   callLog: string[] = [];
   insertCalls: Array<{ answers: string[]; nextQuestionIndex: number }> = [];
@@ -80,21 +75,6 @@ class FakeRepository implements DailyChallengeRepositoryPort {
     };
   }
 
-  async getLeaderboard(params: {
-    period: DailyChallengePeriod;
-    limit: number;
-  }): Promise<DailyChallengeLeaderboardEntry[]> {
-    this.callLog.push(`getLeaderboard:${params.period}`);
-    return this.leaderboard;
-  }
-
-  async getUserRank(_params: {
-    userId: string;
-    period: DailyChallengePeriod;
-  }): Promise<number | null> {
-    return null;
-  }
-
   async insertDailyChallenge(_params: {
     challengeDate: string;
     quizId: string;
@@ -108,13 +88,18 @@ class FakeRepository implements DailyChallengeRepositoryPort {
     return { challengeId: 'inserted' };
   }
 
-  async getCategoryBreakdown(userId: string): Promise<DailyChallengeCategoryBreakdownRow[]> {
-    this.callLog.push(userId);
-    return this.breakdown;
-  }
-
   async getCompletedChallengeDatesDesc(_userId: string, _maxDate: string): Promise<string[]> {
     return this.completedDatesDesc;
+  }
+
+  async pickFeaturedQuizForRotation(): Promise<{
+    quizId: string;
+    quizVersionId: string;
+    difficulty: 'easy' | 'medium' | 'hard';
+    questionCount: number;
+    rewardXp: number;
+  } | null> {
+    return null;
   }
 
   async runInTransaction<T>(
@@ -234,140 +219,6 @@ describe('DailyChallengeApplicationService', () => {
   beforeEach(() => {
     eventBus.emitCompleted.mockClear();
     xpOutbox.scheduleXpOutbox.mockClear();
-  });
-
-  describe('getCategoryBreakdown', () => {
-    it('(1) returns { items: [] } for anonymous viewers without calling the repository', async () => {
-      const repo = new FakeRepository();
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown(null);
-      expect(result).toEqual({ items: [] });
-      expect(repo.callLog).toEqual([]);
-    });
-
-    it('(2) returns { items: [] } when the viewer has no completed attempts', async () => {
-      const repo = new FakeRepository();
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown('user-1');
-      expect(result).toEqual({ items: [] });
-      expect(repo.callLog).toEqual(['user-1']);
-    });
-
-    it('(3) round-trips repository rows into the public DTO shape', async () => {
-      const repo = new FakeRepository();
-      repo.breakdown = [
-        {
-          categoryId: 'c1',
-          categoryName: 'Science',
-          categorySlug: 'science',
-          attemptCount: 5,
-          averageScorePercent: 80,
-        },
-        {
-          categoryId: 'c2',
-          categoryName: 'History',
-          categorySlug: 'history',
-          attemptCount: 3,
-          averageScorePercent: 60,
-        },
-      ];
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown('user-1');
-      expect(result.items).toEqual([
-        {
-          categoryId: 'c1',
-          categoryName: 'Science',
-          categorySlug: 'science',
-          attemptCount: 5,
-          averageScorePercent: 80,
-        },
-        {
-          categoryId: 'c2',
-          categoryName: 'History',
-          categorySlug: 'history',
-          attemptCount: 3,
-          averageScorePercent: 60,
-        },
-      ]);
-    });
-
-    it('(4) rounds averageScorePercent to 2 decimal places (e.g. 78.3333 -> 78.33)', async () => {
-      const repo = new FakeRepository();
-      repo.breakdown = [
-        {
-          categoryId: 'c1',
-          categoryName: 'Science',
-          categorySlug: 'science',
-          attemptCount: 3,
-          averageScorePercent: 78.3333,
-        },
-        {
-          categoryId: 'c2',
-          categoryName: 'History',
-          categorySlug: 'history',
-          attemptCount: 2,
-          averageScorePercent: 66.665,
-        },
-      ];
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown('user-1');
-      expect(result.items[0]?.averageScorePercent).toBe(78.33);
-      expect(result.items[1]?.averageScorePercent).toBe(66.67);
-    });
-
-    it('(5) preserves the repository ordering (attemptCount DESC, averageScorePercent DESC)', async () => {
-      const repo = new FakeRepository();
-      repo.breakdown = [
-        {
-          categoryId: 'c1',
-          categoryName: 'Science',
-          categorySlug: 'science',
-          attemptCount: 10,
-          averageScorePercent: 50,
-        },
-        {
-          categoryId: 'c2',
-          categoryName: 'History',
-          categorySlug: 'history',
-          attemptCount: 10,
-          averageScorePercent: 90,
-        },
-        {
-          categoryId: 'c3',
-          categoryName: 'Geography',
-          categorySlug: 'geography',
-          attemptCount: 5,
-          averageScorePercent: 70,
-        },
-      ];
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown('user-1');
-      expect(result.items.map((i) => i.categoryId)).toEqual(['c1', 'c2', 'c3']);
-      expect(result.items.map((i) => i.attemptCount)).toEqual([10, 10, 5]);
-    });
-
-    it('(6) handles a single-row payload without errors', async () => {
-      const repo = new FakeRepository();
-      repo.breakdown = [
-        {
-          categoryId: 'c1',
-          categoryName: 'Science',
-          categorySlug: 'science',
-          attemptCount: 1,
-          averageScorePercent: 100,
-        },
-      ];
-      const { service } = makeService(repo);
-      const result = await service.getCategoryBreakdown('user-1');
-      expect(result.items).toHaveLength(1);
-      expect(result.items[0]).toEqual({
-        categoryId: 'c1',
-        categoryName: 'Science',
-        categorySlug: 'science',
-        attemptCount: 1,
-        averageScorePercent: 100,
-      });
-    });
   });
 
   describe('getToday', () => {
@@ -531,33 +382,6 @@ describe('DailyChallengeApplicationService', () => {
         cursor: 'not-a-valid-cursor',
       });
       expect(result.pagination.hasNextPage).toBe(false);
-    });
-  });
-
-  describe('getLeaderboard', () => {
-    it('defaults to daily period when none supplied', async () => {
-      const repo = new FakeRepository();
-      repo.leaderboard = [
-        {
-          userId: 'u1',
-          username: 'alice',
-          displayName: 'Alice',
-          avatarUrl: null,
-          scorePercent: 99,
-        },
-      ];
-      const { service } = makeService(repo);
-      const result = await service.getLeaderboard({});
-      expect(result.period).toBe('daily');
-      expect(result.entries[0]?.rank).toBe(1);
-      expect(result.entries[0]?.username).toBe('alice');
-    });
-
-    it('honours the requested period', async () => {
-      const repo = new FakeRepository();
-      const { service } = makeService(repo);
-      await service.getLeaderboard({ period: 'weekly' });
-      expect(repo.callLog).toContain('getLeaderboard:weekly');
     });
   });
 

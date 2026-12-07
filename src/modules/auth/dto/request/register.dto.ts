@@ -1,38 +1,46 @@
-import { IsEmail, IsString, Length, MaxLength, Matches, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+
+import { IsEmail, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator';
+
 import {
+  EMAIL_MAX_LENGTH,
   NEW_PASSWORD_MAX,
   NEW_PASSWORD_MAX_MESSAGE,
   NEW_PASSWORD_MESSAGE,
   NEW_PASSWORD_MIN,
   NEW_PASSWORD_MIN_MESSAGE,
   NEW_PASSWORD_REGEX,
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  USERNAME_REGEX,
+  USERNAME_REGEX_MESSAGE,
+  USERNAME_REGEX_PATTERN,
 } from './new-password.dto';
 
 export class RegisterDto {
   @ApiProperty({
     description:
       'Username (case-insensitive; stored lowercase). Accepts letters, numbers, periods, underscores, hyphens.',
-    minLength: 3,
-    maxLength: 50,
-    pattern: '^[a-zA-Z0-9._-]+$',
+    minLength: USERNAME_MIN_LENGTH,
+    maxLength: USERNAME_MAX_LENGTH,
+    pattern: USERNAME_REGEX_PATTERN,
     example: 'john_doe',
   })
   @IsString()
-  @Length(3, 50)
-  @Matches(/^[a-zA-Z0-9._-]+$/, {
-    message: 'Username can only contain letters, numbers, periods, underscores, and hyphens.',
+  @Length(USERNAME_MIN_LENGTH, USERNAME_MAX_LENGTH)
+  @Matches(USERNAME_REGEX, {
+    message: USERNAME_REGEX_MESSAGE,
   })
   username!: string;
 
   @ApiProperty({
     description: 'Valid email address',
-    maxLength: 255,
+    maxLength: EMAIL_MAX_LENGTH,
     format: 'email',
     example: 'alice@example.com',
   })
   @IsEmail()
-  @MaxLength(255)
+  @MaxLength(EMAIL_MAX_LENGTH)
   email!: string;
 
   @ApiProperty({

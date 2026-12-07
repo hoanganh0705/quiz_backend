@@ -1,14 +1,17 @@
 import { ApiProperty } from '@nestjs/swagger';
+
 import {
   IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   IsUUID,
-  MaxLength,
   Max,
+  MaxLength,
   Min,
 } from 'class-validator';
+
+import { COIN_ECONOMY_LIMITS } from '../../coin.constants';
 
 export class CoinAdminAdjustRequestDto {
   @ApiProperty({ format: 'uuid', description: 'User whose balance is being adjusted.' })
@@ -17,13 +20,13 @@ export class CoinAdminAdjustRequestDto {
 
   @ApiProperty({
     description:
-      'Signed coin amount. Positive = grant, negative = clawback. Bounded to ±1_000_000 (mirrors user_wallets.balance cap).',
-    minimum: -1_000_000,
-    maximum: 1_000_000,
+      'Signed coin amount. Positive = grant, negative = clawback. Bounded to ±WALLET_BALANCE_MAX (mirrors user_wallets.balance cap).',
+    minimum: -COIN_ECONOMY_LIMITS.WALLET_BALANCE_MAX,
+    maximum: COIN_ECONOMY_LIMITS.WALLET_BALANCE_MAX,
   })
   @IsInt()
-  @Min(-1_000_000)
-  @Max(1_000_000)
+  @Min(-COIN_ECONOMY_LIMITS.WALLET_BALANCE_MAX)
+  @Max(COIN_ECONOMY_LIMITS.WALLET_BALANCE_MAX)
   amount!: number;
 
   @ApiProperty({
@@ -40,7 +43,7 @@ export class CoinAdminAdjustRequestDto {
     format: 'uuid',
     required: false,
     description:
-      'Caller-supplied idempotency key. Defaults to a UUIDv7 minted by the service if omitted. Re-submitting the same key returns the same ledger row.',
+      'Caller-supplied idempotency key. Defaults to a UUID minted by the service if omitted. Re-submitting the same key returns the same ledger row.',
   })
   @IsOptional()
   @IsUUID()

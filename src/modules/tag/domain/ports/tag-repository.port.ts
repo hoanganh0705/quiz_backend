@@ -4,7 +4,6 @@ export interface TagRepositoryPort {
   findById(tagId: string): Promise<TagRow | null>;
   findByIdIncludingDeleted(tagId: string): Promise<TagDeleteStatus | null>;
   findBySlug(slug: string): Promise<TagRow | null>;
-  findBySlugs(slugs: string[]): Promise<TagRow[]>;
   findMany(params: {
     limit: number;
     cursor?: { createdAt: string; tagId: string } | null;

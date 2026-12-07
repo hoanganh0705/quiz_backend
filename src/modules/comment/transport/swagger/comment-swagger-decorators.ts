@@ -211,40 +211,44 @@ export const ApiListQuizCommentsResponses = (): MethodDecorator =>
 
 export const ApiCreateCommentResponses = (): MethodDecorator =>
   applyDecorators(
-    resourceCreated(CommentDto, 'Comment created', COMMENT_CREATED_EXAMPLE),
-    ApiOperation({
-      operationId: 'createComment',
-      summary: 'Create a top-level comment or reply on a quiz',
-      description:
-        'Creates a top-level comment when `parentCommentId` is omitted, or a ' +
-        'reply when `parentCommentId` references a top-level comment on the ' +
-        'same quiz. Replies to replies are rejected with `COMMENT_PARENT_COMMENT_CROSS_THREAD`.',
-    }),
-    ApiBadRequestResponse(problem.badRequest(createCommentBadRequestExample)),
-    ApiBadRequestResponse(
-      problem.badRequest(
-        createCommentParentCrossThreadExample,
-        'The parent comment is invalid (cross-thread or itself a reply)',
+    authThen(
+      applyDecorators(
+        resourceCreated(CommentDto, 'Comment created', COMMENT_CREATED_EXAMPLE),
+        ApiOperation({
+          operationId: 'createComment',
+          summary: 'Create a top-level comment or reply on a quiz',
+          description:
+            'Creates a top-level comment when `parentCommentId` is omitted, or a ' +
+            'reply when `parentCommentId` references a top-level comment on the ' +
+            'same quiz. Replies to replies are rejected with `COMMENT_PARENT_COMMENT_CROSS_THREAD`.',
+        }),
+        ApiBadRequestResponse(problem.badRequest(createCommentBadRequestExample)),
+        ApiBadRequestResponse(
+          problem.badRequest(
+            createCommentParentCrossThreadExample,
+            'The parent comment is invalid (cross-thread or itself a reply)',
+          ),
+        ),
+        ApiUnauthorizedResponse(problem.unauthorized(createCommentUnauthorizedExample)),
+        ApiNotFoundResponse(problem.notFound(createCommentQuizNotFoundExample, 'Quiz not found')),
+        ApiNotFoundResponse(
+          problem.notFound(createCommentParentNotFoundExample, 'Parent comment not found'),
+        ),
+        ApiConflictResponse(
+          problem.conflict(
+            createCommentReplyLimitExample,
+            'Reply limit reached for the parent comment',
+          ),
+        ),
+        ApiTooManyRequestsResponse(
+          problem.tooManyRequests(
+            createCommentTooManyRequestsExample,
+            'You can create at most 20 comments per minute',
+          ),
+        ),
+        ApiInternalServerErrorResponse(problem.internalError(createCommentInternalErrorExample)),
       ),
     ),
-    ApiUnauthorizedResponse(problem.unauthorized(createCommentUnauthorizedExample)),
-    ApiNotFoundResponse(problem.notFound(createCommentQuizNotFoundExample, 'Quiz not found')),
-    ApiNotFoundResponse(
-      problem.notFound(createCommentParentNotFoundExample, 'Parent comment not found'),
-    ),
-    ApiConflictResponse(
-      problem.conflict(
-        createCommentReplyLimitExample,
-        'Reply limit reached for the parent comment',
-      ),
-    ),
-    ApiTooManyRequestsResponse(
-      problem.tooManyRequests(
-        createCommentTooManyRequestsExample,
-        'You can create at most 20 comments per minute',
-      ),
-    ),
-    ApiInternalServerErrorResponse(problem.internalError(createCommentInternalErrorExample)),
   );
 
 // ─── GET /comments/:commentId ───────────────────────────────────────────────
@@ -256,8 +260,10 @@ export const ApiGetCommentResponses = (): MethodDecorator =>
       operationId: 'getComment',
       summary: 'Get a comment by id',
       description:
-        'Returns the comment when it exists and is not soft-deleted. Throws ' +
-        '`CommentNotFoundError` (404) for hidden or deleted comments.',
+        'Returns the comment when it exists and is not soft-deleted. For ' +
+        'moderator-hidden comments (`isHidden: true`), non-moderators receive ' +
+        'a redacted placeholder (`body: ""`, `hiddenById: null`). Throws ' +
+        '`CommentNotFoundError` (404) when soft-deleted or missing.',
     }),
     ApiBadRequestResponse(
       problem.badRequest(getCommentBadRequestExample, '`commentId` must be a UUID'),
@@ -286,6 +292,12 @@ export const ApiEditCommentResponses = (): MethodDecorator =>
         ApiUnauthorizedResponse(problem.unauthorized(editCommentUnauthorizedExample)),
         ApiForbiddenResponse(problem.forbidden(editCommentForbiddenExample)),
         ApiNotFoundResponse(problem.notFound(editCommentNotFoundExample, 'Comment not found')),
+        ApiConflictResponse(
+          problem.conflict(
+            createCommentReplyLimitExample,
+            'Comment was modified concurrently (optimistic concurrency conflict)',
+          ),
+        ),
         ApiInternalServerErrorResponse(problem.internalError(editCommentInternalErrorExample)),
       ),
     ),

@@ -1,14 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 
-import { QuizApplicationService } from '@/modules/quiz/application/quiz.application.service';
 import { CategoryQueryService } from '@/modules/category/application/category-query.service';
+import { QUIZ_LISTING_PORT } from '@/modules/quiz/application/ports/quiz-listing.port';
 import { RecentWinnersService } from '@/modules/ranking/application/recent-winners.service';
 import { LeaderboardService } from '@/modules/ranking/domain/services/leaderboard.service';
 import { RankingPeriodEnum } from '@/modules/ranking/dto/request/leaderboard-query.dto';
-import type { CategoryResponseDto } from '@/modules/category/dto/response/category-response.dto';
 
 import { HomeBundleResponseDto } from '../dto/response/home-bundle-response.dto';
+
 import { HomeCacheService } from './home-cache.service';
+
+import type { CategoryResponseDto } from '@/modules/category/dto/response/category-response.dto';
+import type { QuizListingPort } from '@/modules/quiz/application/ports/quiz-listing.port';
 
 function unwrapCategories(value: unknown): CategoryResponseDto[] {
   if (value && typeof value === 'object' && 'items' in value) {
@@ -23,7 +26,8 @@ function unwrapCategories(value: unknown): CategoryResponseDto[] {
 @Injectable()
 export class HomeApplicationService {
   constructor(
-    private readonly quizApplicationService: QuizApplicationService,
+    @Inject(QUIZ_LISTING_PORT)
+    private readonly quizApplicationService: QuizListingPort,
     private readonly categoryQueryService: CategoryQueryService,
     private readonly recentWinnersService: RecentWinnersService,
     private readonly leaderboardService: LeaderboardService,

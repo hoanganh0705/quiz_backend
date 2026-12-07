@@ -167,3 +167,21 @@ describe('LeaderboardRepository (keyset pagination)', () => {
     expect(result[0]).toHaveProperty('rank');
   });
 });
+
+describe('LeaderboardRepository (calculateAllRanksForUsers)', () => {
+  it('computes RANK() over all active users before filtering by userIds', async () => {
+    const db = makeDb([{ userId: 'u-1', xp: '50', rank: '42', denseRank: '40' }]);
+    const repo = new LeaderboardRepository(db, makeLogger());
+
+    const rows = await repo.calculateAllRanksForUsers({
+      userIds: ['u-1'],
+      period: RankingPeriod.WEEKLY,
+    });
+
+    expect(rows).toEqual([{ userId: 'u-1', xp: 50, rank: 42, denseRank: 40 }]);
+    const sqlText = flattenSql(db.execute.mock.calls[0][0]);
+    expect(sqlText).toContain('WITH global_ranks AS');
+    expect(sqlText).not.toContain('WITH target_users AS');
+    expect(sqlText).toContain('WHERE user_id IN');
+  });
+});

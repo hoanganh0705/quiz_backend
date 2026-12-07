@@ -1,17 +1,24 @@
 import { Module } from '@nestjs/common';
-import { Queue, type ConnectionOptions } from 'bullmq';
+
+import { Queue } from 'bullmq';
 import { Resend } from 'resend';
+
+import { emailConfig, redisConfig } from '@/core/config';
 import { DatabaseModule } from '@/core/database/database.module';
+import { createBullMqConnectionOptions, createBullMqPrefix } from '@/core/queues/bullmq.config';
+
+import { EMAIL_TRANSPORT_PORT } from './domain/ports/email-transport.port';
+import { EMAIL_QUEUE_NAME, EMAIL_QUEUE_TOKENS } from './email.constants';
 import { EmailProcessor } from './email.processor';
 import { EmailService } from './email.service';
-import { EMAIL_QUEUE_NAME, EMAIL_QUEUE_TOKENS } from './email.constants';
-import { redisConfig, emailConfig } from '@/core/config';
-import type { RedisConfig, EmailConfig } from '@/core/config';
-import { createBullMqConnectionOptions, createBullMqPrefix } from '@/core/queues/bullmq.config';
-import { VerificationEmailHandler } from './handlers/verification.handler';
 import { PasswordResetEmailHandler } from './handlers/password-reset.handler';
 import { PaymentReceiptEmailHandler } from './handlers/payment-receipt.handler';
+import { VerificationEmailHandler } from './handlers/verification.handler';
+import { ResendEmailTransport } from './infrastructure/resend-email.transport';
 import { EmailResilienceRunner } from './resilience/email-resilience.runner';
+
+import type { ConnectionOptions } from 'bullmq';
+import type { EmailConfig, RedisConfig } from '@/core/config';
 
 @Module({
   imports: [DatabaseModule],
@@ -44,17 +51,17 @@ import { EmailResilienceRunner } from './resilience/email-resilience.runner';
       },
     },
     EmailResilienceRunner,
+    ResendEmailTransport,
+    {
+      provide: EMAIL_TRANSPORT_PORT,
+      useExisting: ResendEmailTransport,
+    },
     VerificationEmailHandler,
     PasswordResetEmailHandler,
     PaymentReceiptEmailHandler,
     EmailService,
     EmailProcessor,
   ],
-  exports: [
-    EmailService,
-    EMAIL_QUEUE_TOKENS.QUEUE,
-    EMAIL_QUEUE_TOKENS.CONNECTION,
-    EMAIL_QUEUE_TOKENS.RESEND_CLIENT,
-  ],
+  exports: [EmailService, EMAIL_QUEUE_TOKENS.QUEUE],
 })
 export class EmailModule {}

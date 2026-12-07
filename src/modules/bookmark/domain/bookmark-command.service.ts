@@ -33,7 +33,11 @@ import {
   BOOKMARK_DOMAIN_EVENT_BUS,
   type BookmarkDomainEventBusPort,
 } from './events/bookmark-domain-event-bus.port';
-import { BookmarkAddedEvent, BookmarkRemovedEvent } from './events/bookmark-domain.events';
+import {
+  BookmarkAddedEvent,
+  BookmarkCollectionUpdatedEvent,
+  BookmarkRemovedEvent,
+} from './events/bookmark-domain.events';
 
 /**
  * BookmarkCommandService — Mutation operations for the Bookmark aggregate.
@@ -150,6 +154,10 @@ export class BookmarkCommandService {
         userId: user.sub,
       });
 
+      this.eventBus.emitCollectionUpdated(
+        new BookmarkCollectionUpdatedEvent(collectionId, user.sub, nowIso),
+      );
+
       return updated;
     } catch (error) {
       if (error instanceof BookmarkCollectionNotFoundError) {
@@ -167,12 +175,24 @@ export class BookmarkCommandService {
   async deleteCollection(collectionId: string, user: JwtPayload) {
     await this.getOwnedCollectionOrThrow(collectionId, user);
 
-    await this.collectionRepository.deleteCollection(collectionId);
+    const nowIso = new Date().toISOString();
+    const removedBookmarks = await this.collectionRepository.deleteCollection(collectionId);
+
+    for (const row of removedBookmarks) {
+      this.eventBus.emitBookmarkRemoved(
+        new BookmarkRemovedEvent(row.bookmarkId, collectionId, row.quizId, user.sub, nowIso),
+      );
+    }
+
+    this.eventBus.emitCollectionUpdated(
+      new BookmarkCollectionUpdatedEvent(collectionId, user.sub, nowIso),
+    );
 
     this.logger.info({
       event: 'collection_deleted',
       collectionId,
       userId: user.sub,
+      removedBookmarksCount: removedBookmarks.length,
     });
   }
 
@@ -212,7 +232,11 @@ export class BookmarkCommandService {
 
       return bookmark;
     } catch (error) {
+      const pgError = resolvePgError(error);
       if (isPostgresForeignKeyViolation(error)) {
+        if (pgError.constraint === 'bookmarked_quizzes_quiz_id_fkey') {
+          throw new QuizNotFoundError();
+        }
         this.logger.warn({
           event: 'add_bookmark_collection_deleted',
           collectionId,
@@ -223,7 +247,6 @@ export class BookmarkCommandService {
           'Collection was deleted while processing this request. Please retry.',
         );
       }
-      const pgError = resolvePgError(error);
       if (pgError.code === '23505' && pgError.constraint === 'uq_bookmarked_quizzes_pair') {
         this.logger.warn({
           event: 'bookmark_duplicate',
@@ -237,10 +260,14 @@ export class BookmarkCommandService {
     }
   }
 
-  async addBookmarksBulk(userId: string, collectionId: string, quizIds: string[]): Promise<number> {
+  async addBookmarksBulk(
+    user: JwtPayload,
+    collectionId: string,
+    quizIds: string[],
+  ): Promise<number> {
     this.assertBulkInputValid(quizIds, 'addBookmarksBulk');
 
-    await this.getOwnedCollectionOrThrow(collectionId, { sub: userId, role: 'user' });
+    await this.getOwnedCollectionOrThrow(collectionId, user);
 
     const uniqueQuizIds = [...new Set(quizIds)];
     if (uniqueQuizIds.length === 0) {
@@ -252,17 +279,21 @@ export class BookmarkCommandService {
 
     try {
       addedRows = await this.bookmarkRepository.addBookmarksBulk({
-        userId,
+        userId: user.sub,
         collectionId,
         quizIds: uniqueQuizIds,
         nowIso,
       });
     } catch (error) {
+      const pgError = resolvePgError(error);
       if (isPostgresForeignKeyViolation(error)) {
+        if (pgError.constraint === 'bookmarked_quizzes_quiz_id_fkey') {
+          throw new QuizNotFoundError();
+        }
         this.logger.warn({
           event: 'bulk_add_bookmarks_collection_deleted',
           collectionId,
-          userId,
+          userId: user.sub,
           requestedCount: quizIds.length,
         });
         throw new BookmarkCollectionNotFoundError(
@@ -274,14 +305,14 @@ export class BookmarkCommandService {
 
     for (const row of addedRows) {
       this.eventBus.emitBookmarkAdded(
-        new BookmarkAddedEvent(row.bookmarkId, collectionId, row.quizId, userId, nowIso),
+        new BookmarkAddedEvent(row.bookmarkId, collectionId, row.quizId, user.sub, nowIso),
       );
     }
 
     this.logger.info({
       event: 'bulk_bookmarks_added',
       collectionId,
-      userId,
+      userId: user.sub,
       requestedCount: quizIds.length,
       uniqueCount: uniqueQuizIds.length,
       addedCount: addedRows.length,
@@ -291,13 +322,13 @@ export class BookmarkCommandService {
   }
 
   async removeBookmarksBulk(
-    userId: string,
+    user: JwtPayload,
     collectionId: string,
     quizIds: string[],
   ): Promise<number> {
     this.assertBulkInputValid(quizIds, 'removeBookmarksBulk');
 
-    await this.getOwnedCollectionOrThrow(collectionId, { sub: userId, role: 'user' });
+    await this.getOwnedCollectionOrThrow(collectionId, user);
 
     const uniqueQuizIds = [...new Set(quizIds)];
     if (uniqueQuizIds.length === 0) {
@@ -306,21 +337,21 @@ export class BookmarkCommandService {
 
     const nowIso = new Date().toISOString();
     const removedRows = await this.bookmarkRepository.removeBookmarksBulk({
-      userId,
+      userId: user.sub,
       collectionId,
       quizIds: uniqueQuizIds,
     });
 
     for (const row of removedRows) {
       this.eventBus.emitBookmarkRemoved(
-        new BookmarkRemovedEvent(row.bookmarkId, collectionId, row.quizId, userId, nowIso),
+        new BookmarkRemovedEvent(row.bookmarkId, collectionId, row.quizId, user.sub, nowIso),
       );
     }
 
     this.logger.info({
       event: 'bulk_bookmarks_removed',
       collectionId,
-      userId,
+      userId: user.sub,
       requestedCount: quizIds.length,
       uniqueCount: uniqueQuizIds.length,
       removedCount: removedRows.length,

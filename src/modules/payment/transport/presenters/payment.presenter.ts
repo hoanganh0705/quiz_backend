@@ -1,12 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import { ApiResponse, type ApiResponseEnvelope } from '@/common/responses/api-response';
+
+import { ApiResponse } from '@/common/responses/api-response';
+
+import type { ApiResponseEnvelope } from '@/common/responses/api-response';
+import type { PaginatedOrdersResult } from '../../application/payment-checkout.service';
 import type {
   PaymentAttemptRow,
   PaymentOrderRow,
+  PaymentOrderStatus,
   PaymentProductRow,
   PaymentRefundRow,
 } from '../../domain/types/payment.types';
-import type { PaginatedOrdersResult } from '../../application/payment-checkout.service';
 import type {
   PaymentAttemptCheckoutResponseDto,
   PaymentOrderDetailResponseDto,
@@ -17,39 +21,31 @@ import type {
 @Injectable()
 export class PaymentPresenter {
   products(rows: PaymentProductRow[]): ApiResponseEnvelope<PaymentProductResponseDto[]> {
-    return ApiResponse.ok(
-      rows.map((row) => ({
-        productId: row.productId,
-        sku: row.sku,
-        productType: row.productType,
-        name: row.name,
-        description: row.description,
-        currency: row.currency,
-        amountMinor: row.amountMinor,
-        grantConfig: row.grantConfig,
-        isActive: row.isActive,
-        sortOrder: row.sortOrder,
-      })),
-    );
+    return ApiResponse.ok(rows.map((row) => this.toProductDto(row)));
   }
 
-  product(row: PaymentProductRow): ApiResponseEnvelope<PaymentProductResponseDto> {
-    return ApiResponse.ok({
-      productId: row.productId,
-      sku: row.sku,
-      productType: row.productType,
-      name: row.name,
-      description: row.description,
-      currency: row.currency,
-      amountMinor: row.amountMinor,
-      grantConfig: row.grantConfig,
-      isActive: row.isActive,
-      sortOrder: row.sortOrder,
-    });
+  product(row: PaymentProductRow, created = false): ApiResponseEnvelope<PaymentProductResponseDto> {
+    const dto = this.toProductDto(row);
+    return created ? ApiResponse.created(dto) : ApiResponse.ok(dto);
   }
 
   refund(row: PaymentRefundRow, created = false): ApiResponseEnvelope<PaymentRefundRow> {
     return created ? ApiResponse.created(row) : ApiResponse.ok(row);
+  }
+
+  refundCompleted(
+    refund: PaymentRefundRow,
+    order: PaymentOrderRow,
+  ): ApiResponseEnvelope<{
+    refund: PaymentRefundRow;
+    orderStatus: PaymentOrderStatus;
+    refundedAmountMinor: number;
+  }> {
+    return ApiResponse.ok({
+      refund,
+      orderStatus: order.status,
+      refundedAmountMinor: order.refundedAmountMinor,
+    });
   }
 
   orderSummary(row: PaymentOrderRow): ApiResponseEnvelope<PaymentOrderSummaryResponseDto> {
@@ -78,6 +74,21 @@ export class PaymentPresenter {
         nextCursor: page.nextCursor,
       },
     );
+  }
+
+  private toProductDto(row: PaymentProductRow): PaymentProductResponseDto {
+    return {
+      productId: row.productId,
+      sku: row.sku,
+      productType: row.productType,
+      name: row.name,
+      description: row.description,
+      currency: row.currency,
+      amountMinor: row.amountMinor,
+      grantConfig: row.grantConfig,
+      isActive: row.isActive,
+      sortOrder: row.sortOrder,
+    };
   }
 
   private toOrderSummaryDto(row: PaymentOrderRow): PaymentOrderSummaryResponseDto {

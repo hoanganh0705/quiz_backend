@@ -65,21 +65,22 @@ export class QuizRepository implements QuizRepositoryPort {
    */
   async getQuizWithPublishedVersionById(
     quizId: string,
+    options?: { usePrimary?: boolean; includeHidden?: boolean },
   ): Promise<QuizWithPublishedVersionRow | null> {
-    const [row] = await this.dbRead
+    const client = options?.usePrimary ? this.db : this.dbRead;
+    const conditions = [eq(QUIZ_COLUMNS.quizId, quizId), notDeleted(QUIZ_COLUMNS.deletedAt)];
+    if (!options?.includeHidden) {
+      conditions.push(eq(QUIZ_COLUMNS.isHidden, false));
+    }
+
+    const [row] = await client
       .select(QUIZ_WITH_VERSION_PROJECTION)
       .from(quizzes)
       .leftJoin(
         quizVersions,
         eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
       )
-      .where(
-        and(
-          eq(QUIZ_COLUMNS.quizId, quizId),
-          notDeleted(QUIZ_COLUMNS.deletedAt),
-          eq(QUIZ_COLUMNS.isHidden, false),
-        ),
-      )
+      .where(and(...conditions))
       .limit(1);
 
     return (row as QuizWithPublishedVersionRow | undefined) ?? null;
@@ -87,7 +88,13 @@ export class QuizRepository implements QuizRepositoryPort {
 
   async getQuizWithPublishedVersionBySlug(
     slug: string,
+    options?: { includeHidden?: boolean },
   ): Promise<QuizWithPublishedVersionRow | null> {
+    const conditions = [eq(QUIZ_COLUMNS.slug, slug), notDeleted(QUIZ_COLUMNS.deletedAt)];
+    if (!options?.includeHidden) {
+      conditions.push(eq(QUIZ_COLUMNS.isHidden, false));
+    }
+
     const [row] = await this.dbRead
       .select(QUIZ_WITH_VERSION_PROJECTION)
       .from(quizzes)
@@ -95,20 +102,15 @@ export class QuizRepository implements QuizRepositoryPort {
         quizVersions,
         eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
       )
-      .where(
-        and(
-          eq(QUIZ_COLUMNS.slug, slug),
-          notDeleted(QUIZ_COLUMNS.deletedAt),
-          eq(QUIZ_COLUMNS.isHidden, false),
-        ),
-      )
+      .where(and(...conditions))
       .limit(1);
 
     return (row as QuizWithPublishedVersionRow | undefined) ?? null;
   }
 
-  async getTagsForQuiz(quizId: string): Promise<QuizTagRow[]> {
-    const rows = await this.dbRead
+  async getTagsForQuiz(quizId: string, options?: { usePrimary?: boolean }): Promise<QuizTagRow[]> {
+    const client = options?.usePrimary ? this.db : this.dbRead;
+    const rows = await client
       .select({
         tagId: tags.tagId,
         name: tags.name,
@@ -266,28 +268,34 @@ export class QuizRepository implements QuizRepositoryPort {
     limit: number,
     extraFilters: SQL[] = [],
   ): Promise<QuizWithPublishedVersionRow[]> {
-    const { filters, orderBy, sortKey } = buildQuizListQuery(filtersIn ?? undefined, cursor);
+    const { filters, orderBy, sortMetricExpr } = buildQuizListQuery(filtersIn ?? undefined, cursor);
     filters.push(...extraFilters);
 
-    const baseFrom = this.dbRead
-      .select(QUIZ_WITH_VERSION_PROJECTION)
-      .from(quizzes)
-      .leftJoin(
-        quizVersions,
-        eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
-      );
-
-    const rows =
-      sortKey === 'popular' || sortKey === 'top_rated' || sortKey === 'trending'
-        ? await baseFrom
-            .leftJoin(sql`quiz_stats qs`, sql`qs.quiz_id = ${QUIZ_COLUMNS.quizId}`)
-            .where(and(...filters))
-            .orderBy(...orderBy)
-            .limit(limit + 1)
-        : await baseFrom
-            .where(and(...filters))
-            .orderBy(...orderBy)
-            .limit(limit + 1);
+    const rows = sortMetricExpr
+      ? await this.dbRead
+          .select({
+            ...QUIZ_WITH_VERSION_PROJECTION,
+            sortValue: sortMetricExpr,
+          })
+          .from(quizzes)
+          .leftJoin(
+            quizVersions,
+            eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
+          )
+          .leftJoin(quizStats, eq(quizStats.quizId, QUIZ_COLUMNS.quizId))
+          .where(and(...filters))
+          .orderBy(...orderBy)
+          .limit(limit + 1)
+      : await this.dbRead
+          .select(QUIZ_WITH_VERSION_PROJECTION)
+          .from(quizzes)
+          .leftJoin(
+            quizVersions,
+            eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
+          )
+          .where(and(...filters))
+          .orderBy(...orderBy)
+          .limit(limit + 1);
 
     return rows as QuizWithPublishedVersionRow[];
   }
@@ -319,10 +327,15 @@ export class QuizRepository implements QuizRepositoryPort {
     cursor?: QuizCursor | null;
     filters?: QuizListFilters;
   }): Promise<QuizWithPublishedVersionRow[]> {
-    // "Published" here means "has a published version". The shared
-    // `listQuizzes` path already JOINs on `published_version_id`, so
-    // delegation gives us the right semantics for free.
-    return this.listByCreatorId(params);
+    return this.runListQuery(
+      {
+        ...(params.filters ?? {}),
+        creatorId: params.creatorId,
+      },
+      params.cursor,
+      params.limit,
+      [sql`${QUIZ_COLUMNS.publishedVersionId} IS NOT NULL`],
+    );
   }
 
   async listDraftsByCreatorId(params: {
@@ -454,18 +467,19 @@ export class QuizRepository implements QuizRepositoryPort {
           ? sql<number>`CASE WHEN ${QUIZ_COLUMNS.categoryId} = ${sourceCategoryId} THEN 1 ELSE 0 END`
           : sql<number>`0`,
         tagMatchCount: tagMatchOrder,
-        popularityScoreSort: sql<number>`COALESCE(${sql.raw('qs.popularity_score')}, 0)`,
+        popularityScoreSort: sql<number>`COALESCE(${quizStats.popularityScore}::numeric, 0)`,
       })
       .from(quizzes)
       .leftJoin(
         quizVersions,
         eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
       )
-      .leftJoin(sql`quiz_stats qs`, sql`qs.quiz_id = ${QUIZ_COLUMNS.quizId}`)
+      .leftJoin(quizStats, eq(quizStats.quizId, QUIZ_COLUMNS.quizId))
       .where(
         and(
           notDeleted(QUIZ_COLUMNS.deletedAt),
           eq(QUIZ_COLUMNS.isHidden, false),
+          sql`${QUIZ_COLUMNS.publishedVersionId} IS NOT NULL`,
           sql`${QUIZ_COLUMNS.quizId} <> ${sourceRow.quizId}`,
           tagOverlapExistsFilter,
         ),
@@ -473,7 +487,7 @@ export class QuizRepository implements QuizRepositoryPort {
       .orderBy(
         desc(categoryMatchOrder),
         desc(tagMatchOrder),
-        desc(sql`COALESCE(${sql.raw('qs.popularity_score')}, 0)`),
+        desc(sql`COALESCE(${quizStats.popularityScore}::numeric, 0)`),
         desc(QUIZ_COLUMNS.createdAt),
         desc(QUIZ_COLUMNS.quizId),
       )
@@ -486,21 +500,21 @@ export class QuizRepository implements QuizRepositoryPort {
     const [stats] = await this.dbRead
       .select({
         quizId: QUIZ_COLUMNS.quizId,
-        totalAttempts: sql<number>`COALESCE(${sql.raw('qs.total_attempts')}, 0)`,
-        totalPlayers: sql<number>`COALESCE(${sql.raw('qs.total_players')}, 0)`,
-        avgScorePercent: sql<string>`COALESCE(${sql.raw('qs.avg_score_percent')}, '0')`,
-        avgRating: sql<string>`COALESCE(${sql.raw('qs.avg_rating')}, '0')`,
-        ratingCount: sql<number>`COALESCE(${sql.raw('qs.rating_count')}, 0)`,
-        bookmarkCount: sql<number>`COALESCE(${sql.raw('qs.bookmark_count')}, 0)`,
-        completionRate: sql<string>`COALESCE(${sql.raw('qs.completion_rate')}, '0')`,
-        popularityScore: sql<string>`COALESCE(${sql.raw('qs.popularity_score')}, '0')`,
-        trendingScore: sql<string>`COALESCE(${sql.raw('qs.trending_score')}, '0')`,
-        lastAttemptAt: sql<string | null>`qs.last_attempt_at`,
-        lastCalculatedAt: sql<string | null>`qs.last_calculated_at`,
-        updatedAt: sql<string>`COALESCE(${sql.raw('qs.updated_at')}, ${QUIZ_COLUMNS.updatedAt})`,
+        totalAttempts: sql<number>`COALESCE(${quizStats.totalAttempts}, 0)`,
+        totalPlayers: sql<number>`COALESCE(${quizStats.totalPlayers}, 0)`,
+        avgScorePercent: sql<string>`COALESCE(${quizStats.avgScorePercent}::text, '0')`,
+        avgRating: sql<string>`COALESCE(${quizStats.avgRating}::text, '0')`,
+        ratingCount: sql<number>`COALESCE(${quizStats.ratingCount}, 0)`,
+        bookmarkCount: sql<number>`COALESCE(${quizStats.bookmarkCount}, 0)`,
+        completionRate: sql<string>`COALESCE(${quizStats.completionRate}::text, '0')`,
+        popularityScore: sql<string>`COALESCE(${quizStats.popularityScore}::text, '0')`,
+        trendingScore: sql<string>`COALESCE(${quizStats.trendingScore}::text, '0')`,
+        lastAttemptAt: quizStats.lastAttemptAt,
+        lastCalculatedAt: quizStats.lastCalculatedAt,
+        updatedAt: sql<string>`COALESCE(${quizStats.updatedAt}::text, ${QUIZ_COLUMNS.updatedAt}::text)`,
       })
       .from(quizzes)
-      .leftJoin(sql`quiz_stats qs`, sql`qs.quiz_id = ${QUIZ_COLUMNS.quizId}`)
+      .leftJoin(quizStats, eq(quizStats.quizId, QUIZ_COLUMNS.quizId))
       .where(and(eq(QUIZ_COLUMNS.quizId, quizId), notDeleted(QUIZ_COLUMNS.deletedAt)))
       .limit(1);
 
@@ -627,26 +641,36 @@ export class QuizRepository implements QuizRepositoryPort {
       isFeatured?: boolean;
       isHidden?: boolean;
     };
-    categoryId: string | null;
+    categoryId?: string | null;
     tagIds: string[] | null;
     nowIso: string;
   }): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] } | null> {
     try {
       const result = await this.db.transaction(async (tx) => {
-        if (Object.keys(params.patch).length > 0) {
-          await tx
-            .update(quizzes)
-            .set({
-              ...params.patch,
-              updatedAt: params.nowIso,
-            })
-            .where(and(eq(QUIZ_COLUMNS.quizId, params.quizId), notDeleted(QUIZ_COLUMNS.deletedAt)));
-        }
+        const updatePayload: {
+          title?: string;
+          description?: string | null;
+          slug?: string;
+          requirements?: string | null;
+          imageUrl?: string | null;
+          imagePublicId?: string | null;
+          isFeatured?: boolean;
+          isHidden?: boolean;
+          categoryId?: string | null;
+          updatedAt: string;
+        } = {
+          ...params.patch,
+          updatedAt: params.nowIso,
+        };
 
         if (params.categoryId !== undefined) {
+          updatePayload.categoryId = params.categoryId;
+        }
+
+        if (Object.keys(params.patch).length > 0 || params.categoryId !== undefined) {
           await tx
             .update(quizzes)
-            .set({ categoryId: params.categoryId, updatedAt: params.nowIso })
+            .set(updatePayload)
             .where(and(eq(QUIZ_COLUMNS.quizId, params.quizId), notDeleted(QUIZ_COLUMNS.deletedAt)));
         }
 

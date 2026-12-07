@@ -1,6 +1,9 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEmail, IsString, MinLength, MaxLength, Matches } from 'class-validator';
+
+import { IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
+
 import {
+  EMAIL_MAX_LENGTH,
   NEW_PASSWORD_MAX,
   NEW_PASSWORD_MAX_MESSAGE,
   NEW_PASSWORD_MESSAGE,
@@ -14,8 +17,10 @@ export class ForgotPasswordDto {
     description: 'Registered email address',
     example: 'alice@example.com',
     format: 'email',
+    maxLength: EMAIL_MAX_LENGTH,
   })
   @IsEmail({}, { message: 'Please provide a valid email address' })
+  @MaxLength(EMAIL_MAX_LENGTH)
   email!: string;
 }
 

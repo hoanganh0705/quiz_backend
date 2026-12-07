@@ -68,12 +68,16 @@ export class OAuthEventService {
    * Schedules the oauth_login integration event AFTER session commit.
    * Failure to write does NOT roll back the session.
    */
-  async scheduleLoginIntegrationEvent(userId: string, provider: OAuthProvider): Promise<void> {
+  async scheduleLoginIntegrationEvent(
+    userId: string,
+    provider: OAuthProvider,
+    sessionId?: string,
+  ): Promise<void> {
     try {
       await this.outbox.scheduleEvent({
         aggregateType: 'oauth_login',
         eventType: 'oauth_login',
-        payload: { userId, provider },
+        payload: { userId, provider, ...(sessionId ? { sessionId } : {}) },
         nowIso: new Date().toISOString(),
       });
     } catch (error) {

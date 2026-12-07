@@ -159,45 +159,51 @@ const makeContext = (): EmailJobContext => ({
 describe('VerificationEmailHandler', () => {
   const makeHandler = (opts: {
     db: DrizzleDB;
+    transport?: { send: jest.Mock };
     resilience?: ReturnType<typeof makeResilience>;
     verificationConfig?: EmailVerificationConfig;
   }) => {
     const resilience = opts.resilience ?? makeResilience();
+    const transport = opts.transport ?? { send: jest.fn(async () => undefined) };
     const verification = opts.verificationConfig ?? makeEmailVerificationConfig();
     const handlerLogger = makeLogger();
     const handler = new VerificationEmailHandler(
       opts.db,
       makeEmailConfig(),
       verification,
-      {
-        emails: { send: jest.fn().mockResolvedValue({ data: { id: 'mock' }, error: null }) },
-      } as never,
+      transport,
       resilience,
       handlerLogger,
     );
-    return { handler, resilience, handlerLogger };
+    return { handler, transport, resilience, handlerLogger };
   };
 
   it('sends the verification email when the token is claimed for the first time', async () => {
     const { db } = makeDb('first');
-    const { handler, resilience } = makeHandler({ db });
+    const { handler, transport } = makeHandler({ db });
 
     await handler.process(
       { email: 'user@example.com', token: 'token-abc', userId: 'user-1' },
       makeContext(),
     );
 
-    expect(resilience.runWithResilience).toHaveBeenCalledTimes(1);
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(transport.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'user@example.com',
+        idempotencyKey: expect.stringMatching(/^verification-/),
+      }),
+    );
   });
 
   it('skips the send and logs duplicate when the token was already claimed', async () => {
     const { db } = makeDb('duplicate');
-    const { handler, resilience, handlerLogger } = makeHandler({ db });
+    const { handler, transport, handlerLogger } = makeHandler({ db });
     const ctx = makeContext();
 
     await handler.process({ email: 'user@example.com', token: 'dup-token' }, ctx);
 
-    expect(resilience.runWithResilience).not.toHaveBeenCalled();
+    expect(transport.send).not.toHaveBeenCalled();
     expect(handlerLogger.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'email_send_verification_skipped_duplicate',
@@ -208,12 +214,12 @@ describe('VerificationEmailHandler', () => {
 
   it('deletes the claim and logs a classified timeout error', async () => {
     const mocks = makeDb('first');
-    const resilience = makeResilience({
-      runWithResilience: jest.fn(async () => {
+    const transport = {
+      send: jest.fn(async () => {
         throw new Error('Email sending timed out after 5000ms');
       }),
-    });
-    const { handler, handlerLogger } = makeHandler({ db: mocks.db, resilience });
+    };
+    const { handler, handlerLogger } = makeHandler({ db: mocks.db, transport });
     const ctx = makeContext();
 
     await expect(
@@ -230,16 +236,43 @@ describe('VerificationEmailHandler', () => {
     );
   });
 
+  it('still logs and rethrows original error if claim rollback delete fails', async () => {
+    const mocks = makeDb('first');
+    mocks.topWhere.mockRejectedValueOnce(new Error('db delete failed'));
+    const transport = {
+      send: jest.fn(async () => {
+        throw new Error('provider failure');
+      }),
+    };
+    const { handler, handlerLogger } = makeHandler({ db: mocks.db, transport });
+
+    await expect(
+      handler.process({ email: 'user@example.com', token: 't', userId: 'u-1' }, makeContext()),
+    ).rejects.toThrow('provider failure');
+
+    expect(handlerLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'email_send_verification_claim_rollback_failed',
+      }),
+    );
+    expect(handlerLogger.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'email_send_verification_error',
+        errorCode: 'provider_error',
+      }),
+    );
+  });
+
   it('classifies CircuitOpenError as errorCode=circuit_open', async () => {
     const { db } = makeDb('first');
-    const resilience = makeResilience({
-      runWithResilience: jest.fn(async () => {
+    const transport = {
+      send: jest.fn(async () => {
         const e = new Error('cool-down');
         e.name = 'CircuitOpenError';
         throw e;
       }),
-    });
-    const { handler, handlerLogger } = makeHandler({ db, resilience });
+    };
+    const { handler, handlerLogger } = makeHandler({ db, transport });
     const ctx = makeContext();
 
     await expect(handler.process({ email: 'user@example.com', token: 't' }, ctx)).rejects.toThrow();
@@ -251,12 +284,12 @@ describe('VerificationEmailHandler', () => {
 
   it('classifies unrecognised errors as errorCode=provider_error', async () => {
     const { db } = makeDb('first');
-    const resilience = makeResilience({
-      runWithResilience: jest.fn(async () => {
+    const transport = {
+      send: jest.fn(async () => {
         throw new Error('something else');
       }),
-    });
-    const { handler, handlerLogger } = makeHandler({ db, resilience });
+    };
+    const { handler, handlerLogger } = makeHandler({ db, transport });
     const ctx = makeContext();
 
     await expect(handler.process({ email: 'user@example.com', token: 't' }, ctx)).rejects.toThrow();

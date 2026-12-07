@@ -38,6 +38,7 @@ import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import { TracingProvider } from '@/core/observability/tracing.provider';
 
 const XP_DEDUPE_TTL_SECONDS = 7 * 86_400;
+const XP_DB_IDEMPOTENCY_TTL_MS = 30 * 86_400 * 1_000;
 
 @Injectable()
 export class XpIngestionService {
@@ -116,17 +117,18 @@ export class XpIngestionService {
     }
 
     try {
-      await this.applyXpEvent(event);
+      await this.applyXpEvent(event, source);
     } catch (error) {
       await this.dedupe.releaseXp(idempotencyKey);
       throw error;
     }
   }
 
-  private async applyXpEvent(event: ExternalXpEarnedEvent): Promise<void> {
+  private async applyXpEvent(event: ExternalXpEarnedEvent, source: XpIngestSource): Promise<void> {
     const now = new Date();
     const nowIso = now.toISOString();
     const idempotencyKey = event.idempotencyKey;
+    const expiresAt = new Date(now.getTime() + XP_DB_IDEMPOTENCY_TTL_MS);
 
     this.logger.info({
       event: 'xp_event_received',
@@ -136,13 +138,29 @@ export class XpIngestionService {
       idempotencyKey,
     });
 
-    // Atomic: XP update + outbox row in the same transaction.
+    // Atomic: durable DB idempotency claim + XP update + outbox row in the same transaction.
+    let newAllTimeXp: number | undefined;
+    let skippedByDb = false;
+
     await this.db.transaction(async (tx) => {
+      if (typeof this.rankingRepository.claimXpIdempotencyInTx === 'function') {
+        const dbClaimed = await this.rankingRepository.claimXpIdempotencyInTx(tx, {
+          key: `xp:${idempotencyKey}`,
+          userId: event.userId,
+          expiresAt,
+        });
+        if (!dbClaimed) {
+          skippedByDb = true;
+          return;
+        }
+      }
+
       const updatedRanking = await this.rankingRepository.updateXpInTx(tx, {
         userId: event.userId,
         amount: event.amount,
         now,
       });
+      newAllTimeXp = updatedRanking.allTimeXp;
 
       // Schedule XpAdded event for durable dispatch via the outbox processor
       await this.outbox.scheduleRankingEvent(
@@ -173,10 +191,20 @@ export class XpIngestionService {
       ]);
     });
 
+    if (skippedByDb) {
+      this.metricsRegistry.incXpIngestDuplicateSkipped(source);
+      this.logger.debug({
+        event: 'xp_duplicate_skipped_db',
+        idempotencyKey,
+        source,
+      });
+      return;
+    }
+
     this.logger.info({
       event: 'xp_event_processed',
       userId: event.userId,
-      newAllTimeXp: undefined, // log after tx commit
+      newAllTimeXp,
     });
 
     await this.cacheVersionService.bumpAllPeriods();
@@ -240,46 +268,83 @@ export class XpIngestionService {
     if (validEvents.length > 0) {
       const now = new Date();
       const nowIso = now.toISOString();
-      const uniqueUserIds = [...new Set(validEvents.map((e) => e.userId))];
+      const expiresAt = new Date(now.getTime() + XP_DB_IDEMPOTENCY_TTL_MS);
 
-      await this.db.transaction(async (tx) => {
-        await this.rankingRepository.processXpEventsBatch({
-          events: validEvents.map((e) => ({ userId: e.userId, amount: e.amount, now })),
-        });
-
-        for (const event of validEvents) {
-          await this.outbox.scheduleRankingEvent(
-            {
-              eventType: 'xp.added',
-              payload: {
-                eventType: 'xp.added',
+      try {
+        await this.db.transaction(async (tx) => {
+          const acceptedEvents: ExternalXpEarnedEvent[] = [];
+          if (typeof this.rankingRepository.claimXpIdempotencyInTx === 'function') {
+            for (const event of validEvents) {
+              const dbClaimed = await this.rankingRepository.claimXpIdempotencyInTx(tx, {
+                key: `xp:${event.idempotencyKey}`,
                 userId: event.userId,
-                amount: event.amount,
-                newAllTimeXp: 0,
-                newWeeklyXp: 0,
-                newMonthlyXp: 0,
-                newDailyXp: 0,
-                timestamp: nowIso,
+                expiresAt,
+              });
+              if (dbClaimed) {
+                acceptedEvents.push(event);
+              }
+            }
+          } else {
+            acceptedEvents.push(...validEvents);
+          }
+
+          if (acceptedEvents.length === 0) {
+            return;
+          }
+
+          const updatedRows =
+            typeof this.rankingRepository.processXpEventsBatchInTx === 'function'
+              ? await this.rankingRepository.processXpEventsBatchInTx(tx, {
+                  events: acceptedEvents.map((e) => ({ userId: e.userId, amount: e.amount, now })),
+                })
+              : ((await this.rankingRepository.processXpEventsBatch({
+                  events: acceptedEvents.map((e) => ({ userId: e.userId, amount: e.amount, now })),
+                })) ?? []);
+
+          const rankingByUserId = new Map(updatedRows.map((row) => [row.userId, row]));
+          const uniqueUserIds = [...new Set(acceptedEvents.map((e) => e.userId))];
+
+          for (const event of acceptedEvents) {
+            const updated = rankingByUserId.get(event.userId);
+            await this.outbox.scheduleRankingEvent(
+              {
+                eventType: 'xp.added',
+                payload: {
+                  eventType: 'xp.added',
+                  userId: event.userId,
+                  amount: event.amount,
+                  newAllTimeXp: updated?.allTimeXp ?? event.amount,
+                  newWeeklyXp: updated?.weeklyXp ?? event.amount,
+                  newMonthlyXp: updated?.monthlyXp ?? event.amount,
+                  newDailyXp: updated?.dailyXp ?? event.amount,
+                  timestamp: nowIso,
+                },
+                nowIso,
+                idempotencyKey: event.idempotencyKey,
               },
-              nowIso,
-              idempotencyKey: event.idempotencyKey,
-            },
-            tx,
+              tx,
+            );
+          }
+
+          await Promise.all(
+            uniqueUserIds.map((userId) =>
+              this.rankCalculationService.queueRankRecalculationInTx(tx, userId, [
+                RankingPeriod.ALL_TIME,
+                RankingPeriod.WEEKLY,
+                RankingPeriod.MONTHLY,
+                RankingPeriod.DAILY,
+              ]),
+            ),
           );
-        }
-
-        await Promise.all(
-          uniqueUserIds.map((userId) =>
-            this.rankCalculationService.queueRankRecalculationInTx(tx, userId, [
-              RankingPeriod.ALL_TIME,
-              RankingPeriod.WEEKLY,
-              RankingPeriod.MONTHLY,
-              RankingPeriod.DAILY,
-            ]),
-          ),
+        });
+      } catch (error) {
+        await Promise.allSettled(
+          validEvents.map((event) => this.dedupe.releaseXp(event.idempotencyKey)),
         );
-      });
+        throw error;
+      }
 
+      await this.cacheVersionService.bumpAllPeriods();
       results.processed += validEvents.length;
     }
 

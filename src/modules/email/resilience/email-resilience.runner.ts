@@ -1,7 +1,15 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { emailConfig, type EmailConfig } from '@/core/config';
-import { CircuitBreaker, type CircuitState } from '@/common/resilience/circuit-breaker';
+
+import { emailConfig } from '@/core/config';
+
+import { CircuitBreaker } from '@/common/resilience/circuit-breaker';
+
+import { EmailTimeoutError } from '../domain/ports/email-transport.port';
+
+import type { EmailConfig } from '@/core/config';
+import type { CircuitState } from '@/common/resilience/circuit-breaker';
 
 @Injectable()
 export class EmailResilienceRunner implements OnModuleInit {
@@ -35,12 +43,10 @@ export class EmailResilienceRunner implements OnModuleInit {
   }
 
   async runWithResilience<T>(buildTask: (signal: AbortSignal) => Promise<T>): Promise<T> {
-    const controller = new AbortController();
-    return this.withTimeout(
-      this.resendBreaker.exec(() => buildTask(controller.signal)),
-      this.sendTimeoutMs,
-      controller,
-    );
+    return this.resendBreaker.exec(() => {
+      const controller = new AbortController();
+      return this.withTimeout(buildTask(controller.signal), this.sendTimeoutMs, controller);
+    });
   }
 
   private async withTimeout<T>(
@@ -51,8 +57,8 @@ export class EmailResilienceRunner implements OnModuleInit {
     let timer: NodeJS.Timeout | null = null;
     const timeoutPromise = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
+        reject(new EmailTimeoutError(timeoutMs));
         controller.abort();
-        reject(new Error(`Email sending timed out after ${timeoutMs}ms`));
       }, timeoutMs);
     });
     try {

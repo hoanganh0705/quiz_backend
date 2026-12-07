@@ -49,8 +49,6 @@ const wrapPaginated = <T>(payload: {
 
 @Injectable()
 export class CommentPresenter {
-  private static readonly ok = <T>(payload: T): ApiResponseEnvelope<T> => ApiResponse.ok(payload);
-
   // ─── Single-resource responses ───────────────────────────────────────────
   readonly getComment = (view: CommentView | null): ApiResponseEnvelope<CommentDto | null> =>
     ApiResponse.ok(view ? toCommentDto(view) : null);

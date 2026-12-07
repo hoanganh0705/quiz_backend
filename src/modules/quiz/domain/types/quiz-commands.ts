@@ -3,7 +3,7 @@ import type { QuizDifficulty } from '../../types/quiz.types';
 export type CreateQuizCommand = {
   creatorId: string;
   title: string;
-  slug: string;
+  slug?: string;
   description: string | null;
   requirements: string | null;
   imageUrl: string | null;

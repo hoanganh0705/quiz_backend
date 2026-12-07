@@ -44,8 +44,8 @@ export class StreakService {
 
     const updated = await this.userRepository.updateStreakCache(userId, attemptTimestamp);
     if (!updated) {
-      this.logger.warn({
-        event: 'user_streak_recalculate_skipped_soft_deleted',
+      this.logger.debug({
+        event: 'user_streak_recalculate_unchanged',
         userId,
       });
       return {
@@ -59,7 +59,7 @@ export class StreakService {
     const previousStreak = previous.currentStreak;
     const currentStreak = updated.currentStreak;
     const longestStreak = updated.longestStreak;
-    const isNewRecord = currentStreak > longestStreak || longestStreak > previous.longestStreak;
+    const isNewRecord = longestStreak > previous.longestStreak;
 
     this.userEventBus.emitStreakUpdated(
       new UserStreakUpdatedEvent(

@@ -48,7 +48,12 @@ export type ReviewHelpfulCursor = {
   reviewId: string;
 };
 
-export type ReviewListCursor = ReviewCursor | ReviewHelpfulCursor;
+export type ReviewRatingCursor = {
+  rating: number;
+  reviewId: string;
+};
+
+export type ReviewListCursor = ReviewCursor | ReviewHelpfulCursor | ReviewRatingCursor;
 
 export enum ReviewSort {
   HELPFUL = 'helpful',
@@ -76,7 +81,7 @@ export type ReviewDashboardRow = {
 };
 
 export interface ReviewRepositoryPort {
-  getReviewByQuizAndUser(quizId: string, userId: string): Promise<ReviewRow | null>;
+  getReviewByQuizAndUser(quizId: string, userId: string, tx?: unknown): Promise<ReviewRow | null>;
 
   getMyQuizReview(quizId: string, userId: string): Promise<ReviewDetailByIdRow | null>;
 
@@ -103,12 +108,22 @@ export interface ReviewRepositoryPort {
 
   getUserReviewDashboard(userId: string): Promise<ReviewDashboardRow>;
 
-  addHelpfulVote(params: { reviewId: string; userId: string; nowIso: string }): Promise<{
+  addHelpfulVote(params: {
+    reviewId: string;
+    userId: string;
+    nowIso: string;
+    tx?: unknown;
+  }): Promise<{
     inserted: boolean;
     quizId: string | null;
   }>;
 
-  removeHelpfulVote(params: { reviewId: string; userId: string; nowIso: string }): Promise<{
+  removeHelpfulVote(params: {
+    reviewId: string;
+    userId: string;
+    nowIso: string;
+    tx?: unknown;
+  }): Promise<{
     removed: boolean;
     quizId: string | null;
   }>;

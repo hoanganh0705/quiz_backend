@@ -1,25 +1,34 @@
 import { Injectable } from '@nestjs/common';
-import { OAuth2Client, TokenPayload } from 'google-auth-library';
+
+import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  type OAuthAuthenticationPayload,
-  type OAuthProviderPort,
-  type OAuthUserInfo,
-} from '../../domain/oauth/ports/oauth-provider.port';
+
 import { GoogleOAuthConfig } from '../../config/google-oauth.config';
 import { InvalidOAuthTokenError } from '../../domain/oauth/errors';
+
+import type {
+  OAuthAuthenticationPayload,
+  OAuthProviderPort,
+  OAuthUserInfo,
+} from '../../domain/oauth/ports/oauth-provider.port';
 
 @Injectable()
 export class GoogleOAuthAdapter implements OAuthProviderPort {
   readonly provider = 'google' as const;
 
-  private readonly client: OAuth2Client;
+  private client: OAuth2Client | null = null;
 
   constructor(
     private readonly googleConfig: GoogleOAuthConfig,
     @InjectPinoLogger(GoogleOAuthAdapter.name) private readonly logger: PinoLogger,
-  ) {
-    this.client = new OAuth2Client(googleConfig.clientId);
+  ) {}
+
+  private getClientAndClientId(): { client: OAuth2Client; clientId: string } {
+    const clientId = this.googleConfig.clientId;
+    if (!this.client) {
+      this.client = new OAuth2Client(clientId);
+    }
+    return { client: this.client, clientId };
   }
 
   async authenticate(payload: OAuthAuthenticationPayload): Promise<OAuthUserInfo> {
@@ -33,9 +42,10 @@ export class GoogleOAuthAdapter implements OAuthProviderPort {
     }
 
     try {
-      const ticket = await this.client.verifyIdToken({
+      const { client, clientId } = this.getClientAndClientId();
+      const ticket = await client.verifyIdToken({
         idToken: payload.idToken,
-        audience: this.googleConfig.clientId,
+        audience: clientId,
       });
 
       const payload_ = ticket.getPayload();

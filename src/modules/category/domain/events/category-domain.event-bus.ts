@@ -1,17 +1,18 @@
-import { Injectable, Optional, Inject } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
-import {
-  type CategoryDomainEventBusPort,
-  CATEGORY_DOMAIN_EVENT_BUS,
-} from '../ports/category-domain-event-bus.port';
+
 import { TracingProvider } from '@/core/observability/tracing.provider';
 
-export interface CategoryDomainEvent {
-  categoryId: string;
-  slug: string;
-  nowIso: string;
-}
+import { BaseDomainEventBus } from '@/common/events/base-domain-event-bus';
+
+import { CATEGORY_DOMAIN_EVENT_BUS } from '../ports/category-domain-event-bus.port';
+
+import type {
+  CategoryDomainEventBusPort,
+  CategoryEventPayload,
+} from '../ports/category-domain-event-bus.port';
+import type { CategoryDomainEvent } from './category-domain.events';
 
 @Injectable()
 export class CategoryDomainEventBus
@@ -28,20 +29,20 @@ export class CategoryDomainEventBus
     super(logger, { logEventName: 'category_event' }, tracing);
   }
 
-  emitCategoryCreated(event: CategoryDomainEvent): void {
-    this.dispatch(event);
+  emitCategoryCreated(event: CategoryEventPayload): void {
+    this.dispatch({ type: 'CategoryCreatedEvent', ...event });
   }
 
-  emitCategoryUpdated(event: CategoryDomainEvent): void {
-    this.dispatch(event);
+  emitCategoryUpdated(event: CategoryEventPayload): void {
+    this.dispatch({ type: 'CategoryUpdatedEvent', ...event });
   }
 
-  emitCategoryDeleted(event: CategoryDomainEvent): void {
-    this.dispatch(event);
+  emitCategoryDeleted(event: CategoryEventPayload): void {
+    this.dispatch({ type: 'CategoryDeletedEvent', ...event });
   }
 
-  emitCategoryRestored(event: CategoryDomainEvent): void {
-    this.dispatch(event);
+  emitCategoryRestored(event: CategoryEventPayload): void {
+    this.dispatch({ type: 'CategoryRestoredEvent', ...event });
   }
 }
 

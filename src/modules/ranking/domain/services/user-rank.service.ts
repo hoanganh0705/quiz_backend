@@ -52,7 +52,7 @@ export class UserRankService {
       return this.buildEmptyRankResponse();
     }
 
-    const global = await this.buildGlobalRanking(ranking.userId);
+    const global = await this.buildGlobalRanking(ranking);
     const peakRanks = this.getPeakRankInfo(ranking);
     const badges = this.getBasicBadges(ranking);
 
@@ -135,11 +135,13 @@ export class UserRankService {
   /**
    * Build global ranking for all periods.
    */
-  private async buildGlobalRanking(userId: string): Promise<GlobalRankingDto> {
+  private async buildGlobalRanking(
+    ranking: NonNullable<Awaited<ReturnType<RankingRepositoryPort['getUserRanking']>>>,
+  ): Promise<GlobalRankingDto> {
     const [weekly, monthly, allTime] = await Promise.all([
-      this.getRankInfoForPeriod(userId, RankingPeriod.WEEKLY),
-      this.getRankInfoForPeriod(userId, RankingPeriod.MONTHLY),
-      this.getRankInfoForPeriod(userId, RankingPeriod.ALL_TIME),
+      this.getRankInfoForPeriod(ranking, RankingPeriod.WEEKLY),
+      this.getRankInfoForPeriod(ranking, RankingPeriod.MONTHLY),
+      this.getRankInfoForPeriod(ranking, RankingPeriod.ALL_TIME),
     ]);
 
     return { weekly, monthly, allTime };
@@ -149,24 +151,22 @@ export class UserRankService {
    * Get rank info for a specific period.
    */
   private async getRankInfoForPeriod(
-    userId: string,
+    ranking: NonNullable<Awaited<ReturnType<RankingRepositoryPort['getUserRanking']>>>,
     period: RankingPeriod,
   ): Promise<GlobalRankingDto['weekly']> {
-    const ranking = await this.rankingRepository.getUserRanking(userId);
-    if (!ranking) return null;
-
     const xpField = getXpField(period);
     const xp = ranking[xpField];
 
     if (xp === 0) return null;
 
-    const rank = await this.rankingRepository.getUserRank(userId, period);
+    const rank = await this.rankingRepository.getUserRank(ranking.userId, period);
     if (rank === null) return null;
 
-    const totalParticipants = await this.rankingRepository.getTotalParticipants(period);
+    const [totalParticipants, nextRankXp] = await Promise.all([
+      this.rankingRepository.getTotalParticipants(period),
+      this.rankingRepository.getNextRankXp(period, rank),
+    ]);
     const percentile = calculatePercentile(rank, totalParticipants);
-
-    const nextRankXp = await this.rankingRepository.getNextRankXp(period, rank);
     const xpToNextRank = nextRankXp !== null ? nextRankXp - xp : null;
 
     return {

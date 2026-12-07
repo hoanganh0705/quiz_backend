@@ -1,15 +1,20 @@
 import { BadRequestException, Inject, Injectable } from '@nestjs/common';
+
 import { sql } from 'drizzle-orm';
+
+import { DRIZZLE_READ } from '@/core/database/drizzle.constants';
+
+import { escapeLikePattern } from '@/common/utils/sql.util';
+
 import type { SQL } from 'drizzle-orm';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
 import type {
   GlobalSearchResult,
+  SearchCategoryResult,
   SearchCommentResult,
   SearchQuizResult,
-  SearchUserResult,
-  SearchCategoryResult,
   SearchTagResult,
+  SearchUserResult,
 } from '../domain';
 
 type TsQueryConfig = 'simple' | 'english';
@@ -20,7 +25,7 @@ interface SearchVectorExpression {
 
 @Injectable()
 export class SearchApplicationService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(@Inject(DRIZZLE_READ) private readonly db: DrizzleDB) {}
 
   private async executeTypedQuery<TResult>(query: SQL): Promise<TResult[]> {
     const result = (await this.db.execute(query)) as { rows: TResult[] };
@@ -76,7 +81,7 @@ export class SearchApplicationService {
   }
 
   async search(rawQuery: string, limit: number): Promise<GlobalSearchResult> {
-    const query = rawQuery;
+    const query = rawQuery.trim();
 
     if (!query) {
       throw new BadRequestException('Search query must not be empty');
@@ -105,22 +110,17 @@ export class SearchApplicationService {
   }
 
   private async searchUsers(query: string, limit: number): Promise<SearchUserResult[]> {
-    const userSearchCondition = this.buildSearchCondition(
-      { sql: sql`u.user_search_vector` },
-      'simple',
-      query,
-    );
+    const usernameVector = sql`coalesce(u.user_search_vector, to_tsvector('simple', coalesce(u.username, '')))`;
+    const displayNameVector = sql`to_tsvector('simple', coalesce(up.display_name, ''))`;
+
+    const userSearchCondition = this.buildSearchCondition({ sql: usernameVector }, 'simple', query);
     const displayNameSearchCondition = this.buildSearchCondition(
-      { sql: sql`to_tsvector('simple', coalesce(up.display_name, ''))` },
+      { sql: displayNameVector },
       'simple',
       query,
     );
-    const userRank = this.buildRankExpression({ sql: sql`u.user_search_vector` }, 'simple', query);
-    const displayNameRank = this.buildRankExpression(
-      { sql: sql`to_tsvector('simple', coalesce(up.display_name, ''))` },
-      'simple',
-      query,
-    );
+    const userRank = this.buildRankExpression({ sql: usernameVector }, 'simple', query);
+    const displayNameRank = this.buildRankExpression({ sql: displayNameVector }, 'simple', query);
 
     const rows = await this.executeTypedQuery<SearchUserResult & { rank: number }>(sql`
       SELECT
@@ -130,7 +130,9 @@ export class SearchApplicationService {
         greatest(${userRank}, ${displayNameRank}) AS "rank"
       FROM users u
       LEFT JOIN user_profiles up ON up.user_id = u.user_id
+      LEFT JOIN user_profile_settings ups ON ups.user_id = u.user_id
       WHERE u.deleted_at IS NULL
+        AND coalesce(ups.is_public, true) = true
         AND (${userSearchCondition} OR ${displayNameSearchCondition})
       ORDER BY "rank" DESC, length(u.username) ASC, u.username ASC
       LIMIT ${limit}
@@ -140,9 +142,14 @@ export class SearchApplicationService {
   }
 
   private async searchQuizzes(query: string, limit: number): Promise<SearchQuizResult[]> {
-    const quizSearchCondition = this.buildSearchCondition(
+    const quizEnglishCondition = this.buildSearchCondition(
       { sql: sql`q.quiz_search_vector` },
       'english',
+      query,
+    );
+    const quizSimpleCondition = this.buildSearchCondition(
+      { sql: sql`q.quiz_search_vector` },
+      'simple',
       query,
     );
     const quizRank = this.buildRankExpression({ sql: sql`q.quiz_search_vector` }, 'english', query);
@@ -154,7 +161,8 @@ export class SearchApplicationService {
       FROM quizzes q
       WHERE q.deleted_at IS NULL
         AND q.is_hidden = false
-        AND ${quizSearchCondition}
+        AND q.published_version_id IS NOT NULL
+        AND (${quizEnglishCondition} OR ${quizSimpleCondition})
       ORDER BY ${quizRank} DESC, q.title ASC
       LIMIT ${limit}
     `);
@@ -163,6 +171,7 @@ export class SearchApplicationService {
   }
 
   private async searchComments(query: string, limit: number): Promise<SearchCommentResult[]> {
+    const escapedPattern = `%${escapeLikePattern(query)}%`;
     const rows = await this.executeTypedQuery<{
       commentId: string;
       quizId: string;
@@ -173,8 +182,13 @@ export class SearchApplicationService {
         c.quiz_id AS "quizId",
         c.body AS "body"
       FROM comments c
+      INNER JOIN quizzes q ON q.quiz_id = c.quiz_id
       WHERE c.deleted_at IS NULL
-        AND c.body ILIKE '%' || ${query} || '%'
+        AND c.is_hidden = false
+        AND q.deleted_at IS NULL
+        AND q.is_hidden = false
+        AND q.published_version_id IS NOT NULL
+        AND c.body ILIKE ${escapedPattern} ESCAPE '\'
       ORDER BY c.created_at DESC
       LIMIT ${limit}
     `);
@@ -187,16 +201,13 @@ export class SearchApplicationService {
   }
 
   private async searchCategories(query: string, limit: number): Promise<SearchCategoryResult[]> {
+    const categoryVector = sql`to_tsvector('simple', coalesce(c.name, '') || ' ' || coalesce(c.slug, '') || ' ' || coalesce(c.description, ''))`;
     const categorySearchCondition = this.buildSearchCondition(
-      { sql: sql`c.category_search_vector` },
+      { sql: categoryVector },
       'simple',
       query,
     );
-    const categoryRank = this.buildRankExpression(
-      { sql: sql`c.category_search_vector` },
-      'simple',
-      query,
-    );
+    const categoryRank = this.buildRankExpression({ sql: categoryVector }, 'simple', query);
     const rows = await this.executeTypedQuery<SearchCategoryResult>(sql`
       SELECT
         c.category_id AS "categoryId",
@@ -213,12 +224,9 @@ export class SearchApplicationService {
   }
 
   private async searchTags(query: string, limit: number): Promise<SearchTagResult[]> {
-    const tagSearchCondition = this.buildSearchCondition(
-      { sql: sql`t.tag_search_vector` },
-      'simple',
-      query,
-    );
-    const tagRank = this.buildRankExpression({ sql: sql`t.tag_search_vector` }, 'simple', query);
+    const tagVector = sql`to_tsvector('simple', coalesce(t.name, '') || ' ' || coalesce(t.slug, ''))`;
+    const tagSearchCondition = this.buildSearchCondition({ sql: tagVector }, 'simple', query);
+    const tagRank = this.buildRankExpression({ sql: tagVector }, 'simple', query);
     const rows = await this.executeTypedQuery<SearchTagResult>(sql`
       SELECT
         t.tag_id AS "tagId",

@@ -1,26 +1,26 @@
 import { Injectable } from '@nestjs/common';
+
 import { ApiResponse } from '@/common/responses/api-response';
+
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
+import type { BulkQuizQuestionsResponseDto } from '../../dto/response/bulk-quiz-questions-response.dto';
+import type { DeleteQuizQuestionResponseDto } from '../../dto/response/delete-quiz-question-response.dto';
+import type { DeleteQuizResponseDto } from '../../dto/response/delete-quiz-response.dto';
+import type { DeleteQuizVersionResponseDto } from '../../dto/response/delete-quiz-version-response.dto';
+import type { QuizAggregateResponseDto } from '../../dto/response/quiz-aggregate-response.dto';
 import type {
   CreatorQuizAnalyticsDto,
   PopularQuizItemDto,
   TrendingQuizItemDto,
 } from '../../dto/response/quiz-analytics.dto';
-import type { DeleteQuizResponseDto } from '../../dto/response/delete-quiz-response.dto';
-import type { DeleteQuizVersionResponseDto } from '../../dto/response/delete-quiz-version-response.dto';
-import type { DeleteQuizQuestionResponseDto } from '../../dto/response/delete-quiz-question-response.dto';
-import type { QuizStatsResponseDto } from '../../dto/response/quiz-stats-response.dto';
-import type { QuizStatsHistoryResponseDto } from '../../dto/response/quiz-stats-history-response.dto';
-import type { QuizPreviewResponseDto } from '../../dto/response/quiz-preview-response.dto';
-import type { RelatedQuizzesResponseDto } from '../../dto/response/related-quizzes-response.dto';
+import type { QuizListItemDto } from '../../dto/response/quiz-list-item.dto';
 import type { QuizQuestionAuthorDto } from '../../dto/response/quiz-question-author.dto';
+import type { QuizResponseDto } from '../../dto/response/quiz-response.dto';
 import type {
   QuizVersionDetailResponseDto,
   QuizVersionResponseDto,
 } from '../../dto/response/quiz-version-response.dto';
-import type { QuizResponseDto } from '../../dto/response/quiz-response.dto';
-import type { QuizListItemDto } from '../../dto/response/quiz-list-item.dto';
-import type { QuizAggregateResponseDto } from '../../dto/response/quiz-aggregate-response.dto';
+import type { RelatedQuizzesResponseDto } from '../../dto/response/related-quizzes-response.dto';
 
 /**
  * Wrap a `{ items: T[], pagination: { limit, nextCursor, hasNextPage } }`
@@ -75,15 +75,10 @@ export class QuizPresenter {
   readonly getTrendingQuizzes = (items: TrendingQuizItemDto[]) => ApiResponse.ok([...items]);
   readonly getPopularQuizzes = (items: PopularQuizItemDto[]) => ApiResponse.ok([...items]);
   readonly getMyQuizAnalytics = QuizPresenter.ok<CreatorQuizAnalyticsDto>;
-  readonly getQuizStats = QuizPresenter.ok<QuizStatsResponseDto>;
-  readonly getQuizStatsHistory = QuizPresenter.ok<QuizStatsHistoryResponseDto>;
-  readonly getQuizPreview = QuizPresenter.ok<QuizPreviewResponseDto>;
-
   readonly getQuizAggregate = QuizPresenter.ok<QuizAggregateResponseDto>;
 
   // Related: items-only DTO unwrapped to bare array
   readonly getRelatedQuizzes = (dto: RelatedQuizzesResponseDto) => ApiResponse.ok([...dto.items]);
-  readonly getFeaturedQuizzes = (dto: RelatedQuizzesResponseDto) => ApiResponse.ok([...dto.items]);
 
   // Quiz versions
   readonly createQuizVersion = QuizPresenter.ok<QuizVersionResponseDto>;
@@ -97,6 +92,9 @@ export class QuizPresenter {
   readonly createQuizQuestion = QuizPresenter.ok<QuizQuestionAuthorDto>;
   readonly updateQuizQuestion = QuizPresenter.ok<QuizQuestionAuthorDto>;
   readonly deleteQuizQuestion = QuizPresenter.ok<DeleteQuizQuestionResponseDto>;
-  readonly createQuizQuestions = (result: { questions: QuizQuestionAuthorDto[] }) =>
-    ApiResponse.ok({ questions: [...result.questions] });
+  readonly createQuizQuestions = (result: BulkQuizQuestionsResponseDto) =>
+    ApiResponse.ok({
+      questions: [...result.questions],
+      ...(result.results !== undefined ? { results: [...result.results] } : {}),
+    });
 }

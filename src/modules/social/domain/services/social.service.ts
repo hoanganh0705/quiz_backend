@@ -127,8 +127,6 @@ export class SocialService {
         timestamp: new Date(),
       });
 
-      await this.socialCacheService.invalidateCountsBatch([requesterId, addresseeId]);
-
       return friendRequest;
     } catch (error) {
       if (isPostgresUniqueViolation(error)) {
@@ -153,6 +151,19 @@ export class SocialService {
       throw new FriendRequestForbiddenError();
     }
 
+    if (accept) {
+      const [isBlocked, isBlockedBy] = await Promise.all([
+        this.blockRepository.isBlocked(userId, friendship.requesterId),
+        this.blockRepository.isBlocked(friendship.requesterId, userId),
+      ]);
+      if (isBlocked) {
+        throw new BlockedUserError();
+      }
+      if (isBlockedBy) {
+        throw new UserBlockedError();
+      }
+    }
+
     const updatedCount = await this.friendshipRepository.respondToFriendRequest(
       { friendshipId, accept },
       userId,
@@ -162,9 +173,6 @@ export class SocialService {
       throw new FriendRequestNotFoundError(friendshipId);
     }
 
-    // Invalidate social counts cache for both users
-    await this.socialCacheService.invalidateCountsBatch([userId, friendship.requesterId]);
-
     this.logger.info({
       event: accept ? 'friend_request_accepted' : 'friend_request_rejected',
       friendshipId,
@@ -173,8 +181,18 @@ export class SocialService {
 
     // Emit domain event
     if (accept) {
-      const addressee = await this.userRepository.findMeById(friendship.addresseeId);
-      const addresseeUsername = addressee?.username ?? '';
+      let addresseeUsername = '';
+      try {
+        const addressee = await this.userRepository.findMeById(friendship.addresseeId);
+        addresseeUsername = addressee?.username ?? '';
+      } catch (err) {
+        this.logger.warn({
+          event: 'friend_request_accepted_username_lookup_failed',
+          friendshipId,
+          addresseeId: friendship.addresseeId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
 
       this.eventBus.emitFriendRequestAccepted({
         eventType: 'friend_request_accepted',
@@ -326,7 +344,11 @@ export class SocialService {
     await this.db.transaction(async (tx) => {
       await this.blockRepository.blockUserInTx(tx, blockerId, blockedId, reason);
 
-      await this.friendshipRepository.removeFriendInTx(tx, blockerId, blockedId);
+      if (typeof this.friendshipRepository.cancelAllRelationshipsInTx === 'function') {
+        await this.friendshipRepository.cancelAllRelationshipsInTx(tx, blockerId, blockedId);
+      } else {
+        await this.friendshipRepository.removeFriendInTx(tx, blockerId, blockedId);
+      }
 
       await this.auditLogService.recordWithExecutor(tx, {
         eventType: 'social.user.blocked',
@@ -340,13 +362,11 @@ export class SocialService {
       });
     });
 
-    await this.socialCacheService.invalidateCountsBatch([blockerId, blockedId]);
-
     this.logger.info({
       event: 'user_blocked',
       blockerId,
       blockedId,
-      reason,
+      hasReason: Boolean(reason),
     });
 
     this.eventBus.emitUserBlocked({
@@ -520,13 +540,30 @@ export class SocialService {
     }
 
     const friendIds = friends.map((f) => f.userId);
+    const participantIds = friendIds.includes(userId) ? friendIds : [...friendIds, userId];
 
-    const [rankings, trends] = await Promise.all([
-      this.ranking.getRankingsForUsers(friendIds, period),
-      this.ranking.getRankTrendsForUsers(friendIds, ['weekly', 'monthly']),
+    const [rankings, trends, currentUser] = await Promise.all([
+      this.ranking.getRankingsForUsers(participantIds, period),
+      this.ranking.getRankTrendsForUsers(participantIds, ['weekly', 'monthly']),
+      this.userRepository.findMeById(userId),
     ]);
 
-    const entries: FriendRankingEntry[] = friends
+    const participants = [
+      ...friends,
+      ...(currentUser && !friendIds.includes(userId)
+        ? [
+            {
+              userId: currentUser.userId,
+              username: currentUser.username,
+              displayName: currentUser.displayName ?? null,
+              avatarUrl: currentUser.avatarUrl ?? null,
+              friendSince: new Date().toISOString(),
+            },
+          ]
+        : []),
+    ];
+
+    const entries: FriendRankingEntry[] = participants
       .map((friend) => {
         const ranking = rankings.get(friend.userId);
         const userTrends = trends.get(friend.userId) ?? [];

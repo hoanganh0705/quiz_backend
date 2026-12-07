@@ -111,18 +111,35 @@ export class ReferentialValidatorService {
         return result.length > 0;
       }
       case 'daily_challenge': {
-        const result = await executor
+        const challengeResult = await executor
+          .select({ exists: sql<number>`1` })
+          .from(schema.dailyChallenge)
+          .where(eq(schema.dailyChallenge.challengeId, entity.id))
+          .limit(1);
+        if (challengeResult.length > 0) return true;
+
+        const attemptResult = await executor
           .select({ exists: sql<number>`1` })
           .from(schema.dailyChallengeAttempt)
           .where(eq(schema.dailyChallengeAttempt.attemptId, entity.id))
           .limit(1);
-        return result.length > 0;
+        return attemptResult.length > 0;
       }
       case 'streak':
         // Streak "references" are milestone day numbers (e.g. "7"),
         // not foreign keys. Validate as a non-negative integer.
         return isPositiveIntString(entity.id);
-      case 'badge':
+      case 'badge': {
+        if ((schema.badgeType.enumValues as readonly string[]).includes(entity.id)) {
+          return true;
+        }
+        const result = await executor
+          .select({ exists: sql<number>`1` })
+          .from(schema.userBadges)
+          .where(eq(schema.userBadges.userBadgeId, entity.id))
+          .limit(1);
+        return result.length > 0;
+      }
       case 'flair': {
         const result = await executor
           .select({ exists: sql<number>`1` })

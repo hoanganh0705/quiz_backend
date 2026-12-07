@@ -100,50 +100,77 @@ const makeContext = (): EmailJobContext => ({
 describe('PasswordResetEmailHandler', () => {
   const makeHandler = (opts: {
     db: DrizzleDB;
+    transport?: { send: jest.Mock };
     resilience?: ReturnType<typeof makeResilience>;
     passwordResetConfig?: PasswordResetConfig;
   }) => {
     const resilience = opts.resilience ?? makeResilience();
+    const transport = opts.transport ?? { send: jest.fn(async () => undefined) };
     const passwordReset = opts.passwordResetConfig ?? makePasswordResetConfig();
     const handlerLogger = makeLogger();
     const handler = new PasswordResetEmailHandler(
       opts.db,
       makeEmailConfig(),
       passwordReset,
-      {
-        emails: { send: jest.fn().mockResolvedValue({ data: { id: 'mock' }, error: null }) },
-      } as never,
+      transport,
       resilience,
       handlerLogger,
     );
-    return { handler, resilience, handlerLogger };
+    return { handler, transport, resilience, handlerLogger };
   };
 
   it('sends the password reset email when the token row is active', async () => {
     const future = new Date(Date.now() + 3_600_000).toISOString();
     const { db } = makeDb([{ usedAt: null, revokedAt: null, expiresAt: future }]);
-    const { handler, resilience } = makeHandler({ db });
+    const { handler, transport } = makeHandler({ db });
 
     await handler.process(
       { email: 'user@example.com', token: 'reset-tok', userId: 'user-1' },
       makeContext(),
     );
 
-    expect(resilience.runWithResilience).toHaveBeenCalledTimes(1);
+    expect(transport.send).toHaveBeenCalledTimes(1);
+    expect(transport.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'user@example.com',
+        idempotencyKey: expect.stringMatching(/^password-reset-/),
+      }),
+    );
   });
 
   it('does nothing and warns when the token row is missing', async () => {
     const { db } = makeDb([]);
-    const { handler, resilience, handlerLogger } = makeHandler({ db });
+    const { handler, transport, handlerLogger } = makeHandler({ db });
 
     await handler.process(
       { email: 'user@example.com', token: 'no-such-token', userId: 'user-1' },
       makeContext(),
     );
 
-    expect(resilience.runWithResilience).not.toHaveBeenCalled();
+    expect(transport.send).not.toHaveBeenCalled();
     expect(handlerLogger.warn).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'email_password_reset_token_missing' }),
+    );
+  });
+
+  it('does nothing and logs inactive when the token has already been used', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const { db } = makeDb([
+      { usedAt: new Date().toISOString(), revokedAt: null, expiresAt: future },
+    ]);
+    const { handler, transport, handlerLogger } = makeHandler({ db });
+
+    await handler.process(
+      { email: 'user@example.com', token: 't', userId: 'user-1' },
+      makeContext(),
+    );
+
+    expect(transport.send).not.toHaveBeenCalled();
+    expect(handlerLogger.info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: 'email_password_reset_skipped_inactive',
+        reason: 'token_already_used',
+      }),
     );
   });
 
@@ -152,14 +179,14 @@ describe('PasswordResetEmailHandler', () => {
     const { db } = makeDb([
       { usedAt: null, revokedAt: new Date().toISOString(), expiresAt: future },
     ]);
-    const { handler, resilience, handlerLogger } = makeHandler({ db });
+    const { handler, transport, handlerLogger } = makeHandler({ db });
 
     await handler.process(
       { email: 'user@example.com', token: 't', userId: 'user-1' },
       makeContext(),
     );
 
-    expect(resilience.runWithResilience).not.toHaveBeenCalled();
+    expect(transport.send).not.toHaveBeenCalled();
     expect(handlerLogger.info).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'email_password_reset_skipped_inactive',
@@ -171,14 +198,14 @@ describe('PasswordResetEmailHandler', () => {
   it('does nothing and logs inactive when the token has expired', async () => {
     const past = new Date(Date.now() - 1_000).toISOString();
     const { db } = makeDb([{ usedAt: null, revokedAt: null, expiresAt: past }]);
-    const { handler, resilience, handlerLogger } = makeHandler({ db });
+    const { handler, transport, handlerLogger } = makeHandler({ db });
 
     await handler.process(
       { email: 'user@example.com', token: 't', userId: 'user-1' },
       makeContext(),
     );
 
-    expect(resilience.runWithResilience).not.toHaveBeenCalled();
+    expect(transport.send).not.toHaveBeenCalled();
     expect(handlerLogger.info).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'email_password_reset_skipped_inactive' }),
     );
@@ -187,12 +214,12 @@ describe('PasswordResetEmailHandler', () => {
   it('classifies the timeout error on provider failure', async () => {
     const future = new Date(Date.now() + 3_600_000).toISOString();
     const { db } = makeDb([{ usedAt: null, revokedAt: null, expiresAt: future }]);
-    const resilience = makeResilience({
-      runWithResilience: jest.fn(async () => {
+    const transport = {
+      send: jest.fn(async () => {
         throw new Error('Email sending timed out after 5000ms');
       }),
-    });
-    const { handler, handlerLogger } = makeHandler({ db, resilience });
+    };
+    const { handler, handlerLogger } = makeHandler({ db, transport });
 
     await expect(
       handler.process({ email: 'user@example.com', token: 't', userId: 'user-1' }, makeContext()),

@@ -1,8 +1,10 @@
-import { Controller, Get, Query, Res } from '@nestjs/common';
+import { Controller, Get, Optional, Query, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 
+import { AuditLogService } from '@/common/audit/audit-log.service';
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiResponse } from '@/common/responses/api-response';
 import { ApiOkResourceList } from '@/common/swagger/api-ok';
 
@@ -15,12 +17,16 @@ import { AdminAuditRowDto } from './dto/admin-audit-row.dto';
 import { AdminAuditSearchQueryDto } from './dto/admin-audit-search-query.dto';
 
 import type { Response } from 'express';
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 @Controller('admin/audit')
 @ApiTags('admin')
 @ApiBearerAuth()
 export class AdminAuditController {
-  constructor(private readonly search: AdminAuditSearchService) {}
+  constructor(
+    private readonly search: AdminAuditSearchService,
+    @Optional() private readonly auditLog?: AuditLogService,
+  ) {}
 
   @Get('search')
   @Permissions(Permission.AUDIT_READ)
@@ -42,12 +48,29 @@ export class AdminAuditController {
   @Permissions(Permission.AUDIT_READ)
   @ApiOperation({ summary: 'Export matching audit log rows as CSV or JSON.' })
   @ApiProduces('text/csv', 'application/json')
-  async exportAudit(@Query() query: AdminAuditExportQueryDto, @Res() res: Response): Promise<void> {
+  async exportAudit(
+    @CurrentUser() admin: JwtPayload,
+    @Query() query: AdminAuditExportQueryDto,
+    @Res() res: Response,
+  ): Promise<void> {
     const format = query.format === 'json' ? 'json' : 'csv';
     const rows = await this.search.exportRows(query);
     const dateSlug = new Date().toISOString().slice(0, 10);
 
+    await this.auditLog?.record({
+      eventType: 'admin.audit.exported',
+      domain: 'auth',
+      action: 'admin_export_audit_logs',
+      actorId: admin.sub,
+      metadata: {
+        format,
+        rowCount: rows.length,
+        domainFilter: query.domain ?? null,
+      },
+    });
+
     res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Export-Truncated', String(rows.length >= 5000));
     res.setHeader('Content-Disposition', `attachment; filename="audit-log-${dateSlug}.${format}"`);
 
     if (format === 'json') {

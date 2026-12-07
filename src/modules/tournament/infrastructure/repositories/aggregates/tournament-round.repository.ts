@@ -60,7 +60,7 @@ export class TournamentRoundRepository {
   }): Promise<TournamentRoundRow> {
     return this.db.transaction(async (tx) => {
       const [tournament] = await tx
-        .select({ tournamentId: tournaments.tournamentId })
+        .select({ tournamentId: tournaments.tournamentId, status: tournaments.status })
         .from(tournaments)
         .where(
           and(eq(tournaments.tournamentId, params.tournamentId), notDeleted(tournaments.deletedAt)),
@@ -69,7 +69,21 @@ export class TournamentRoundRepository {
         .for('update');
 
       if (!tournament) {
-        throw new Error('Tournament not found');
+        throw new Error('TOURNAMENT_NOT_FOUND');
+      }
+
+      if (tournament.status !== 'registration') {
+        throw new Error('TOURNAMENT_NOT_IN_REGISTRATION');
+      }
+
+      const [qv] = await tx
+        .select({ quizVersionId: quizVersions.quizVersionId })
+        .from(quizVersions)
+        .where(eq(quizVersions.quizVersionId, params.quizVersionId))
+        .limit(1);
+
+      if (!qv) {
+        throw new Error('QUIZ_VERSION_NOT_FOUND');
       }
 
       const [maxRow] = await tx

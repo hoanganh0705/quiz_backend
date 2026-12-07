@@ -4,7 +4,6 @@ import {
   Get,
   HttpCode,
   HttpStatus,
-  Inject,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -13,20 +12,15 @@ import {
   Req,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import type { Request } from 'express';
-import { AuditLogService } from '@/common/audit/audit-log.service';
+
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { ApiResponse } from '@/common/responses/api-response';
 import { ApiAuthAction } from '@/common/swagger/swagger-decorators';
-import {
-  PAYMENT_REPOSITORY_PORT,
-  type PaymentRepositoryPort,
-} from '../../domain/ports/payment-repository.port';
+
 import { PaymentCatalogService } from '../../application/payment-catalog.service';
-import { decodeOrderCursor, encodeOrderCursor } from '../../application/payment-checkout.service';
+import { PaymentCheckoutService } from '../../application/payment-checkout.service';
 import { PaymentReconciliationService } from '../../application/payment-reconciliation.service';
 import { PaymentRefundService } from '../../application/payment-refund.service';
 import {
@@ -38,16 +32,17 @@ import {
 } from '../../dto/request/payment-admin-request.dto';
 import { PaymentPresenter } from '../presenters/payment.presenter';
 
+import type { Request } from 'express';
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+
 @ApiTags('admin-payments')
 @Controller('admin/payments')
 export class PaymentAdminController {
   constructor(
-    @Inject(PAYMENT_REPOSITORY_PORT)
-    private readonly repository: PaymentRepositoryPort,
+    private readonly checkoutService: PaymentCheckoutService,
     private readonly reconciliationService: PaymentReconciliationService,
     private readonly refundService: PaymentRefundService,
     private readonly catalogService: PaymentCatalogService,
-    private readonly auditLog: AuditLogService,
     private readonly presenter: PaymentPresenter,
   ) {}
 
@@ -61,28 +56,18 @@ export class PaymentAdminController {
   })
   @HttpCode(HttpStatus.OK)
   async listOrders(@Query() query: AdminListPaymentOrdersQueryDto) {
-    const limit = Math.min(Math.max(query.limit ?? 20, 1), 50);
-    const decoded = query.cursor ? decodeOrderCursor(query.cursor) : null;
-
-    const rows = await this.repository.listOrdersForAdmin({
+    const page = await this.checkoutService.listAdminOrders({
       status: query.status,
       userId: query.userId,
       providerOrderCode: query.providerOrderCode,
-      cursorCreatedAt: decoded?.createdAt ?? null,
-      cursorOrderId: decoded?.orderId ?? null,
-      limit: limit + 1,
+      cursor: query.cursor,
+      limit: query.limit,
     });
-
-    const hasNextPage = rows.length > limit;
-    const items = hasNextPage ? rows.slice(0, limit) : rows;
-    const last = items[items.length - 1];
-    const nextCursor = hasNextPage && last ? encodeOrderCursor(last.createdAt, last.orderId) : null;
-
-    return this.presenter.orderPage({ items, hasNextPage, nextCursor, limit });
+    return this.presenter.orderPage(page);
   }
 
   @Post('orders/:orderId/reconcile')
-  @Permissions(Permission.PAYMENT_READ)
+  @Permissions(Permission.PAYMENT_REFUND)
   @ApiAuthAction({
     summary: 'Sync payment order with gateway (admin)',
     description:
@@ -172,11 +157,7 @@ export class PaymentAdminController {
       adminUserId: admin.sub,
       ipAddress: req.ip ?? null,
     });
-    return ApiResponse.ok({
-      refund: result.refund,
-      orderStatus: result.order.status,
-      refundedAmountMinor: result.order.refundedAmountMinor,
-    });
+    return this.presenter.refundCompleted(result.refund, result.order);
   }
 
   @Post('products')
@@ -192,33 +173,24 @@ export class PaymentAdminController {
     @Body() body: AdminUpsertPaymentProductDto,
     @Req() req: Request,
   ) {
-    const product = await this.catalogService.upsertProduct({
-      sku: body.sku,
-      productType: body.productType,
-      name: body.name,
-      description: body.description,
-      currency: body.currency,
-      amountMinor: body.amountMinor,
-      grantConfig: body.grantConfig,
-      isActive: body.isActive ?? true,
-      sortOrder: body.sortOrder ?? 0,
-    });
-
-    await this.auditLog.record({
-      domain: 'payment',
-      action: 'payment.product.upsert',
-      eventType: 'payment_admin_product_upserted',
-      actorId: admin.sub,
-      ipAddress: req.ip ?? null,
-      metadata: {
-        productId: product.productId,
-        sku: product.sku,
-        amountMinor: product.amountMinor,
-        isActive: product.isActive,
+    const product = await this.catalogService.upsertProduct(
+      {
+        sku: body.sku,
+        productType: body.productType,
+        name: body.name,
+        description: body.description,
+        currency: body.currency,
+        amountMinor: body.amountMinor,
+        grantConfig: body.grantConfig,
+        isActive: body.isActive ?? true,
+        sortOrder: body.sortOrder ?? 0,
       },
-    });
-
-    return this.presenter.product(product);
+      {
+        adminUserId: admin.sub,
+        ipAddress: req.ip ?? null,
+      },
+    );
+    return this.presenter.product(product, true);
   }
 
   @Patch('products/:productId')
@@ -235,21 +207,10 @@ export class PaymentAdminController {
     @Body() body: AdminUpdatePaymentProductDto,
     @Req() req: Request,
   ) {
-    const product = await this.catalogService.updateProduct(productId, body);
-
-    await this.auditLog.record({
-      domain: 'payment',
-      action: 'payment.product.update',
-      eventType: 'payment_admin_product_updated',
-      actorId: admin.sub,
+    const product = await this.catalogService.updateProduct(productId, body, {
+      adminUserId: admin.sub,
       ipAddress: req.ip ?? null,
-      metadata: {
-        productId: product.productId,
-        sku: product.sku,
-        patch: body,
-      },
     });
-
     return this.presenter.product(product);
   }
 }

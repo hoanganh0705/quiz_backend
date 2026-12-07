@@ -27,6 +27,6 @@ export class StartAttemptDto {
   @IsEnum(ATTEMPT_CONTEXT_TYPES, {
     message: `contextType must be one of: ${ATTEMPT_CONTEXT_TYPES.join(', ')}`,
   })
-  @Transform(({ value }) => (value === undefined ? 'solo' : value))
+  @Transform(({ value }) => (value === undefined || value === null ? 'solo' : value))
   contextType?: AttemptContextType;
 }

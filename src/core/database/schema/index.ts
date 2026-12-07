@@ -62,3 +62,6 @@ export * from './storage/schema';
 // Payment
 export * from './payment/schema';
 export * from './payment/relations';
+
+// Support
+export * from './support/schema';

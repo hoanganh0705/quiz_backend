@@ -1,5 +1,5 @@
 import type { RankedTagRow } from '../domain/ports';
-import type { RankedTagResponseDto } from '../dto/response/parity-response.dto';
+import type { RankedTagResponseDto } from '../dto/response/ranked-tag-response.dto';
 
 /**
  * Project a {@link RankedTagRow} (the persistence-layer shape) to the public

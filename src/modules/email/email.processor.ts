@@ -4,7 +4,6 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { emailConfig, redisConfig, type EmailConfig, type RedisConfig } from '@/core/config';
 import { createBullMqPrefix } from '@/core/queues/bullmq.config';
 import { EMAIL_QUEUE_NAME, EMAIL_QUEUE_TOKENS } from './email.constants';
-import { SendPasswordResetEmailJobData, SendVerificationEmailJobData } from './email.types';
 import { correlationIdStorage, createCorrelationId } from '@/common/interceptors/correlation-id';
 import type { EmailJobHandler } from './handlers/email-job.handler';
 import { PasswordResetEmailHandler } from './handlers/password-reset.handler';
@@ -121,5 +120,3 @@ export class EmailProcessor implements OnModuleInit, OnModuleDestroy {
     }
   }
 }
-
-export type { SendPasswordResetEmailJobData, SendVerificationEmailJobData };

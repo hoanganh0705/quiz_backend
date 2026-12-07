@@ -79,7 +79,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
     idempotencyKey: string,
     userId: string,
   ): Promise<DomainNotification | null> {
-    const [notification] = await this.db
+    const [notification] = await this.getDb()
       .select()
       .from(notifications)
       .where(
@@ -139,7 +139,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
       conditions.push(sql`${notifications.createdAt} <= ${params.toDate}`);
     }
 
-    const query = this.db
+    const query = this.getDb()
       .select()
       .from(notifications)
       .where(conditions.length > 0 ? and(...conditions) : undefined)
@@ -166,7 +166,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
   }
 
   async listUnreadIds(userId: string, limit = 1000): Promise<string[]> {
-    const rows = await this.db
+    const rows = await this.getDb()
       .select({ notificationId: notifications.notificationId })
       .from(notifications)
       .where(
@@ -183,7 +183,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
   }
 
   async listReadIds(userId: string, limit = 1000): Promise<string[]> {
-    const rows = await this.db
+    const rows = await this.getDb()
       .select({ notificationId: notifications.notificationId })
       .from(notifications)
       .where(
@@ -200,15 +200,10 @@ export class NotificationRepository implements NotificationRepositoryPort {
   }
 
   async listAllActiveIds(userId: string, limit = 1000): Promise<string[]> {
-    const rows = await this.db
+    const rows = await this.getDb()
       .select({ notificationId: notifications.notificationId })
       .from(notifications)
-      .where(
-        and(
-          eq(notifications.userId, userId),
-          notDeleted(notifications.deletedAt),
-        ),
-      )
+      .where(and(eq(notifications.userId, userId), notDeleted(notifications.deletedAt)))
       .orderBy(desc(notifications.createdAt))
       .limit(limit);
 
@@ -226,6 +221,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
           notDeleted(notifications.deletedAt),
         ),
       );
+    await this.invalidateAnalyticsCache();
   }
 
   async markAsUnread(notificationId: string, userId: string): Promise<void> {
@@ -239,6 +235,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
           notDeleted(notifications.deletedAt),
         ),
       );
+    await this.invalidateAnalyticsCache();
   }
 
   async markAllAsRead(userId: string): Promise<number> {
@@ -284,12 +281,9 @@ export class NotificationRepository implements NotificationRepositoryPort {
     const result = (await this.getDb()
       .update(notifications)
       .set({ deletedAt })
-      .where(
-        and(
-          eq(notifications.userId, userId),
-          notDeleted(notifications.deletedAt),
-        ),
-      )) as { rowCount?: unknown };
+      .where(and(eq(notifications.userId, userId), notDeleted(notifications.deletedAt)))) as {
+      rowCount?: unknown;
+    };
     const removed = typeof result.rowCount === 'number' ? result.rowCount : 0;
     if (removed > 0) {
       await this.invalidateAnalyticsCache();
@@ -299,7 +293,6 @@ export class NotificationRepository implements NotificationRepositoryPort {
 
   async delete(notificationId: string, userId: string): Promise<void> {
     await this.softDelete(notificationId, userId);
-    await this.invalidateAnalyticsCache();
   }
 
   async softDelete(notificationId: string, userId: string): Promise<void> {
@@ -316,20 +309,34 @@ export class NotificationRepository implements NotificationRepositoryPort {
     await this.invalidateAnalyticsCache();
   }
 
-  async deleteExpired(): Promise<number> {
+  async deleteExpired(batchSize = 1_000): Promise<number> {
     const now = new Date().toISOString();
-    const result = (await this.db
-      .delete(notifications)
-      .where(
-        sql`${notifications.expiresAt} IS NOT NULL AND ${notifications.expiresAt} < ${now}`,
-      )) as {
-      rowCount?: unknown;
-    };
-    const removed = typeof result.rowCount === 'number' ? result.rowCount : 0;
-    if (removed > 0) {
+    let totalRemoved = 0;
+
+    while (true) {
+      const result = (await this.getDb().execute(sql`
+        WITH expired AS (
+          SELECT notification_id
+          FROM notifications
+          WHERE expires_at IS NOT NULL AND expires_at < ${now}::timestamptz
+          LIMIT ${batchSize}
+        )
+        DELETE FROM notifications n
+        USING expired e
+        WHERE n.notification_id = e.notification_id
+      `)) as { rowCount?: unknown };
+
+      const removed = typeof result.rowCount === 'number' ? result.rowCount : 0;
+      totalRemoved += removed;
+      if (removed < batchSize) {
+        break;
+      }
+    }
+
+    if (totalRemoved > 0) {
       await this.invalidateAnalyticsCache();
     }
-    return removed;
+    return totalRemoved;
   }
 
   async getAnalytics(): Promise<{
@@ -345,7 +352,7 @@ export class NotificationRepository implements NotificationRepositoryPort {
       if (cached) {
         try {
           this.logger?.debug({ event: 'analytics_cache_hit' });
-          return JSON.parse(cached) as ReturnType<typeof this.getAnalyticsUncached>;
+          return JSON.parse(cached) as Awaited<ReturnType<typeof this.getAnalyticsUncached>>;
         } catch {
           this.logger?.warn({ event: 'analytics_cache_parse_failed' });
         }

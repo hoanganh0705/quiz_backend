@@ -167,10 +167,15 @@ const parseOptionalUrl = (env: Record<string, unknown>, key: string, fallback: s
     return fallback;
   }
 
+  let parsedUrl: URL;
   try {
-    new URL(trimmed);
+    parsedUrl = new URL(trimmed);
   } catch {
     throw new Error(`${key} must be a valid URL. Got: ${trimmed}`);
+  }
+
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error(`${key} must use http or https protocol. Got: ${parsedUrl.protocol}`);
   }
 
   return trimmed;
@@ -327,6 +332,12 @@ export const validateEnv = (env: Record<string, unknown>) => {
 
   // Sessions
   const refreshTokenCookieMaxAgeMs = parsePositiveInteger(env, 'REFRESH_TOKEN_COOKIE_MAX_AGE_MS');
+  const sessionTtlSeconds = parsePositiveInteger(env, 'SESSION_TTL_SECONDS', 24 * 60 * 60);
+  const rememberMeSessionTtlSeconds = parsePositiveInteger(
+    env,
+    'REMEMBER_ME_SESSION_TTL_SECONDS',
+    30 * 24 * 60 * 60,
+  );
   const maxActiveSessionsPerUser = parsePositiveInteger(env, 'MAX_ACTIVE_SESSIONS_PER_USER', 5);
   const refreshTokenReuseGraceWindowSeconds = parsePositiveInteger(
     env,
@@ -446,6 +457,14 @@ export const validateEnv = (env: Record<string, unknown>) => {
   }
 
   // Auth security knobs (defaulted; rejected in production when nonsensical)
+  const bcryptRounds = (() => {
+    const val = parsePositiveInteger(env, 'BCRYPT_ROUNDS', 12);
+    const minRounds = nodeEnv === 'test' ? 4 : 10;
+    if (val < minRounds || val > 14) {
+      throw new Error(`BCRYPT_ROUNDS must be an integer between ${minRounds} and 14 (got ${val})`);
+    }
+    return val;
+  })();
   const passwordHistorySize = parsePositiveInteger(env, 'PASSWORD_HISTORY_SIZE', 5);
   const authAuditRetentionDays = parsePositiveInteger(env, 'AUTH_AUDIT_RETENTION_DAYS', 365);
   const authOutboxMaxRetries = parsePositiveInteger(env, 'AUTH_OUTBOX_MAX_RETRIES', 8);
@@ -454,6 +473,7 @@ export const validateEnv = (env: Record<string, unknown>) => {
     'AUTH_OUTBOX_BASE_DELAY_SECONDS',
     30,
   );
+  const outboxRetentionDays = parsePositiveInteger(env, 'OUTBOX_RETENTION_DAYS', 7);
   const authSessionInvalidationChannel = parseStringWithDefault(
     env,
     'AUTH_SESSION_INVALIDATION_CHANNEL',
@@ -514,6 +534,14 @@ export const validateEnv = (env: Record<string, unknown>) => {
     }
     return n;
   })();
+
+  const supportEmail = parseStringWithDefault(env, 'SUPPORT_EMAIL', 'support@quizhub.com');
+  const supportResponseSla = parseStringWithDefault(env, 'SUPPORT_RESPONSE_SLA', 'Under 4 hours');
+  const supportBusinessHours = parseStringWithDefault(
+    env,
+    'SUPPORT_BUSINESS_HOURS',
+    'Monday – Friday, 9am – 6pm EST',
+  );
 
   // Payment Gateway Configuration (Phase 1: PayOS VietQR + dev/test Fake adapter)
   const paymentsEnabled = parseBoolean(env, 'PAYMENTS_ENABLED', false);
@@ -634,6 +662,8 @@ export const validateEnv = (env: Record<string, unknown>) => {
     ACCESS_TOKEN_EXPIRES_IN: accessTokenExpiresIn,
     REFRESH_TOKEN_EXPIRES_IN: refreshTokenExpiresIn,
     REFRESH_TOKEN_COOKIE_MAX_AGE_MS: refreshTokenCookieMaxAgeMs,
+    SESSION_TTL_SECONDS: sessionTtlSeconds,
+    REMEMBER_ME_SESSION_TTL_SECONDS: rememberMeSessionTtlSeconds,
     MAX_ACTIVE_SESSIONS_PER_USER: maxActiveSessionsPerUser,
     REFRESH_TOKEN_REUSE_GRACE_WINDOW_SECONDS: refreshTokenReuseGraceWindowSeconds,
     EMAIL_VERIFICATION_TOKEN_TTL_SECONDS: emailVerificationTokenTtlSeconds,
@@ -669,10 +699,13 @@ export const validateEnv = (env: Record<string, unknown>) => {
     SOFT_DELETE_RETENTION_DAYS: softDeleteRetentionDays,
     ALLOW_PROD_SEED: allowProdSeed,
     ALLOW_PROD_OUTBOX_OPERATIONS: allowProdOutboxOperations,
+    BCRYPT_ROUNDS: bcryptRounds,
     PASSWORD_HISTORY_SIZE: passwordHistorySize,
     AUTH_AUDIT_RETENTION_DAYS: authAuditRetentionDays,
     AUTH_OUTBOX_MAX_RETRIES: authOutboxMaxRetries,
     AUTH_OUTBOX_BASE_DELAY_SECONDS: authOutboxBaseDelaySeconds,
+    OUTBOX_RETENTION_DAYS: outboxRetentionDays,
+    AUTH_THROTTLE_DISABLED: authThrottleDisabled,
     AUTH_SESSION_INVALIDATION_CHANNEL: authSessionInvalidationChannel,
     GOOGLE_CLIENT_ID: googleClientId,
     GOOGLE_HOSTED_DOMAIN: googleHostedDomain,
@@ -695,8 +728,11 @@ export const validateEnv = (env: Record<string, unknown>) => {
     PAYMENT_VERIFY_PULLBACK_THRESHOLD_VND: paymentVerifyPullbackThresholdVnd,
     PAYMENT_EXPIRY_CRON_OVERRIDE: paymentExpiryCronOverride,
     PAYMENT_RECONCILE_CRON_OVERRIDE: paymentReconcileCronOverride,
+    SUPPORT_EMAIL: supportEmail,
+    SUPPORT_RESPONSE_SLA: supportResponseSla,
+    SUPPORT_BUSINESS_HOURS: supportBusinessHours,
   };
 };
 
-export type EmailProvider = (typeof EMAIL_PROVIDERS)[number];
+export type EmailProviderName = (typeof EMAIL_PROVIDERS)[number];
 export type PaymentGatewayAdapter = (typeof PAYMENT_GATEWAY_ADAPTERS)[number];

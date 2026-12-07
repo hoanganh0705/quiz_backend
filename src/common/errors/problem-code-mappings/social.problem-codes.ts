@@ -52,11 +52,6 @@ export const SocialProblemCodeMapping = {
     title: 'NotFound',
     typeUri: 'https://api.quiz.local/problems/social-user-not-blocked',
   },
-  SOCIAL_FOLLOW_NOT_FOUND: {
-    status: HttpStatus.NOT_FOUND,
-    title: 'NotFound',
-    typeUri: 'https://api.quiz.local/problems/social-follow-not-found',
-  },
   SOCIAL_CONSISTENCY_CONFLICT: {
     status: HttpStatus.CONFLICT,
     title: 'Conflict',

@@ -131,7 +131,7 @@ class MockCoinDomainEventBus {
 }
 
 describe('CoinOutboxProcessorService — single-event dispatch', () => {
-  it('emits only coin.transaction_recorded (not coin.balance_changed) for coin.added', async () => {
+  it('emits both coin.balance_changed and coin.transaction_recorded for coin.added', async () => {
     const mockBus = new MockCoinDomainEventBus();
     const processor = new CoinOutboxProcessorService(
       {} as any,
@@ -145,14 +145,14 @@ describe('CoinOutboxProcessorService — single-event dispatch', () => {
     );
 
     const payload = {
-      eventType: 'coin.added',
+      eventType: 'coin.added' as const,
       userId: 'u-1',
-      reason: 'daily_streak',
+      reason: 'STREAK_MILESTONE_REWARD',
       amount: 10,
       newBalance: 100,
       transactionId: 'tx-1',
       balanceAfter: 100,
-      referenceType: 'streak',
+      referenceType: 'streak' as const,
       referenceId: 's-1',
       metadata: {},
       ledgerCreatedAt: '2026-01-01T00:00:00.000Z',
@@ -161,15 +161,15 @@ describe('CoinOutboxProcessorService — single-event dispatch', () => {
 
     await (
       processor as unknown as {
-        dispatchCoinAdded: (p: typeof payload) => Promise<void>;
+        dispatchCoinTransaction: (p: typeof payload) => Promise<void>;
       }
-    ).dispatchCoinAdded(payload);
+    ).dispatchCoinTransaction(payload);
 
-    expect(mockBus.emittedBalanceChanged).toHaveLength(0);
+    expect(mockBus.emittedBalanceChanged).toHaveLength(1);
     expect(mockBus.emittedTransactionRecorded).toHaveLength(1);
   });
 
-  it('emits only coin.transaction_recorded (not coin.balance_changed) for coin.spent', async () => {
+  it('emits both coin.balance_changed and coin.transaction_recorded for coin.spent', async () => {
     const mockBus = new MockCoinDomainEventBus();
     const processor = new CoinOutboxProcessorService(
       {} as any,
@@ -183,28 +183,27 @@ describe('CoinOutboxProcessorService — single-event dispatch', () => {
     );
 
     const payload = {
-      eventType: 'coin.spent',
+      eventType: 'coin.spent' as const,
       userId: 'u-1',
-      reason: 'tournament_entry',
+      reason: 'TIP_SENT',
       amount: -5,
       newBalance: 95,
       transactionId: 'tx-2',
       balanceAfter: 95,
-      referenceType: 'tournament',
+      referenceType: 'tip' as const,
       referenceId: 't-1',
       metadata: {},
       ledgerCreatedAt: '2026-01-01T00:00:00.000Z',
       occurredAt: '2026-01-01T00:00:00.000Z',
-      category: 'tournament',
     };
 
     await (
       processor as unknown as {
-        dispatchCoinSpent: (p: typeof payload) => Promise<void>;
+        dispatchCoinTransaction: (p: typeof payload) => Promise<void>;
       }
-    ).dispatchCoinSpent(payload);
+    ).dispatchCoinTransaction(payload);
 
-    expect(mockBus.emittedBalanceChanged).toHaveLength(0);
+    expect(mockBus.emittedBalanceChanged).toHaveLength(1);
     expect(mockBus.emittedTransactionRecorded).toHaveLength(1);
   });
 });

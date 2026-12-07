@@ -1,26 +1,103 @@
 import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
-  ConflictException,
-  ForbiddenException,
+  Optional,
 } from '@nestjs/common';
-import { and, desc, asc, eq, ilike, or, sql, isNull } from 'drizzle-orm';
+
 import * as bcrypt from 'bcrypt';
+import { and, asc, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 
-import { activeCurrentStreakSql } from '@/common/database/streak.helper';
+import { authSecurityConfig } from '@/core/config';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { users, userProfiles, userProfileSettings } from '@/core/database/schema';
+import { userProfiles, userProfileSettings, users } from '@/core/database/schema';
 
-import type { AdminUserSearchQueryDto } from '../dto/admin-user-search-query.dto';
-import type { AdminUserRowDto } from '../dto/admin-user-row.dto';
+import { AuditLogService } from '@/common/audit/audit-log.service';
+import { activeCurrentStreakSql } from '@/common/database/streak.helper';
+import { USER_ROLES } from '@/common/types/user-role.type';
+import { isPostgresUniqueViolation } from '@/common/utils/db-error.util';
+import { escapeLikePattern } from '@/common/utils/sql.util';
+
+import { SessionService } from '@/modules/auth/domain/session.service';
+
+import type { AuthSecurityConfig } from '@/core/config';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { UserRole } from '@/common/types/user-role.type';
 import type { AdminCreateUserDto } from '../dto/admin-create-user.dto';
-import type { AdminUserRoleResponseDto, AdminUserRoleItemDto } from '../dto/admin-user-role-grant.dto';
+import type {
+  AdminUserRoleItemDto,
+  AdminUserRoleResponseDto,
+} from '../dto/admin-user-role-grant.dto';
+import type { AdminUserRowDto } from '../dto/admin-user-row.dto';
+import type { AdminUserSearchQueryDto } from '../dto/admin-user-search-query.dto';
+
+const DEFAULT_BCRYPT_ROUNDS = 12;
+
+const USER_ROW_SELECT = {
+  userId: users.userId,
+  username: users.username,
+  email: users.email,
+  displayName: userProfiles.displayName,
+  avatarUrl: userProfiles.avatarUrl,
+  role: users.role,
+  isVerified: users.isVerified,
+  currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
+  longestStreak: users.longestStreak,
+  createdAt: users.createdAt,
+  updatedAt: users.updatedAt,
+  deletedAt: users.deletedAt,
+};
+
+type SelectedUserRow = {
+  userId: string;
+  username: string;
+  email: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  role: string;
+  isVerified: boolean;
+  currentStreak: unknown;
+  longestStreak: number | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+};
+
+function isValidUserRole(value: string): value is UserRole {
+  return (USER_ROLES as readonly string[]).includes(value);
+}
+
+function mapUserRow(row: SelectedUserRow): AdminUserRowDto {
+  return {
+    userId: row.userId,
+    username: row.username,
+    email: row.email,
+    displayName: row.displayName ?? null,
+    avatarUrl: row.avatarUrl ?? null,
+    role: row.role as UserRole,
+    isVerified: Boolean(row.isVerified),
+    currentStreak: Number(row.currentStreak ?? 0),
+    longestStreak: Number(row.longestStreak ?? 0),
+    xpTotal: 0,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    deletedAt: row.deletedAt ?? null,
+  };
+}
 
 @Injectable()
 export class AdminUserService {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDB,
+    @Optional() private readonly auditLog?: AuditLogService,
+    @Optional() private readonly sessionService?: SessionService,
+    @Optional()
+    @Inject(authSecurityConfig.KEY)
+    private readonly authSecurity?: AuthSecurityConfig,
+  ) {}
 
   async searchUsers(query: AdminUserSearchQueryDto): Promise<{
     items: AdminUserRowDto[];
@@ -28,21 +105,22 @@ export class AdminUserService {
     limit: number;
     total: number;
   }> {
-    const limit = Math.min(query.limit ?? 20, 100);
+    const limit = Math.min(Math.max(query.limit ?? 20, 1), 100);
     const page = Math.max(query.page ?? 1, 1);
     const offset = (page - 1) * limit;
 
     const conditions = [isNull(users.deletedAt)];
 
     if (query.search && query.search.trim().length > 0) {
-      const pattern = `%${query.search.trim()}%`;
-      conditions.push(
-        or(
-          ilike(users.username, pattern),
-          ilike(users.email, pattern),
-          ilike(userProfiles.displayName, pattern),
-        )!,
+      const pattern = `%${escapeLikePattern(query.search.trim())}%`;
+      const searchCond = or(
+        ilike(users.username, pattern),
+        ilike(users.email, pattern),
+        ilike(userProfiles.displayName, pattern),
       );
+      if (searchCond) {
+        conditions.push(searchCond);
+      }
     }
 
     if (query.role) {
@@ -66,20 +144,7 @@ export class AdminUserService {
 
     const [rows, [{ total }]] = await Promise.all([
       this.db
-        .select({
-          userId: users.userId,
-          username: users.username,
-          email: users.email,
-          displayName: userProfiles.displayName,
-          avatarUrl: userProfiles.avatarUrl,
-          role: users.role,
-          isVerified: users.isVerified,
-          currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
-          longestStreak: users.longestStreak,
-          createdAt: users.createdAt,
-          updatedAt: users.updatedAt,
-          deletedAt: users.deletedAt,
-        })
+        .select(USER_ROW_SELECT)
         .from(users)
         .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
         .where(whereClause)
@@ -93,41 +158,12 @@ export class AdminUserService {
         .where(whereClause),
     ]);
 
-    const items: AdminUserRowDto[] = rows.map((r) => ({
-      userId: r.userId,
-      username: r.username,
-      email: r.email,
-      displayName: r.displayName ?? null,
-      avatarUrl: r.avatarUrl ?? null,
-      role: r.role as 'user' | 'moderator' | 'admin',
-      isVerified: Boolean(r.isVerified),
-      currentStreak: Number(r.currentStreak ?? 0),
-      longestStreak: Number(r.longestStreak ?? 0),
-      xpTotal: 0,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
-      deletedAt: r.deletedAt ?? null,
-    }));
-
-    return { items, page, limit, total: Number(total) };
+    return { items: rows.map(mapUserRow), page, limit, total: Number(total) };
   }
 
   async getUserById(userId: string): Promise<AdminUserRowDto> {
     const [row] = await this.db
-      .select({
-        userId: users.userId,
-        username: users.username,
-        email: users.email,
-        displayName: userProfiles.displayName,
-        avatarUrl: userProfiles.avatarUrl,
-        role: users.role,
-        isVerified: users.isVerified,
-        currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
-        longestStreak: users.longestStreak,
-        createdAt: users.createdAt,
-        updatedAt: users.updatedAt,
-        deletedAt: users.deletedAt,
-      })
+      .select(USER_ROW_SELECT)
       .from(users)
       .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
       .where(and(eq(users.userId, userId), isNull(users.deletedAt)))
@@ -137,24 +173,10 @@ export class AdminUserService {
       throw new NotFoundException(`User with ID ${userId} not found`);
     }
 
-    return {
-      userId: row.userId,
-      username: row.username,
-      email: row.email,
-      displayName: row.displayName ?? null,
-      avatarUrl: row.avatarUrl ?? null,
-      role: row.role as 'user' | 'moderator' | 'admin',
-      isVerified: Boolean(row.isVerified),
-      currentStreak: Number(row.currentStreak ?? 0),
-      longestStreak: Number(row.longestStreak ?? 0),
-      xpTotal: 0,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
-      deletedAt: row.deletedAt ?? null,
-    };
+    return mapUserRow(row);
   }
 
-  async createUser(input: AdminCreateUserDto): Promise<AdminUserRowDto> {
+  async createUser(input: AdminCreateUserDto, actorId?: string): Promise<AdminUserRowDto> {
     const normalizedEmail = input.email.trim().toLowerCase();
     const normalizedUsername = input.username.trim().toLowerCase();
 
@@ -173,43 +195,61 @@ export class AdminUserService {
       throw new ConflictException('A user with that username or email address already exists');
     }
 
-    const passwordHash = await bcrypt.hash(input.password, 12);
+    const rounds = this.authSecurity?.bcryptRounds ?? DEFAULT_BCRYPT_ROUNDS;
+    const passwordHash = await bcrypt.hash(input.password, rounds);
     const nowIso = new Date().toISOString();
-    const role = input.role ?? 'user';
+    const role: UserRole = input.role ?? 'user';
     const isVerified = input.isVerified ?? true;
 
-    const result = await this.db.transaction(async (tx) => {
-      const [created] = await tx
-        .insert(users)
-        .values({
-          username: normalizedUsername,
-          email: normalizedEmail,
-          passwordHash,
-          role,
-          isVerified,
+    let result;
+    try {
+      result = await this.db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(users)
+          .values({
+            username: normalizedUsername,
+            email: normalizedEmail,
+            passwordHash,
+            role,
+            isVerified,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          })
+          .returning();
+
+        if (!created) {
+          throw new Error('Failed to insert user row');
+        }
+
+        await tx.insert(userProfiles).values({
+          userId: created.userId,
+          displayName: input.displayName?.trim() || null,
           createdAt: nowIso,
           updatedAt: nowIso,
-        })
-        .returning();
+        });
 
-      if (!created) {
-        throw new Error('Failed to insert user row');
+        await tx.insert(userProfileSettings).values({
+          userId: created.userId,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+
+        return created;
+      });
+    } catch (error) {
+      if (isPostgresUniqueViolation(error)) {
+        throw new ConflictException('A user with that username or email address already exists');
       }
+      throw error;
+    }
 
-      await tx.insert(userProfiles).values({
-        userId: created.userId,
-        displayName: input.displayName?.trim() || null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-
-      await tx.insert(userProfileSettings).values({
-        userId: created.userId,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      });
-
-      return created;
+    await this.auditLog?.record({
+      eventType: 'admin.user.created',
+      domain: 'user',
+      action: 'admin_create_user',
+      actorId,
+      subjectUserId: result.userId,
+      metadata: { role, isVerified },
     });
 
     return {
@@ -218,7 +258,7 @@ export class AdminUserService {
       email: result.email,
       displayName: input.displayName?.trim() || null,
       avatarUrl: null,
-      role: result.role as 'user' | 'moderator' | 'admin',
+      role: result.role as UserRole,
       isVerified: Boolean(result.isVerified),
       currentStreak: 0,
       longestStreak: 0,
@@ -232,7 +272,7 @@ export class AdminUserService {
   async updateUserRole(
     actorId: string,
     targetUserId: string,
-    newRole: 'user' | 'moderator' | 'admin',
+    newRole: UserRole,
   ): Promise<AdminUserRowDto> {
     if (actorId === targetUserId && newRole !== 'admin') {
       throw new ForbiddenException('Cannot revoke admin role from your own account');
@@ -248,6 +288,19 @@ export class AdminUserService {
         updatedAt: nowIso,
       })
       .where(and(eq(users.userId, targetUserId), isNull(users.deletedAt)));
+
+    if (user.role !== newRole) {
+      await this.sessionService?.revokeAllActiveSessions(targetUserId);
+    }
+
+    await this.auditLog?.record({
+      eventType: 'admin.user.role_updated',
+      domain: 'user',
+      action: 'admin_update_user_role',
+      actorId,
+      subjectUserId: targetUserId,
+      metadata: { previousRole: user.role, newRole },
+    });
 
     return {
       ...user,
@@ -275,6 +328,16 @@ export class AdminUserService {
       })
       .where(and(eq(users.userId, targetUserId), isNull(users.deletedAt)));
 
+    await this.sessionService?.revokeAllActiveSessions(targetUserId);
+
+    await this.auditLog?.record({
+      eventType: 'admin.user.deleted',
+      domain: 'user',
+      action: 'admin_delete_user',
+      actorId,
+      subjectUserId: targetUserId,
+    });
+
     return { success: true, userId: targetUserId };
   }
 
@@ -298,28 +361,44 @@ export class AdminUserService {
     targetUserId: string,
     roleInput: string,
   ): Promise<AdminUserRoleResponseDto> {
-    void actorId;
-    const lower = roleInput.toLowerCase();
-    const targetRole: 'user' | 'moderator' | 'admin' =
-      lower.includes('admin') || lower === 'admin'
-        ? 'admin'
-        : lower.includes('mod') || lower === 'moderator'
-          ? 'moderator'
-          : 'moderator';
+    const normalized = roleInput.trim().toLowerCase();
+    if (!isValidUserRole(normalized)) {
+      throw new BadRequestException(
+        `Invalid role "${roleInput}". Allowed roles: ${USER_ROLES.join(', ')}`,
+      );
+    }
 
+    if (actorId === targetUserId && normalized !== 'admin') {
+      throw new ForbiddenException('Cannot demote your own account');
+    }
+
+    const user = await this.getUserById(targetUserId);
     const nowIso = new Date().toISOString();
 
     await this.db
       .update(users)
       .set({
-        role: targetRole,
+        role: normalized,
         updatedAt: nowIso,
       })
       .where(and(eq(users.userId, targetUserId), isNull(users.deletedAt)));
 
+    if (user.role !== normalized) {
+      await this.sessionService?.revokeAllActiveSessions(targetUserId);
+    }
+
+    await this.auditLog?.record({
+      eventType: 'admin.user.role_granted',
+      domain: 'user',
+      action: 'admin_grant_user_role',
+      actorId,
+      subjectUserId: targetUserId,
+      metadata: { previousRole: user.role, newRole: normalized },
+    });
+
     return {
       userId: targetUserId,
-      role: roleInput,
+      role: normalized,
       grantedAt: nowIso,
     };
   }
@@ -333,7 +412,18 @@ export class AdminUserService {
       throw new ForbiddenException('Cannot revoke a role from your own account');
     }
 
-    await this.getUserById(targetUserId);
+    const normalized = roleInput.trim().toLowerCase();
+    if (!isValidUserRole(normalized) || normalized === 'user') {
+      throw new BadRequestException(
+        `Invalid revocable role "${roleInput}". Allowed revocable roles: moderator, admin`,
+      );
+    }
+
+    const user = await this.getUserById(targetUserId);
+    if (user.role !== normalized) {
+      throw new NotFoundException(`User ${targetUserId} does not hold role "${normalized}"`);
+    }
+
     const nowIso = new Date().toISOString();
 
     await this.db
@@ -344,9 +434,20 @@ export class AdminUserService {
       })
       .where(and(eq(users.userId, targetUserId), isNull(users.deletedAt)));
 
+    await this.sessionService?.revokeAllActiveSessions(targetUserId);
+
+    await this.auditLog?.record({
+      eventType: 'admin.user.role_revoked',
+      domain: 'user',
+      action: 'admin_revoke_user_role',
+      actorId,
+      subjectUserId: targetUserId,
+      metadata: { revokedRole: normalized, newRole: 'user' },
+    });
+
     return {
       userId: targetUserId,
-      role: roleInput,
+      role: normalized,
       grantedAt: nowIso,
     };
   }

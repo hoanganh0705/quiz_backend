@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { OAuthDomainEventPublisherPort } from './oauth-domain-event-publisher.port';
+
 import type {
   OAuthAccountCreatedDomainEvent,
   OAuthAccountLinkedDomainEvent,
@@ -9,7 +9,7 @@ import type {
 } from './oauth-domain.events';
 
 @Injectable()
-export class OAuthDomainEventPublisher implements OAuthDomainEventPublisherPort {
+export class OAuthDomainEventPublisher {
   constructor(
     @InjectPinoLogger(OAuthDomainEventPublisher.name) private readonly logger: PinoLogger,
   ) {}

@@ -5,17 +5,11 @@ import {
   AttemptAnswerResponseDto,
   AttemptAnswerItemDto,
   AttemptAnswersResponseDto,
-  AttemptAnalyticsResponseDto,
   UserAttemptStatsResponseDto,
   AttemptReviewResponseDto,
   AttemptReviewQuestionDto,
 } from '../dto/response';
-import type {
-  AttemptDetailRow,
-  AttemptAnswerRow,
-  AttemptAnalyticsRow,
-  UserAttemptStatsRow,
-} from '../domain/ports';
+import type { AttemptDetailRow, AttemptAnswerRow, UserAttemptStatsRow } from '../domain/ports';
 import type { AttemptListRow } from '../domain/ports';
 import { AttemptStatusEnum, AttemptContextTypeEnum } from '../types/attempt.types';
 
@@ -282,52 +276,6 @@ export class AttemptResponseMapper {
     }
 
     return Array.from(byId.values());
-  }
-
-  /**
-   * Maps an AttemptAnalyticsRow to AttemptAnalyticsResponseDto.
-   *
-   * Derived fields computed here:
-   *  - accuracy         = (correctCount / totalQuestions) * 100
-   *  - incorrectAnswers = answeredQuestions − correctCount
-   *  - unansweredQuestions = totalQuestions − answeredQuestions
-   *  - timeSpentSeconds = timeTakenMs / 1000
-   */
-  toAttemptAnalyticsResponse(
-    row: AttemptAnalyticsRow,
-    answeredCount: number,
-  ): AttemptAnalyticsResponseDto {
-    const correctAnswers = row.correctCount;
-    const total = row.totalQuestions;
-    const answered = answeredCount;
-
-    // accuracy = correct / total * 100 (percentage of all questions answered correctly)
-    const accuracy =
-      correctAnswers !== null && total > 0
-        ? Number(((correctAnswers / total) * 100).toFixed(2))
-        : null;
-
-    // incorrectAnswers = questions answered minus correct answers
-    const incorrectAnswers =
-      correctAnswers !== null ? Math.max(0, answered - correctAnswers) : null;
-
-    // unansweredQuestions = total questions minus questions answered
-    const unansweredQuestions = Math.max(0, total - answered);
-
-    const timeSpentSeconds =
-      row.timeTakenMs !== null ? Number((row.timeTakenMs / 1000).toFixed(2)) : null;
-
-    return {
-      attemptId: row.attemptId,
-      score: row.scorePercent !== null ? Number(parseFloat(row.scorePercent).toFixed(2)) : null,
-      accuracy,
-      correctAnswers,
-      incorrectAnswers,
-      unansweredQuestions,
-      timeSpentSeconds,
-      percentileRank: row.percentileRank,
-      completedAt: row.finishedAt,
-    };
   }
 
   /**

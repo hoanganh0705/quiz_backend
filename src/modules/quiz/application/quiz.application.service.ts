@@ -1,48 +1,56 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { StorageImageLifecycleService } from '@/core/storage';
+
+import { hasPermission, Permission } from '@/common/authorization/permissions';
+import { isUuid } from '@/common/pipes/parse-uuid-or-slug.pipe';
+
+import { USER_DOMAIN_SERVICE } from '@/modules/user/domain/user.service';
+
 import { QuizAnalyticsService } from '../domain/analytics';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { QuizQueryService } from '../domain/quiz/quiz-query.service';
+import { QUIZ_REPOSITORY_PORT } from '../domain/ports/quiz-repository.port';
 import { QuizCommandService } from '../domain/quiz/quiz-command.service';
+import { QuizQueryService } from '../domain/quiz/quiz-query.service';
+import { CreateQuizDto } from '../dto/request/create-quiz.dto';
+import { FeaturedQuizzesQueryDto } from '../dto/request/featured-quizzes-query.dto';
+import { ListQuizzesQueryDto } from '../dto/request/list-quizzes-query.dto';
+import { QuizStatsHistoryQueryDto } from '../dto/request/quiz-stats-history-query.dto';
+import { RecommendedQuizzesQueryDto } from '../dto/request/recommended-quizzes-query.dto';
+import { UpdateQuizDto } from '../dto/request/update-quiz.dto';
 import {
-  QuizResponseMapper,
   QuizQuestionPlayerResponseMapper,
+  QuizResponseMapper,
   QuizStatsResponseMapper,
-  type QuizProjectionContext,
 } from '../mappers';
 import { CreatorQuizAnalyticsResponseMapper } from '../mappers/creator-quiz-analytics-response.mapper';
 import { QuizCursorMapper } from '../mappers/quiz-cursor.mapper';
-import { CreateQuizDto } from '../dto/request/create-quiz.dto';
-import { UpdateQuizDto } from '../dto/request/update-quiz.dto';
-import { FeaturedQuizzesQueryDto } from '../dto/request/featured-quizzes-query.dto';
-import { RecommendedQuizzesQueryDto } from '../dto/request/recommended-quizzes-query.dto';
-import { ListQuizzesQueryDto } from '../dto/request/list-quizzes-query.dto';
-import { QuizStatsHistoryQueryDto } from '../dto/request/quiz-stats-history-query.dto';
-import type { QuizResponseDto } from '../dto/response/quiz-response.dto';
-import type { QuizListResponseDto } from '../dto/response/quiz-list-response.dto';
-import type { QuizStatsResponseDto } from '../dto/response/quiz-stats-response.dto';
-import type { QuizPreviewResponseDto } from '../dto/response/quiz-preview-response.dto';
-import type { QuizStatsHistoryResponseDto } from '../dto/response/quiz-stats-history-response.dto';
-import type { QuizAggregateResponseDto } from '../dto/response/quiz-aggregate-response.dto';
+
+import { QuizAssetOwnershipGuard } from './quiz-asset-ownership.guard';
+import { QuizCacheService } from './quiz-cache.service';
+import { QuizStatsHistoryService } from './quiz-stats-history.service';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { UserDomainService } from '@/modules/user/domain/user.service';
 import type { QuizListingPort } from '../domain/analytics/ports/quiz-listing.port';
+import type { QuizRepositoryPort } from '../domain/ports/quiz-repository.port';
+import type { CreateQuizCommand, RelatedQuizzesQuery, UpdateQuizCommand } from '../domain/types';
+import type { DeleteQuizResponseDto } from '../dto/response/delete-quiz-response.dto';
+import type { QuizAggregateResponseDto } from '../dto/response/quiz-aggregate-response.dto';
 import type {
   CreatorQuizAnalyticsDto,
   PopularQuizItemDto,
   TrendingQuizItemDto,
 } from '../dto/response/quiz-analytics.dto';
+import type { QuizListResponseDto } from '../dto/response/quiz-list-response.dto';
+import type { QuizPreviewResponseDto } from '../dto/response/quiz-preview-response.dto';
+import type { QuizResponseDto } from '../dto/response/quiz-response.dto';
+import type { QuizStatsHistoryResponseDto } from '../dto/response/quiz-stats-history-response.dto';
+import type { QuizStatsResponseDto } from '../dto/response/quiz-stats-response.dto';
 import type { RelatedQuizzesResponseDto } from '../dto/response/related-quizzes-response.dto';
-import type { DeleteQuizResponseDto } from '../dto/response/delete-quiz-response.dto';
-import type { CreateQuizCommand, RelatedQuizzesQuery, UpdateQuizCommand } from '../domain/types';
+import type { QuizProjectionContext } from '../mappers';
 import type { QuizDifficulty } from '../types/quiz.types';
-import { USER_DOMAIN_SERVICE, type UserDomainService } from '@/modules/user/domain/user.service';
-import {
-  QUIZ_REPOSITORY_PORT,
-  type QuizRepositoryPort,
-} from '../domain/ports/quiz-repository.port';
-import { StorageImageLifecycleService } from '@/core/storage';
-import { QuizCacheService } from './quiz-cache.service';
-import { QuizStatsHistoryService } from './quiz-stats-history.service';
-import { QuizAssetOwnershipGuard } from './quiz-asset-ownership.guard';
 
 @Injectable()
 export class QuizApplicationService implements QuizListingPort {
@@ -113,7 +121,7 @@ export class QuizApplicationService implements QuizListingPort {
     const command: CreateQuizCommand = {
       creatorId: user.sub,
       title: dto.title,
-      slug: dto.slug as string,
+      slug: dto.slug,
       description: dto.description ?? null,
       requirements: dto.requirements ?? null,
       imageUrl: dto.imageUrl ?? null,
@@ -138,9 +146,11 @@ export class QuizApplicationService implements QuizListingPort {
         difficulty: dto.difficulty,
         categoryId: dto.categoryId,
         tagIds: dto.tagIds,
+        creatorId: dto.creatorId,
         q: dto.q,
         sort: dto.sort,
         isHidden: dto.isHidden,
+        featured: dto.featured,
         minRating: dto.minRating,
       },
       cursor,
@@ -155,9 +165,11 @@ export class QuizApplicationService implements QuizListingPort {
           difficulty: dto.difficulty as QuizDifficulty,
           categoryId: dto.categoryId,
           tagIds: dto.tagIds,
+          creatorId: dto.creatorId,
           q: dto.q,
           sort: dto.sort,
           isHidden: dto.isHidden,
+          featured: dto.featured,
           minRating: dto.minRating,
         },
       }),
@@ -182,7 +194,7 @@ export class QuizApplicationService implements QuizListingPort {
       return {
         items: items.map((item) => this.quizMapper.toListItem(item, context)),
       };
-    });
+    }, limit);
   }
 
   async getRecommendedQuizzes(
@@ -300,18 +312,19 @@ export class QuizApplicationService implements QuizListingPort {
 
   async getQuizAggregate(quizIdOrSlug: string): Promise<QuizAggregateResponseDto> {
     const isUuidValue = isUuid(quizIdOrSlug);
-    const quizId = isUuidValue ? quizIdOrSlug : undefined;
-    const slug = isUuidValue ? undefined : quizIdOrSlug;
+    const resolvedQuizId = isUuidValue
+      ? quizIdOrSlug
+      : (await this.quizQueryService.getQuizBySlug(quizIdOrSlug)).row.quizId;
 
     return this.quizCache.getOrSetAggregate(
-      quizId ?? slug ?? '',
+      resolvedQuizId,
       this.computeAggregateVersionHash(),
       async () => {
         const [quiz, stats, statsHistory, preview] = await Promise.all([
-          slug ? this.getQuizBySlug(slug) : this.getQuizById(quizId as string),
-          this.getQuizStats(quizId, quizIdOrSlug),
-          this.getQuizStatsHistory(quizId, quizIdOrSlug, {}),
-          this.getQuizPreview(quizIdOrSlug),
+          this.getQuizById(resolvedQuizId),
+          this.getQuizStats(resolvedQuizId, resolvedQuizId),
+          this.getQuizStatsHistory(resolvedQuizId, resolvedQuizId, {}),
+          this.getQuizPreview(resolvedQuizId),
         ]);
 
         return {
@@ -484,7 +497,7 @@ export class QuizApplicationService implements QuizListingPort {
         totalAttempts: q.totalAttempts,
         recentAttempts: q.recentAttempts,
       }));
-    });
+    }, limit);
   }
 
   async getPopularQuizzes(limit: number, categoryId?: string): Promise<PopularQuizItemDto[]> {
@@ -520,7 +533,7 @@ export class QuizApplicationService implements QuizListingPort {
         averageRating: q.averageRating,
         bookmarkCount: q.bookmarkCount,
       }));
-    });
+    }, limit);
   }
 
   async getMyQuizAnalytics(userId: string): Promise<CreatorQuizAnalyticsDto> {
@@ -530,11 +543,20 @@ export class QuizApplicationService implements QuizListingPort {
   }
 
   async updateQuiz(quizId: string, user: JwtPayload, dto: UpdateQuizDto): Promise<QuizResponseDto> {
-    await this.assetOwnership.assertCallerOwnsQuizImage(dto.imagePublicId, user);
-
     // Snapshot the previous cover publicId BEFORE persisting the update so
-    // the lifecycle service can delete the replaced object from storage.
+    // the lifecycle service can delete the replaced object from storage and
+    // admins re-submitting an unchanged cover are not blocked by asset ownership.
     const previousCoverPublicId = await this.quizRepository.findQuizCoverPublicIdById(quizId);
+
+    const isUnchangedCover =
+      dto.imagePublicId !== undefined &&
+      dto.imagePublicId !== null &&
+      dto.imagePublicId === previousCoverPublicId;
+    const canEditAny = hasPermission(user.role, Permission.QUIZ_EDIT_ANY);
+
+    if (!isUnchangedCover && !canEditAny) {
+      await this.assetOwnership.assertCallerOwnsQuizImage(dto.imagePublicId, user);
+    }
 
     const command: UpdateQuizCommand = {
       title: dto.title,
@@ -577,6 +599,7 @@ export class QuizApplicationService implements QuizListingPort {
     const { row, tags } = await this.quizCommandService.adminUpdatePrivilegedFields(
       input.quizIdOrSlug,
       command,
+      input.actor,
     );
     const context = await this.buildProjectionContext([row]);
     return this.quizMapper.toQuizResponse(row, undefined, tags, context);
@@ -630,7 +653,3 @@ export class QuizApplicationService implements QuizListingPort {
 }
 
 const PREVIEW_QUESTION_COUNT = 2;
-
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
-}

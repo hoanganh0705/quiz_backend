@@ -1,21 +1,23 @@
-import { Inject, Injectable, OnModuleInit, OnModuleDestroy, forwardRef } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { getCorrelationId, createCorrelationId } from '@/common/interceptors/correlation-id';
+
+import { createCorrelationId, getCorrelationId } from '@/common/interceptors/correlation-id';
+
+import { ACHIEVEMENT_NOTIFICATION_PORT } from '@/modules/notification/domain/ports';
+
 import {
   ACHIEVEMENT_DOMAIN_EVENT_BUS,
   AchievementDomainEventBus,
 } from '../../domain/events/achievement-domain.event-bus';
+
+import type { AchievementNotificationPort } from '@/modules/notification/domain/ports';
 import type {
-  AchievementDomainEvent as PublishedAchievementDomainEvent,
   AchievementAwardedEvent as PublishedAchievementAwardedEvent,
-  BadgeEarnedEvent as PublishedBadgeEarnedEvent,
+  AchievementDomainEvent as PublishedAchievementDomainEvent,
   BadgeRevokedEvent as PublishedBadgeRevokedEvent,
   StreakMilestoneEvent as PublishedStreakMilestoneEvent,
 } from '../../domain/events/achievement.events';
-import {
-  ACHIEVEMENT_NOTIFICATION_PORT,
-  type AchievementNotificationPort,
-} from '@/modules/notification/domain/ports';
 
 @Injectable()
 export class AchievementNotificationListener implements OnModuleInit, OnModuleDestroy {
@@ -56,9 +58,6 @@ export class AchievementNotificationListener implements OnModuleInit, OnModuleDe
         case 'achievement.awarded':
           await this.handleAchievementAwarded(event);
           break;
-        case 'badge.earned':
-          await this.handleBadgeEarned(event);
-          break;
         case 'badge.revoked':
           await this.handleBadgeRevoked(event);
           break;
@@ -95,32 +94,6 @@ export class AchievementNotificationListener implements OnModuleInit, OnModuleDe
     } catch (error) {
       this.logger.error({
         event: 'achievement_notification_failed',
-        correlationId,
-        userId: event.userId,
-        badgeType: event.badgeType,
-        error: error instanceof Error ? error.message : 'Unknown error',
-      });
-    }
-  }
-
-  private async handleBadgeEarned(event: PublishedBadgeEarnedEvent): Promise<void> {
-    const correlationId = getCorrelationId() ?? createCorrelationId();
-    try {
-      await this.achievementNotifications.notifyBadgeUnlocked({
-        userId: event.userId,
-        badgeType: event.badgeType,
-        badgeName: event.badgeType,
-        category: event.badgeType,
-      });
-      this.logger.info({
-        event: 'badge_unlock_notification_sent',
-        correlationId,
-        userId: event.userId,
-        badgeType: event.badgeType,
-      });
-    } catch (error) {
-      this.logger.error({
-        event: 'badge_unlock_notification_failed',
         correlationId,
         userId: event.userId,
         badgeType: event.badgeType,

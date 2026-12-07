@@ -27,7 +27,7 @@ export class PlatformReportItemDto {
   quizTitle!: string;
 
   @ApiProperty({
-    description: 'Username of the person who reported the review',
+    description: 'Username of the review author',
     example: 'bob_builder',
   })
   reviewerUsername!: string;

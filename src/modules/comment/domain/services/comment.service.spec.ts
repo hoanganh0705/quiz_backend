@@ -175,7 +175,6 @@ function makeRepoMock(): RepoMock {
 function makeModerationAuditSpy(): jest.Mocked<ModerationAuditPort> {
   return {
     logInsideTx: jest.fn(),
-    log: jest.fn(),
   };
 }
 

@@ -402,4 +402,27 @@ describe('PaymentSettlementService', () => {
     expect(result.outcome).toBe('fulfilled');
     expect(fulfillInTx).toHaveBeenCalledTimes(1);
   });
+
+  it('rejects webhooks when route :provider does not match active gateway provider', async () => {
+    const order = makeOrder();
+    const attempt = makeAttempt();
+    const repo = buildRepoMock(order, attempt);
+    const gateway = {
+      provider: 'payos',
+      verifyAndParseWebhook: jest.fn(),
+    } as unknown as PaymentGatewayPort;
+
+    const service = new PaymentSettlementService(
+      repo as unknown as PaymentRepositoryPort,
+      gateway,
+      { getHandler: jest.fn() } as unknown as PaymentFulfillmentRegistry,
+      makeConfig(),
+      makeLogger(),
+    );
+
+    await expect(service.handleWebhook('stripe', { headers: {}, body: {} })).rejects.toThrow(
+      PaymentSignatureInvalidError,
+    );
+    expect(gateway.verifyAndParseWebhook).not.toHaveBeenCalled();
+  });
 });

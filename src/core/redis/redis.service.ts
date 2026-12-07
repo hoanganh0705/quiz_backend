@@ -55,9 +55,11 @@ import { RedisTracingWrapper } from '@/core/observability/redis-tracing.wrapper'
  * | Prefix | Module | Purpose |
  * |--------|--------|---------|
  * | `achievement:cache:` | `modules/achievement` | Badge + rule caches (60s TTL). |
+ * | `analytics:cron:` | `modules/quiz` | Distributed advisory locks for scheduled analytics & reconciliation jobs. |
  * | `auth:rate_limit:` | `modules/auth` | Security service rate-limit counters (`incrementWindowCounter`). |
  * | `auth:refresh_reuse:` | `modules/auth` | Refresh-token reuse detector (JTIs). |
  * | `bookmark:collection:` | `modules/bookmark` | Collection analytics (30 min TTL). |
+ * | `category:ranking:` | `modules/category` | Popular / trending category rankings + version key. |
  * | `lb:` | `modules/ranking` | Short prefix used by `LeaderboardService` for leaderboard zset entries. |
  * | `pos:` | `modules/ranking` | Short prefix used by `LeaderboardService.getUserPosition` cache. |
  * | `total:` | `modules/ranking` | Short prefix for the total-active-users counter. |
@@ -65,10 +67,10 @@ import { RedisTracingWrapper } from '@/core/observability/redis-tracing.wrapper'
  * | `session:invalidate:` | `modules/auth` | Session-invalidation replay list. |
  * | `tag:ranking:` | `modules/tag` | Popular / trending tag rankings + version key. |
  * | `throttler:` | `core/throttler` | Fleet-wide rate-limit counter for NestJS ThrottlerModule. |
- * | `user:profile:` | `modules/user` | Profile-bundle cache (10s TTL). |
+ * | `user:profile-bundle:v1:` | `modules/user` | Profile-bundle cache (5m TTL, event-invalidated). |
  * | `quiz:` | `modules/quiz` | Quiz detail + collection caches; invalidated by events. |
- * | `tournament:` | `modules/tournament` | BullMQ queue via `keyPrefix` aware connection. |
- * | `email:` | `modules/email` | BullMQ queue via `keyPrefix` aware connection. |
+ * | `<prefix>:bull:tournament:*` | `modules/tournament` | BullMQ queue via native BullMQ `prefix` option. |
+ * | `<prefix>:bull:email:*` | `modules/email` | BullMQ queue via native BullMQ `prefix` option. |
  *
  * Lock keys suffix `:lock` on the corresponding namespace and use the same
  * advisory-lock Lua script (`acquireAdvisoryLock`).

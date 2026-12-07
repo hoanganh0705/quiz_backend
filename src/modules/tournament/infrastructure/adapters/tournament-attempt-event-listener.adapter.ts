@@ -17,18 +17,20 @@
  */
 
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { and, eq, isNotNull } from 'drizzle-orm';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { tournamentRoundParticipants } from '@/core/database/schema';
+import { tournamentRoundParticipants, tournamentRounds, tournaments } from '@/core/database/schema';
+
 import { ATTEMPT_DOMAIN_EVENT_BUS } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
+import { TOURNAMENT_REPOSITORY_PORT } from '@/modules/tournament/domain/ports/tournament-repository.port';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 import type { AttemptDomainEventBusPort } from '@/modules/attempt/domain/events/attempt-domain-event-bus.port';
 import type { AttemptCompletedEvent } from '@/modules/attempt/domain/events/attempt-domain.events';
-import {
-  TOURNAMENT_REPOSITORY_PORT,
-  type TournamentRepositoryPort,
-} from '@/modules/tournament/domain/ports/tournament-repository.port';
+import type { TournamentRepositoryPort } from '@/modules/tournament/domain/ports/tournament-repository.port';
 
 @Injectable()
 export class TournamentAttemptEventListenerAdapter implements OnModuleInit, OnModuleDestroy {
@@ -81,8 +83,14 @@ export class TournamentAttemptEventListenerAdapter implements OnModuleInit, OnMo
           roundParticipantId: tournamentRoundParticipants.roundParticipantId,
           participantId: tournamentRoundParticipants.participantId,
           roundId: tournamentRoundParticipants.roundId,
+          tournamentStatus: tournaments.status,
         })
         .from(tournamentRoundParticipants)
+        .innerJoin(
+          tournamentRounds,
+          eq(tournamentRounds.roundId, tournamentRoundParticipants.roundId),
+        )
+        .innerJoin(tournaments, eq(tournaments.tournamentId, tournamentRounds.tournamentId))
         .where(
           and(
             eq(tournamentRoundParticipants.attemptId, event.attemptId),
@@ -92,24 +100,32 @@ export class TournamentAttemptEventListenerAdapter implements OnModuleInit, OnMo
         .limit(1);
 
       if (!roundParticipant) {
-        // This is the common case: most attempts are not tournament
-        // attempts, so we short-circuit silently.
         return;
       }
 
-      // Derive a tournament-friendly score from the attempt's score percent.
-      // The audit's recommendation is to keep the totals as a projection of
-      // round_score / round_time_ms; we treat scorePercent (0–100) as the
-      // canonical "score for this round" and the elapsed time as the round
-      // time. Round to int because `round_score` is `integer`.
-      const roundScore = Math.round(Number(event.scorePercent));
+      if (
+        roundParticipant.tournamentStatus === 'finished' ||
+        roundParticipant.tournamentStatus === 'cancelled'
+      ) {
+        this.logger.warn({
+          event: 'tournament_round_participant_score_skipped_terminal',
+          attemptId: event.attemptId,
+          tournamentStatus: roundParticipant.tournamentStatus,
+        });
+        return;
+      }
+
+      const rawScore = Number(event.scorePercent);
+      const roundScore = Number.isFinite(rawScore) ? Math.max(0, Math.round(rawScore)) : 0;
+      const rawTime = Number(event.timeTakenMs);
+      const roundTimeMs = Number.isFinite(rawTime) ? Math.max(0, Math.round(rawTime)) : 0;
 
       await this.db.transaction(async (tx) => {
         await tx
           .update(tournamentRoundParticipants)
           .set({
             roundScore,
-            roundTimeMs: event.timeTakenMs,
+            roundTimeMs,
             updatedAt: event.nowIso,
           })
           .where(

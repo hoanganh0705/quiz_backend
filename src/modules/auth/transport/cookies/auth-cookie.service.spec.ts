@@ -1,4 +1,5 @@
 import { AuthCookieService } from './auth-cookie.service';
+
 import type { Response } from 'express';
 import type { SessionConfig } from '../../config/session.config';
 
@@ -11,6 +12,7 @@ describe('AuthCookieService', () => {
   const mockSessionConfig = {
     environment: { isProduction: true },
     refreshTokenCookieMaxAgeMs: 604800000,
+    rememberMeTtlMs: 30 * 24 * 60 * 60 * 1000,
   } as unknown as SessionConfig;
 
   beforeEach(() => {
@@ -24,7 +26,7 @@ describe('AuthCookieService', () => {
   });
 
   describe('setRefreshTokenCookie', () => {
-    it('sets a persistent cookie with 30-day maxAge when rememberMe is true', () => {
+    it('sets a persistent cookie with configured rememberMeTtlMs when rememberMe is true', () => {
       service.setRefreshTokenCookie(mockResponse as Response, 'test-refresh-token', true);
 
       expect(cookieSpy).toHaveBeenCalledWith('refreshToken', 'test-refresh-token', {
@@ -49,7 +51,7 @@ describe('AuthCookieService', () => {
   });
 
   describe('clearRefreshTokenCookie', () => {
-    it('clears the cookie with maxAge: 0', () => {
+    it('clears the cookie with matching flags (without deprecated Express 5 maxAge)', () => {
       service.clearRefreshTokenCookie(mockResponse as Response);
 
       expect(clearCookieSpy).toHaveBeenCalledWith('refreshToken', {
@@ -57,7 +59,6 @@ describe('AuthCookieService', () => {
         secure: true,
         sameSite: 'lax',
         path: '/',
-        maxAge: 0,
       });
     });
   });

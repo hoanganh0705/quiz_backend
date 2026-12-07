@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { NotificationChannelService } from '../../infrastructure/adapters/notification-channel.service';
+import {
+  NOTIFICATION_CHANNEL_SERVICE,
+  type NotificationSenderPort,
+} from '../ports/notification-ports';
 
 export interface InstancePlayerJoinedParams {
   hostUserId: string;
@@ -51,7 +54,8 @@ export interface InstanceNotificationPort {
 @Injectable()
 export class InstanceNotificationService implements InstanceNotificationPort {
   constructor(
-    private readonly channelService: NotificationChannelService,
+    @Inject(NOTIFICATION_CHANNEL_SERVICE)
+    private readonly channelService: NotificationSenderPort,
     @InjectPinoLogger(InstanceNotificationService.name)
     private readonly logger: PinoLogger,
   ) {}

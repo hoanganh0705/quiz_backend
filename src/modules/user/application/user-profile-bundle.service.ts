@@ -12,7 +12,7 @@ import {
 } from '@/modules/coins/domain/ports/coin-repository.port';
 import { COIN_ECONOMY_LIMITS } from '@/modules/coins/coin.constants';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
-import { stampedeProtectedGetOrSet } from '@/modules/quiz/application/quiz-cache.utils';
+import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import {
   USER_DOMAIN_EVENT_BUS,
@@ -94,8 +94,7 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
     const todayMidnight = new Date();
     todayMidnight.setUTCHours(0, 0, 0, 0);
 
-    const [summary, analytics, recentActivity, wallet, earnedToday] = await Promise.all([
-      this.userSummaryService.getSummary(userId, userId, acceptLanguage),
+    const [analytics, recentActivity, wallet, earnedToday] = await Promise.all([
       this.userSummaryService.getAnalytics(userId, userId),
       this.userSummaryService.getRecentActivity(
         userId,
@@ -105,6 +104,12 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
       this.coinRepository.getWallet(userId),
       this.coinRepository.getDailyEarnCapSum(userId, todayMidnight),
     ]);
+
+    const summary = await this.userSummaryService.getSummary(userId, userId, acceptLanguage, {
+      showStatistics: true,
+      preloadedAnalytics: analytics,
+      preloadedWallet: wallet,
+    });
 
     const xpHistory: TimeSeriesDto = {
       bucket: 'day',
@@ -133,39 +138,53 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
 
   async getBundleForUser(
     targetUserId: string,
-    requesterId: string,
+    requesterId: string | null,
     acceptLanguage?: string,
   ): Promise<UserProfileBundleResponseDto> {
+    const isOwner = requesterId !== null && requesterId === targetUserId;
+
+    let showStats = true;
+    let showActivity = true;
+
+    if (!isOwner) {
+      await this.userSummaryService.assertProfileVisible(targetUserId, requesterId);
+      const flags = await this.userSummaryService.getPrivacyFlags(targetUserId);
+      showStats = flags?.showStatistics ?? true;
+      showActivity = flags?.showActivity ?? true;
+    }
+
+    const [analytics, recentActivity] = await Promise.all([
+      showStats
+        ? this.userSummaryService.getAnalytics(targetUserId, requesterId)
+        : Promise.resolve<UserAnalyticsResponseDto>({
+            userId: targetUserId,
+            summary: {
+              totalAttempts: 0,
+              completedQuizzes: 0,
+              averageScore: 0,
+            },
+            favoriteCategory: null,
+            favoriteTag: null,
+            lastUpdated: new Date().toISOString(),
+          }),
+      showActivity
+        ? this.userSummaryService.getRecentActivity(
+            targetUserId,
+            requesterId,
+            UserProfileBundleService.RECENT_ACTIVITY_LIMIT,
+          )
+        : Promise.resolve<UserActivityItemDto[]>([]),
+    ]);
+
     const summary = await this.userSummaryService.getSummary(
       targetUserId,
       requesterId,
       acceptLanguage,
+      {
+        showStatistics: showStats,
+        preloadedAnalytics: showStats ? analytics : null,
+      },
     );
-
-    const showStats = true;
-    const showActivity = true;
-
-    const analytics: UserAnalyticsResponseDto = showStats
-      ? await this.userSummaryService.getAnalytics(targetUserId, requesterId)
-      : {
-          userId: targetUserId,
-          summary: {
-            totalAttempts: 0,
-            completedQuizzes: 0,
-            averageScore: 0,
-          },
-          favoriteCategory: null,
-          favoriteTag: null,
-          lastUpdated: new Date().toISOString(),
-        };
-
-    const recentActivity: UserActivityItemDto[] = showActivity
-      ? await this.userSummaryService.getRecentActivity(
-          targetUserId,
-          requesterId,
-          UserProfileBundleService.RECENT_ACTIVITY_LIMIT,
-        )
-      : [];
 
     const xpHistory: TimeSeriesDto = {
       bucket: 'day',

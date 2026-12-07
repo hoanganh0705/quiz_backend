@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 
+import { AuditLogCleanupScheduler } from './audit/audit-log-cleanup.scheduler';
 import { AuditLogService } from './audit/audit-log.service';
 import {
   CommonExternalEventBus,
@@ -14,6 +15,8 @@ import { SessionRevocationRegistry } from './guards/session-revocation.registry'
 import { WsJwtGuard } from './guards/ws-jwt.guard';
 import { WsThrottlerGuard } from './guards/ws-throttler.guard';
 import { TRANSACTIONAL_CONTEXT, TransactionalContext } from './interceptors/transactional-context';
+import { IdempotencyCleanupScheduler } from './outbox/idempotency-cleanup.scheduler';
+import { OutboxCleanupScheduler } from './outbox/outbox-cleanup.scheduler';
 import { IdGeneratorModule } from './utils/id-generator';
 
 @Global()
@@ -31,6 +34,9 @@ import { IdGeneratorModule } from './utils/id-generator';
     { provide: TRANSACTIONAL_CONTEXT, useExisting: TransactionalContext },
     TransactionalContext,
     AuditLogService,
+    AuditLogCleanupScheduler,
+    OutboxCleanupScheduler,
+    IdempotencyCleanupScheduler,
     RetryQueueDrainScheduler,
   ],
   exports: [

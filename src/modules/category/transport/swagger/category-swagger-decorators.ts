@@ -29,9 +29,6 @@ import {
   analyticsBadRequestExample,
   analyticsInternalErrorExample,
   analyticsNotFoundExample,
-  categoryByIdBadRequestExample,
-  categoryByIdInternalErrorExample,
-  categoryByIdNotFoundExample,
   categoryBySlugInternalErrorExample,
   categoryBySlugNotFoundExample,
   categoryQuizzesInternalErrorExample,
@@ -72,7 +69,6 @@ import {
   unfollowBadRequestExample,
   unfollowForbiddenExample,
   unfollowInternalErrorExample,
-  unfollowNotFoundExample,
   unfollowTooManyRequestsExample,
   unfollowUnauthorizedExample,
   updateCategoryBadRequestExample,
@@ -97,7 +93,6 @@ import {
 // Business rules and behavioral notes are documented inline.
 const DESCRIPTIONS = {
   // single resource
-  categoryById: 'Returns the requested category.',
   categoryBySlug: 'Returns the requested category.',
   categoryCreate: 'Returns the created category.',
   categoryUpdate:
@@ -114,7 +109,8 @@ const DESCRIPTIONS = {
   // action confirmations
   categoryFollow:
     'Confirms the category was followed. This operation is idempotent — following a category you already follow succeeds silently.',
-  categoryUnfollow: 'Confirms the category was unfollowed.',
+  categoryUnfollow:
+    'Confirms the category was unfollowed. This operation is idempotent — unfollowing a category you do not follow succeeds silently.',
   categoryDelete:
     'Confirms the category was deleted. Returns 200 OK with a confirmation message (soft delete — the category can be restored).',
 } as const;
@@ -197,6 +193,7 @@ export const ApiCategoryQuizzesResponse = (): MethodDecorator =>
       description: DESCRIPTIONS.categoryQuizzes,
       example: CATEGORY_QUIZZES_EXAMPLE,
     }),
+    ApiBadRequestResponse(problem.badRequest(listCategoriesBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(categoryQuizzesNotFoundExample)),
     ApiInternalServerErrorResponse(problem.internalError(categoryQuizzesInternalErrorExample)),
   );
@@ -266,7 +263,6 @@ export const ApiUnfollowCategoryResponse = (): MethodDecorator =>
     ApiBadRequestResponse(problem.badRequest(unfollowBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(unfollowUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(unfollowForbiddenExample)),
-    ApiNotFoundResponse(problem.notFound(unfollowNotFoundExample)),
     ApiTooManyRequestsResponse(problem.tooManyRequests(unfollowTooManyRequestsExample)),
     ApiInternalServerErrorResponse(problem.internalError(unfollowInternalErrorExample)),
   );
@@ -284,6 +280,7 @@ export const ApiRestoreCategoryResponse = (): MethodDecorator =>
       description: DESCRIPTIONS.categoryRestore,
       example: CATEGORY_DETAIL_EXAMPLE,
     }),
+    ApiBadRequestResponse(problem.badRequest(updateCategoryBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(restoreUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(restoreForbiddenExample)),
     ApiNotFoundResponse(problem.notFound(restoreNotFoundExample)),
@@ -302,23 +299,6 @@ export const ApiListCategoriesResponse = (): MethodDecorator =>
     ApiInternalServerErrorResponse(problem.internalError(listCategoriesInternalErrorExample)),
   );
 
-/** GET /categories/:id */
-export const ApiCategoryByIdResponse = (): MethodDecorator =>
-  applyDecorators(
-    ApiParam({
-      name: 'id',
-      description: 'Category ID (UUID)',
-      schema: { type: 'string', format: 'uuid' },
-    }),
-    ApiOkResource(CategoryResponseDto, {
-      description: DESCRIPTIONS.categoryById,
-      example: CATEGORY_DETAIL_EXAMPLE,
-    }),
-    ApiBadRequestResponse(problem.badRequest(categoryByIdBadRequestExample)),
-    ApiNotFoundResponse(problem.notFound(categoryByIdNotFoundExample)),
-    ApiInternalServerErrorResponse(problem.internalError(categoryByIdInternalErrorExample)),
-  );
-
 /** GET /categories/:slug */
 export const ApiCategoryBySlugResponse = (): MethodDecorator =>
   applyDecorators(
@@ -331,6 +311,7 @@ export const ApiCategoryBySlugResponse = (): MethodDecorator =>
       description: DESCRIPTIONS.categoryBySlug,
       example: CATEGORY_DETAIL_EXAMPLE,
     }),
+    ApiBadRequestResponse(problem.badRequest(listCategoriesBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(categoryBySlugNotFoundExample)),
     ApiInternalServerErrorResponse(problem.internalError(categoryBySlugInternalErrorExample)),
   );
@@ -384,6 +365,7 @@ export const ApiDeleteCategoryResponse = (): MethodDecorator =>
       description: DESCRIPTIONS.categoryDelete,
       example: CATEGORY_DELETE_MESSAGE_EXAMPLE,
     }),
+    ApiBadRequestResponse(problem.badRequest(updateCategoryBadRequestExample)),
     ApiUnauthorizedResponse(problem.unauthorized(deleteCategoryUnauthorizedExample)),
     ApiForbiddenResponse(problem.forbidden(deleteCategoryForbiddenExample)),
     ApiNotFoundResponse(problem.notFound(deleteCategoryNotFoundExample)),

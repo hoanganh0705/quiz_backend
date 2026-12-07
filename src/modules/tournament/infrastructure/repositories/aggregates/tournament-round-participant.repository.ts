@@ -1,8 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, eq } from 'drizzle-orm';
+
+import { and, count, eq } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import {
+  quizAttempts,
+  tournamentParticipants,
+  tournamentRoundParticipants,
+  tournamentRounds,
+  tournaments,
+} from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { tournamentRoundParticipants, quizAttempts } from '@/core/database/schema';
 import type { TournamentRoundParticipantRow } from '@/modules/tournament/domain/ports';
 
 /**
@@ -75,7 +86,8 @@ export class TournamentRoundParticipantRepository {
     return row;
   }
 
-  // Atomically inserts the round_participant row (with `ON CONFLICT DO NOTHING` for idempotency), then creates the quiz_attempt and links it back.
+  // Locks the round row `FOR UPDATE`, verifies tournament/round/participant state and `participantLimit`,
+  // then idempotently returns an existing attempt or creates a new `quiz_attempt`.
   async startRoundAttemptTx(params: {
     roundId: string;
     participantId: string;
@@ -89,57 +101,50 @@ export class TournamentRoundParticipantRepository {
     inserted: boolean;
   }> {
     return this.db.transaction(async (tx) => {
-      const insertedRp = await tx
-        .insert(tournamentRoundParticipants)
-        .values({
-          roundId: params.roundId,
-          participantId: params.participantId,
-          joinedAt: params.nowIso,
-          roundScore: 0,
-          roundTimeMs: 0,
-          isQualified: true,
-          updatedAt: params.nowIso,
+      const [roundRow] = await tx
+        .select({
+          roundId: tournamentRounds.roundId,
+          status: tournamentRounds.status,
+          participantLimit: tournamentRounds.participantLimit,
+          tournamentStatus: tournaments.status,
         })
-        .onConflictDoNothing({
-          target: [tournamentRoundParticipants.participantId, tournamentRoundParticipants.roundId],
-        })
-        .returning({
-          roundParticipantId: tournamentRoundParticipants.roundParticipantId,
-          roundId: tournamentRoundParticipants.roundId,
-          participantId: tournamentRoundParticipants.participantId,
-          attemptId: tournamentRoundParticipants.attemptId,
-          joinedAt: tournamentRoundParticipants.joinedAt,
-          roundScore: tournamentRoundParticipants.roundScore,
-          roundTimeMs: tournamentRoundParticipants.roundTimeMs,
-          rankInRound: tournamentRoundParticipants.rankInRound,
-          isQualified: tournamentRoundParticipants.isQualified,
-          updatedAt: tournamentRoundParticipants.updatedAt,
-        });
+        .from(tournamentRounds)
+        .innerJoin(
+          tournaments,
+          and(
+            eq(tournaments.tournamentId, tournamentRounds.tournamentId),
+            notDeleted(tournaments.deletedAt),
+          ),
+        )
+        .where(
+          and(
+            eq(tournamentRounds.roundId, params.roundId),
+            eq(tournamentRounds.tournamentId, params.tournamentId),
+          ),
+        )
+        .limit(1)
+        .for('update', { of: tournamentRounds });
 
-      let roundParticipantId: string;
-
-      if (insertedRp.length > 0) {
-        roundParticipantId = insertedRp[0].roundParticipantId;
-      } else {
-        const [existingRp] = await tx
-          .select({ roundParticipantId: tournamentRoundParticipants.roundParticipantId })
-          .from(tournamentRoundParticipants)
-          .where(
-            and(
-              eq(tournamentRoundParticipants.roundId, params.roundId),
-              eq(tournamentRoundParticipants.participantId, params.participantId),
-            ),
-          )
-          .limit(1)
-          .for('update');
-
-        if (!existingRp) {
-          throw new Error('Round participant not found after conflict');
-        }
-        roundParticipantId = existingRp.roundParticipantId;
+      if (!roundRow || roundRow.tournamentStatus !== 'ongoing' || roundRow.status !== 'open') {
+        throw new Error('TOURNAMENT_ROUND_NOT_OPEN');
       }
 
-      const [rp] = await tx
+      const [participantRow] = await tx
+        .select({ status: tournamentParticipants.status })
+        .from(tournamentParticipants)
+        .where(
+          and(
+            eq(tournamentParticipants.participantId, params.participantId),
+            eq(tournamentParticipants.tournamentId, params.tournamentId),
+          ),
+        )
+        .limit(1);
+
+      if (!participantRow || participantRow.status !== 'active') {
+        throw new Error('TOURNAMENT_FORBIDDEN');
+      }
+
+      const [existingRp] = await tx
         .select({
           roundParticipantId: tournamentRoundParticipants.roundParticipantId,
           roundId: tournamentRoundParticipants.roundId,
@@ -153,16 +158,57 @@ export class TournamentRoundParticipantRepository {
           updatedAt: tournamentRoundParticipants.updatedAt,
         })
         .from(tournamentRoundParticipants)
-        .where(eq(tournamentRoundParticipants.roundParticipantId, roundParticipantId))
+        .where(
+          and(
+            eq(tournamentRoundParticipants.roundId, params.roundId),
+            eq(tournamentRoundParticipants.participantId, params.participantId),
+          ),
+        )
         .limit(1)
         .for('update');
 
-      if (rp.attemptId) {
+      if (existingRp?.attemptId) {
         return {
-          attemptId: rp.attemptId,
-          roundParticipant: rp,
+          attemptId: existingRp.attemptId,
+          roundParticipant: existingRp,
           inserted: false,
         };
+      }
+
+      let roundParticipantId: string;
+      let inserted = false;
+
+      if (existingRp) {
+        roundParticipantId = existingRp.roundParticipantId;
+      } else {
+        if (roundRow.participantLimit !== null) {
+          const [countRow] = await tx
+            .select({ total: count() })
+            .from(tournamentRoundParticipants)
+            .where(eq(tournamentRoundParticipants.roundId, params.roundId));
+
+          if (Number(countRow?.total ?? 0) >= roundRow.participantLimit) {
+            throw new Error('TOURNAMENT_FULL');
+          }
+        }
+
+        const [insertedRp] = await tx
+          .insert(tournamentRoundParticipants)
+          .values({
+            roundId: params.roundId,
+            participantId: params.participantId,
+            joinedAt: params.nowIso,
+            roundScore: 0,
+            roundTimeMs: 0,
+            isQualified: true,
+            updatedAt: params.nowIso,
+          })
+          .returning({
+            roundParticipantId: tournamentRoundParticipants.roundParticipantId,
+          });
+
+        roundParticipantId = insertedRp.roundParticipantId;
+        inserted = true;
       }
 
       const [createdAttempt] = await tx
@@ -179,13 +225,11 @@ export class TournamentRoundParticipantRepository {
         })
         .returning({ attemptId: quizAttempts.attemptId });
 
-      await tx
+      const [updatedRp] = await tx
         .update(tournamentRoundParticipants)
         .set({ attemptId: createdAttempt.attemptId, updatedAt: params.nowIso })
-        .where(eq(tournamentRoundParticipants.roundParticipantId, roundParticipantId));
-
-      const [updatedRp] = await tx
-        .select({
+        .where(eq(tournamentRoundParticipants.roundParticipantId, roundParticipantId))
+        .returning({
           roundParticipantId: tournamentRoundParticipants.roundParticipantId,
           roundId: tournamentRoundParticipants.roundId,
           participantId: tournamentRoundParticipants.participantId,
@@ -196,15 +240,12 @@ export class TournamentRoundParticipantRepository {
           rankInRound: tournamentRoundParticipants.rankInRound,
           isQualified: tournamentRoundParticipants.isQualified,
           updatedAt: tournamentRoundParticipants.updatedAt,
-        })
-        .from(tournamentRoundParticipants)
-        .where(eq(tournamentRoundParticipants.roundParticipantId, roundParticipantId))
-        .limit(1);
+        });
 
       return {
         attemptId: createdAttempt.attemptId,
         roundParticipant: updatedRp,
-        inserted: insertedRp.length > 0,
+        inserted,
       };
     });
   }

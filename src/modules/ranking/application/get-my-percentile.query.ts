@@ -40,9 +40,10 @@ export class GetMyPercentileQueryHandler {
       };
     }
 
-    const worseThanUsers = rank - 1;
-    const betterThanUsers = totalUsers - rank;
-    const percentile = Number((((totalUsers - rank) / totalUsers) * 100).toFixed(2));
+    const worseThanUsers = Math.max(0, rank - 1);
+    const betterThanUsers = Math.max(0, totalUsers - rank);
+    const rawPercentile = ((totalUsers - rank) / totalUsers) * 100;
+    const percentile = Number(Math.max(0, Math.min(100, rawPercentile)).toFixed(2));
 
     return {
       rank,

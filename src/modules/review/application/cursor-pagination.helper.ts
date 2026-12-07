@@ -1,11 +1,11 @@
-export function sliceWithCursor<T extends { createdAt: string }>(
+export function sliceWithCursor<T extends { createdAt: string }, TCursor = Record<string, string>>(
   rows: T[],
   limit: number,
-  pickCursorKey: (row: T) => Record<string, string>,
+  pickCursorKey: (row: T) => TCursor,
 ): {
   items: T[];
   hasNextPage: boolean;
-  nextCursor: Record<string, string> | null;
+  nextCursor: TCursor | null;
 } {
   const hasNextPage = rows.length > limit;
   const items = hasNextPage ? rows.slice(0, limit) : rows;

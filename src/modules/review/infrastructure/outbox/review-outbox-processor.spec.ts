@@ -77,8 +77,15 @@ describe('ReviewOutboxProcessorService (bus-driven dispatch)', () => {
       rows: [
         {
           eventId: 'ev-1',
-          eventType: 'review.metrics.refreshed',
-          payload: { quizId: 'q-1' },
+          eventType: 'review.submitted',
+          payload: {
+            quizId: 'q-1',
+            reviewId: 'r-1',
+            userId: 'u-1',
+            rating: 5,
+            quizTitle: 'Quiz 1',
+            quizCreatorId: 'c-1',
+          },
           attemptCount: 0,
         },
       ],
@@ -119,13 +126,13 @@ describe('ReviewOutboxProcessorService (bus-driven dispatch)', () => {
       rows: [
         {
           eventId: 'ev-1',
-          eventType: 'review.metrics.refreshed',
+          eventType: 'review.submitted',
           payload: { quizId: 'q-1' },
           attemptCount: 0,
         },
         {
           eventId: 'ev-2',
-          eventType: 'review.metrics.refreshed',
+          eventType: 'review.deleted',
           payload: { quizId: 'q-2' },
           attemptCount: 0,
         },

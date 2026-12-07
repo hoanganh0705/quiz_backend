@@ -5,6 +5,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { UserModule } from './modules/user/user.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { EmailModule } from './modules/email/email.module';
 import { DatabaseModule } from './core/database/database.module';
 import { CommonModule } from './common/common.module';
 import { DatabaseCommonModule } from './common/database/database.module';
@@ -56,6 +57,7 @@ import {
   coinAdminConfig,
   paymentConfig,
   retryQueueConfig,
+  supportConfig,
 } from './core/config';
 import { RedisModule } from './core/redis/redis.module';
 import { THROTTLER_CACHE_PORT, type ThrottlerCachePort } from './common/ports/throttler-cache.port';
@@ -92,6 +94,7 @@ import { CoreLoggerModule } from './core/logger/logger.module';
         coinAdminConfig,
         paymentConfig,
         retryQueueConfig,
+        supportConfig,
       ],
     }),
     ThrottlerModule.forRootAsync({
@@ -105,14 +108,6 @@ import { CoreLoggerModule } from './core/logger/logger.module';
           },
         ],
         storage: new RedisThrottlerStorage(cache),
-        skipIf: (context) => {
-          const request = context.switchToHttp().getRequest<{
-            path?: string;
-            url?: string;
-          }>();
-          const path = request.path ?? request.url ?? '';
-          return path.startsWith('/internal') || path.startsWith('/api/v1/internal');
-        },
       }),
     }),
     ScheduleModule.forRoot(),
@@ -123,6 +118,7 @@ import { CoreLoggerModule } from './core/logger/logger.module';
     StorageModule.forRoot(),
     UploadModule,
     UserModule,
+    EmailModule,
     AuthModule,
     CommonModule,
     CategoryModule,

@@ -36,7 +36,6 @@ import { CategoryPresenter } from '../presenters/category.presenter';
 import { CategoryCursorMapper } from '../../mappers/category-cursor.mapper';
 import {
   ApiCategoryAnalyticsResponse,
-  ApiCategoryByIdResponse,
   ApiCategoryBySlugResponse,
   ApiCategoryQuizzesResponse,
   ApiCreateCategoryResponse,
@@ -146,6 +145,7 @@ export class CategoryController {
   }
 
   @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
   @Permissions(Permission.CATEGORY_MANAGE)
   @ApiOperation({ summary: 'Restore a deleted category' })
   @ApiRestoreCategoryResponse()
@@ -159,13 +159,14 @@ export class CategoryController {
   @ApiOperation({ summary: 'List all categories' })
   @ApiListCategoriesResponse()
   async listCategories(@Query() query: ListCategoriesQueryDto) {
+    const sort = {
+      field: query.sort ?? 'createdAt',
+      direction: query.order ?? 'desc',
+    } as const;
     const command: ListCategoriesQuery = {
       limit: query.limit,
-      cursor: query.cursor ? CategoryCursorMapper.parse(query.cursor) : null,
-      sort: {
-        field: query.sort ?? 'createdAt',
-        direction: query.order ?? 'desc',
-      },
+      cursor: query.cursor ? CategoryCursorMapper.parse(query.cursor, sort) : null,
+      sort,
     };
 
     const result = await this.categoryQueryService.listCategories(command);

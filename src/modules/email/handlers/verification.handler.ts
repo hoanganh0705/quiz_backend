@@ -1,24 +1,26 @@
-import { createHash } from 'crypto';
 import { Inject, Injectable } from '@nestjs/common';
+
 import { eq, sql } from 'drizzle-orm';
-import { Resend } from 'resend';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { emailConfig, emailVerificationConfig } from '@/core/config';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { sentVerificationTokens } from '@/core/database/schema';
+
 import {
-  emailConfig,
-  emailVerificationConfig,
-  type EmailConfig,
-  type EmailVerificationConfig,
-} from '@/core/config';
-import { EMAIL_JOB_NAMES, EMAIL_QUEUE_TOKENS } from '../email.constants';
-import type { SendVerificationEmailJobData } from '../email.types';
+  EMAIL_TRANSPORT_PORT,
+  classifyEmailError,
+  hashEmailToken,
+} from '../domain/ports/email-transport.port';
+import { EMAIL_JOB_NAMES } from '../email.constants';
 import { EmailResilienceRunner } from '../resilience/email-resilience.runner';
 import { renderVerificationEmail } from '../templates/verification.template';
-import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
-const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+import type { EmailConfig, EmailVerificationConfig } from '@/core/config';
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { EmailTransportPort } from '../domain/ports/email-transport.port';
+import type { SendVerificationEmailJobData } from '../email.types';
+import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
 @Injectable()
 export class VerificationEmailHandler implements EmailJobHandler<SendVerificationEmailJobData> {
@@ -35,21 +37,23 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
     @Inject(emailConfig.KEY) private readonly email: EmailConfig,
     @Inject(emailVerificationConfig.KEY)
     private readonly emailVerification: EmailVerificationConfig,
-    @Inject(EMAIL_QUEUE_TOKENS.RESEND_CLIENT) private readonly resend: Resend,
+    @Inject(EMAIL_TRANSPORT_PORT) private readonly transport: EmailTransportPort,
     private readonly resilience: EmailResilienceRunner,
     @InjectPinoLogger(VerificationEmailHandler.name) private readonly logger: PinoLogger,
   ) {
     this.provider = this.email.provider;
     this.fromAddress = this.email.fromAddress;
     this.fromName = this.email.fromName;
-    this.verificationBaseUrl = this.emailVerification.baseUrl.trim();
+    this.verificationBaseUrl =
+      this.emailVerification.baseUrl.trim() ||
+      (this.email.nodeEnv === 'production' ? '' : 'http://localhost:3000/verify-email');
     this.tokenTtlSeconds = this.emailVerification.tokenTtlSeconds;
   }
 
   async process(data: SendVerificationEmailJobData, ctx: EmailJobContext): Promise<void> {
     const userId = data.userId;
     const { correlationId, jobId } = ctx;
-    const tokenHash = hashToken(data.token);
+    const tokenHash = hashEmailToken(data.token);
     const expiresAt = new Date(Date.now() + this.tokenTtlSeconds * 1000).toISOString();
 
     const claimed = await this.db.transaction(async (tx) => {
@@ -95,9 +99,12 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
         ttlSeconds: this.tokenTtlSeconds,
       });
 
-      await this.resilience.runWithResilience((signal) =>
-        this.sendViaProvider(data.email, subject, html, signal),
-      );
+      await this.transport.send({
+        to: data.email,
+        subject,
+        html,
+        idempotencyKey: `verification-${tokenHash}`,
+      });
 
       this.logger.info({
         event: 'email_send_verification_success',
@@ -109,9 +116,20 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
         correlationId,
       });
     } catch (error) {
-      await this.db
-        .delete(sentVerificationTokens)
-        .where(sql`${sentVerificationTokens.sentTokenId} = ${claimed.claimed.sentTokenId}::uuid`);
+      try {
+        await this.db
+          .delete(sentVerificationTokens)
+          .where(sql`${sentVerificationTokens.sentTokenId} = ${claimed.claimed.sentTokenId}::uuid`);
+      } catch (deleteError) {
+        this.logger.error({
+          event: 'email_send_verification_claim_rollback_failed',
+          sentTokenId: claimed.claimed.sentTokenId,
+          jobId,
+          userId,
+          correlationId,
+          message: deleteError instanceof Error ? deleteError.message : 'Unknown error',
+        });
+      }
 
       this.logger.error({
         event: 'email_send_verification_error',
@@ -124,32 +142,4 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
       throw error;
     }
   }
-
-  private async sendViaProvider(
-    email: string,
-    subject: string,
-    html: string,
-    signal: AbortSignal,
-  ): Promise<void> {
-    const response = await this.resend.emails.send(
-      {
-        from: `${this.fromName} <${this.fromAddress}>`,
-        to: email,
-        subject,
-        html,
-      },
-      { signal },
-    );
-    if (response.error) {
-      throw new Error('Email provider returned an error');
-    }
-  }
 }
-
-const classifyEmailError = (error: unknown): string => {
-  if (error instanceof Error) {
-    if (error.name === 'CircuitOpenError') return 'circuit_open';
-    if (error.message.includes('timed out')) return 'timeout';
-  }
-  return 'provider_error';
-};

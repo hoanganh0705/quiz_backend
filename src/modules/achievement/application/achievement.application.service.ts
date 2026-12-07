@@ -1,47 +1,48 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { BadgeRevocationService } from '../domain/services';
-import { ProgressTrackingService } from './progress-tracking.service';
-import { AchievementHistoryService } from './achievement-history.service';
-import { BadgeAnalyticsService } from './analytics/badge-analytics.service';
+
+import { AuditLogService } from '@/common/audit/audit-log.service';
+
+import { UserNotFoundError } from '@/modules/user/domain/errors';
 import { UserDomainService } from '@/modules/user/domain/user.service';
+
+import { computeRarityString } from '../domain/constants/achievement.constants';
 import {
-  ACHIEVEMENT_REPOSITORY_PORT,
-  type AchievementRepositoryPort,
-  type BadgeCatalogRow,
-  type BadgeDetailsRow,
-  type FeaturedBadgeRow,
-} from '../infrastructure/repositories/achievement.repository';
-import {
+  AchievementGrantError,
   AchievementUserNotFoundError,
   BadgeNotFoundError,
   UserBadgeOwnershipNotFoundError,
 } from '../domain/errors';
-import { computeRarityString } from '../domain/constants/achievement.constants';
+import { ACHIEVEMENT_REPOSITORY_PORT } from '../domain/ports/achievement-repository.port';
+import { BadgeRevocationService } from '../domain/services';
 import { ScheduledEvaluationService } from '../infrastructure/scheduled/scheduled-evaluation.service';
-import type { BadgeDetailsResponseDto } from '../dto/response/badge-details-response.dto';
-import type { BadgeProgressResponseDto } from '../dto/response/badge-progress-response.dto';
-import type { AchievementHistoryItemResponseDto } from '../dto/response/achievement-history-item-response.dto';
-import type { UserBadgeAnalyticsResponseDto } from '../dto/response/user-badge-analytics-response.dto';
-import type { BadgeCatalogItemResponseDto } from '../dto/response/badge-catalog-item-response.dto';
-import type { MyBadgeItemDto } from '../dto/response/my-badges-response.dto';
+
+import { AchievementHistoryService } from './achievement-history.service';
+
 import type {
-  PublicAchievementProfileResponseDto,
-  FeaturedBadgeResponseDto,
-} from '../dto/response/public-achievement-profile-response.dto';
+  AchievementRepositoryPort,
+  BadgeCatalogRow,
+  BadgeDetailsRow,
+  FeaturedBadgeRow,
+} from '../domain/ports/achievement-repository.port';
 import type {
   AdminAchievementHistoryItemDto,
   ReevaluateUserResponseDto,
 } from '../dto/response/achievement-admin-response.dto';
-import type { BadgeProgressSnapshot } from './progress-tracking.service';
-import { AuditLogService } from '@/common/audit/audit-log.service';
+import type { AchievementHistoryItemResponseDto } from '../dto/response/achievement-history-item-response.dto';
+import type { BadgeCatalogItemResponseDto } from '../dto/response/badge-catalog-item-response.dto';
+import type { BadgeDetailsResponseDto } from '../dto/response/badge-details-response.dto';
+import type { MyBadgeItemDto } from '../dto/response/my-badges-response.dto';
+import type {
+  FeaturedBadgeResponseDto,
+  PublicAchievementProfileResponseDto,
+} from '../dto/response/public-achievement-profile-response.dto';
 
 @Injectable()
 export class AchievementApplicationService {
   constructor(
-    private readonly progressTrackingService: ProgressTrackingService,
     private readonly achievementHistoryService: AchievementHistoryService,
-    private readonly badgeAnalyticsService: BadgeAnalyticsService,
     private readonly badgeRevocationService: BadgeRevocationService,
     private readonly userDomainService: UserDomainService,
     private readonly scheduledEvaluationService: ScheduledEvaluationService,
@@ -55,16 +56,21 @@ export class AchievementApplicationService {
   async getBadgeCatalog(params?: { limit?: number; offset?: number }): Promise<{
     items: BadgeCatalogItemResponseDto[];
     total: number;
-    limit?: number;
-    offset?: number;
+    limit: number;
+    offset: number;
   }> {
-    const { data: badges, total } = await this.achievementRepository.getBadgeCatalog(params);
+    const limit = params?.limit ?? 20;
+    const offset = params?.offset ?? 0;
+    const { data: badges, total } = await this.achievementRepository.getBadgeCatalog({
+      limit,
+      offset,
+    });
 
     return {
       items: badges.map((badge) => this.toBadgeCatalogItemResponse(badge)),
       total,
-      limit: params?.limit,
-      offset: params?.offset,
+      limit,
+      offset,
     };
   }
 
@@ -79,33 +85,21 @@ export class AchievementApplicationService {
     return this.toBadgeDetailsResponse(badgeDetails);
   }
 
-  async getMyBadgeProgress(userId: string, badgeId: string): Promise<BadgeProgressResponseDto> {
-    const progressSnapshot = await this.progressTrackingService.getBadgeProgressSnapshot(
-      userId,
-      badgeId,
-    );
-
-    if (!progressSnapshot) {
-      this.logger.debug({ event: 'achievement_badge_progress_not_found', userId, badgeId });
-      throw new BadgeNotFoundError(badgeId);
-    }
-
-    return this.toBadgeProgressResponse(badgeId, progressSnapshot);
-  }
-
   async getMyAchievementHistory(
     userId: string,
     options?: { limit?: number; offset?: number },
   ): Promise<{
     items: AchievementHistoryItemResponseDto[];
     total: number;
-    limit?: number;
-    offset?: number;
+    limit: number;
+    offset: number;
   }> {
+    const limit = options?.limit ?? 20;
+    const offset = options?.offset ?? 0;
     const { entries, total } = await this.achievementHistoryService.getUserHistory(userId, {
       includeRevoked: false,
-      limit: options?.limit ?? 20,
-      offset: options?.offset ?? 0,
+      limit,
+      offset,
     });
 
     return {
@@ -115,29 +109,20 @@ export class AchievementApplicationService {
         earnedAt: entry.earnedAt.toISOString(),
       })),
       total,
-      limit: options?.limit,
-      offset: options?.offset,
-    };
-  }
-
-  async getMyBadgeAnalytics(userId: string): Promise<UserBadgeAnalyticsResponseDto> {
-    const analytics = await this.badgeAnalyticsService.getUserBadgeAnalyticsSnapshot(userId);
-
-    return {
-      totalBadges: analytics.totalBadges,
-      rareBadges: analytics.rareBadges,
-      completionRate: analytics.completionRate,
-      latestBadgeEarnedAt: analytics.latestBadgeEarnedAt?.toISOString() ?? null,
+      limit,
+      offset,
     };
   }
 
   async getMyBadges(
     userId: string,
     options?: { limit?: number; offset?: number },
-  ): Promise<{ items: MyBadgeItemDto[]; total: number; limit?: number; offset?: number }> {
+  ): Promise<{ items: MyBadgeItemDto[]; total: number; limit: number; offset: number }> {
+    const limit = options?.limit ?? 20;
+    const offset = options?.offset ?? 0;
     const { data: userBadges, total } = await this.achievementRepository.getUserBadgesWithDetails(
       userId,
-      options,
+      { limit, offset },
     );
 
     const badgeIds = userBadges.map((ub) => ub.badgeId);
@@ -153,8 +138,8 @@ export class AchievementApplicationService {
         earnedAt: ub.earnedAt.toISOString(),
       })),
       total,
-      limit: options?.limit,
-      offset: options?.offset,
+      limit,
+      offset,
     };
   }
 
@@ -175,13 +160,16 @@ export class AchievementApplicationService {
     });
 
     if (!result.success) {
-      this.logger.info({
-        event: 'achievement_badge_revocation_not_found',
-        userId,
-        badgeId,
-        error: result.error,
-      });
-      throw new UserBadgeOwnershipNotFoundError(userId, badgeId);
+      if (result.notFound) {
+        this.logger.info({
+          event: 'achievement_badge_revocation_not_found',
+          userId,
+          badgeId,
+          error: result.error,
+        });
+        throw new UserBadgeOwnershipNotFoundError(userId, badgeId);
+      }
+      throw new AchievementGrantError(userId, result.error ?? 'Badge revocation failed');
     }
 
     this.logger.info({
@@ -220,6 +208,7 @@ export class AchievementApplicationService {
   ): Promise<PublicAchievementProfileResponseDto> {
     await this.assertUserExists(userId);
     await this.userDomainService.assertProfileVisible(userId, requesterId);
+    await this.userDomainService.assertPrivacyFlag(userId, requesterId, 'showAchievements');
 
     const profile = await this.achievementRepository.getPublicAchievementProfile(userId);
 
@@ -249,18 +238,6 @@ export class AchievementApplicationService {
     };
   }
 
-  private toBadgeProgressResponse(
-    badgeId: string,
-    progressSnapshot: BadgeProgressSnapshot,
-  ): BadgeProgressResponseDto {
-    return {
-      badgeId,
-      current: progressSnapshot.current,
-      target: progressSnapshot.target,
-      percent: progressSnapshot.percent,
-    };
-  }
-
   private toFeaturedBadgeResponse(badge: FeaturedBadgeRow): FeaturedBadgeResponseDto {
     return {
       badgeId: badge.badgeId,
@@ -279,11 +256,39 @@ export class AchievementApplicationService {
     };
   }
 
-  async reevaluateUserForController(userId: string): Promise<ReevaluateUserResponseDto> {
+  async reevaluateUserForController(
+    userId: string,
+    actorId?: string,
+  ): Promise<ReevaluateUserResponseDto> {
+    await this.assertUserExists(userId);
     const results = await this.scheduledEvaluationService.reevaluateUserBadges(userId);
 
     const awarded = results.filter((r) => r.awarded).length;
     const errors = results.filter((r) => !!r.error).length;
+
+    if (actorId) {
+      try {
+        await this.auditLogService.record({
+          eventType: 'achievement.reevaluated',
+          domain: 'achievement',
+          action: 'achievement.reevaluated',
+          actorId,
+          subjectUserId: userId,
+          metadata: {
+            checked: results.length,
+            awarded,
+            errors,
+          },
+        });
+      } catch (error) {
+        this.logger.error({
+          event: 'achievement_reevaluation_audit_write_failed',
+          userId,
+          actorId,
+          message: error instanceof Error ? error.message : 'unknown',
+        });
+      }
+    }
 
     return {
       message: `Re-evaluation completed for user ${userId}. Awarded ${awarded} badge(s), ${errors} error(s).`,
@@ -334,8 +339,11 @@ export class AchievementApplicationService {
   private async assertUserExists(userId: string): Promise<void> {
     try {
       await this.userDomainService.getMe(userId);
-    } catch {
-      throw new AchievementUserNotFoundError(userId);
+    } catch (error) {
+      if (error instanceof UserNotFoundError) {
+        throw new AchievementUserNotFoundError(userId);
+      }
+      throw error;
     }
   }
 }

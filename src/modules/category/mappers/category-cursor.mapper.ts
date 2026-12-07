@@ -1,40 +1,68 @@
-import { decodeBase64JsonCursor, encodeBase64JsonCursor } from '@/common/utils/cursor.util';
-import type { CategoryRow } from '../domain/ports/category-repository.port';
+import {
+  decodeBase64JsonCursor,
+  encodeBase64JsonCursor,
+  isIsoDateString,
+  isUuid,
+  throwInvalidCursor,
+} from '@/common/utils/cursor.util';
+
+import type { CategoryRow, CategorySortSpec } from '../domain/ports/category-repository.port';
 import type { CategoryCursorPayload } from '../types/category.types';
 
 export class CategoryCursorMapper {
-  private static readonly categoryIdPattern =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-  static parse(cursor: string): CategoryCursorPayload {
+  static parse(cursor: string, expectedSort?: CategorySortSpec): CategoryCursorPayload {
     const parsed = decodeBase64JsonCursor<CategoryCursorPayload>(cursor);
 
+    if (!isIsoDateString(parsed.createdAt) || !isUuid(parsed.categoryId)) {
+      throwInvalidCursor();
+    }
+
+    if (parsed.sort !== undefined && parsed.sort !== 'createdAt' && parsed.sort !== 'name') {
+      throwInvalidCursor();
+    }
+
     if (
-      !this.isIsoDateString(parsed.createdAt) ||
-      !this.isStringMatchingPattern(parsed.categoryId, this.categoryIdPattern)
+      parsed.direction !== undefined &&
+      parsed.direction !== 'asc' &&
+      parsed.direction !== 'desc'
     ) {
-      throw new Error('Invalid cursor');
+      throwInvalidCursor();
+    }
+
+    if (parsed.name !== undefined && typeof parsed.name !== 'string') {
+      throwInvalidCursor();
+    }
+
+    if (expectedSort) {
+      if (parsed.sort !== undefined && parsed.sort !== expectedSort.field) {
+        throwInvalidCursor();
+      }
+      if (parsed.direction !== undefined && parsed.direction !== expectedSort.direction) {
+        throwInvalidCursor();
+      }
+      if (expectedSort.field === 'name' && typeof parsed.name !== 'string') {
+        throwInvalidCursor();
+      }
     }
 
     return {
       createdAt: parsed.createdAt,
-      categoryId: parsed.categoryId ?? '',
+      categoryId: parsed.categoryId,
+      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+      ...(parsed.sort !== undefined ? { sort: parsed.sort } : {}),
+      ...(parsed.direction !== undefined ? { direction: parsed.direction } : {}),
     };
   }
 
-  static serialize(category: Pick<CategoryRow, 'createdAt' | 'categoryId'>): string {
+  static serialize(
+    category: Pick<CategoryRow, 'createdAt' | 'categoryId' | 'name'>,
+    sort?: CategorySortSpec,
+  ): string {
     return encodeBase64JsonCursor({
       createdAt: category.createdAt,
+      name: category.name,
       categoryId: category.categoryId,
+      ...(sort ? { sort: sort.field, direction: sort.direction } : {}),
     });
-  }
-
-  private static isStringMatchingPattern(value: unknown, pattern: RegExp): boolean {
-    return typeof value === 'string' && pattern.test(value);
-  }
-
-  private static isIsoDateString(value: unknown): value is string {
-    if (typeof value !== 'string') return false;
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(value);
   }
 }

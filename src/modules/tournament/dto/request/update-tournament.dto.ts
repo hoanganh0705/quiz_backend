@@ -1,6 +1,9 @@
+import { ApiPropertyOptional } from '@nestjs/swagger';
+
 import { Transform, Type } from 'class-transformer';
 import {
   IsDateString,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -8,10 +11,14 @@ import {
   Max,
   MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
-import { ApiPropertyOptional } from '@nestjs/swagger';
-import { TOURNAMENT_DIFFICULTIES, type TournamentDifficulty } from '../../types/tournament.types';
+
 import { trimString, trimStringToNullIfBlank } from '@/common/utils/text.util';
+
+import { TOURNAMENT_DIFFICULTIES } from '../../types/tournament.types';
+
+import type { TournamentDifficulty } from '../../types/tournament.types';
 
 export class UpdateTournamentDto {
   @ApiPropertyOptional({
@@ -23,7 +30,7 @@ export class UpdateTournamentDto {
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => trimString(value))
   @IsString()
-  @Min(1)
+  @MinLength(1)
   @MaxLength(255)
   title?: string;
 
@@ -45,6 +52,7 @@ export class UpdateTournamentDto {
   })
   @IsOptional()
   @IsString()
+  @IsIn(TOURNAMENT_DIFFICULTIES)
   difficulty?: TournamentDifficulty;
 
   @ApiPropertyOptional({
@@ -60,7 +68,7 @@ export class UpdateTournamentDto {
 
   @ApiPropertyOptional({
     description:
-      'Tournament start timestamp (ISO 8601). Only editable while the tournament is in the `upcoming` status.',
+      'Tournament start timestamp (ISO 8601). Only editable while the tournament is in the `registration` status.',
     example: '2025-07-01T10:00:00.000Z',
   })
   @IsOptional()
@@ -69,7 +77,7 @@ export class UpdateTournamentDto {
 
   @ApiPropertyOptional({
     description:
-      'Tournament end timestamp (ISO 8601). Only editable while the tournament is in the `upcoming` status. Must remain strictly after `startAt`.',
+      'Tournament end timestamp (ISO 8601). Only editable while the tournament is in the `registration` status. Must remain strictly after `startAt`.',
     example: '2025-07-01T12:00:00.000Z',
   })
   @IsOptional()

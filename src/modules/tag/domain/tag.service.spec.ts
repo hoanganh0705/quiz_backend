@@ -1,11 +1,19 @@
-import type { PinoLogger } from 'nestjs-pino';
+import { BadRequestException } from '@nestjs/common';
+
+import { TagRankingCache } from '../infrastructure/cache/tag-ranking-cache.service';
+import { TagRepositoryConstraintError } from '../infrastructure/repositories/tag.repository.errors';
+import { TagNameConflictError, TagNotFoundError, TagSlugConflictError } from './errors';
 import { TagDomainService } from './tag.service';
-import type { TagRepositoryPort } from './ports';
-import type { TagFollowRepositoryPort } from './ports';
-import type { TagRankingRepositoryPort } from './ports';
-import type { RedisService } from '@/core/redis/redis.service';
-import type { TagDomainEventBusPort } from './events/tag-domain-event-bus.port';
-import type { TagRow } from './ports';
+
+import type { PinoLogger } from 'nestjs-pino';
+import type { CacheProvider } from '@/common/ports/cache.provider';
+import type {
+  TagDomainEventBusPort,
+  TagFollowRepositoryPort,
+  TagRankingRepositoryPort,
+  TagRepositoryPort,
+  TagRow,
+} from './ports';
 import type { CreateTagCommand, UpdateTagCommand } from './types/tag-commands';
 
 function makeLogger(): PinoLogger {
@@ -19,10 +27,7 @@ function makeLogger(): PinoLogger {
   } as unknown as PinoLogger;
 }
 
-function makeCache(): Pick<
-  RedisService,
-  'get' | 'set' | 'getOrSetWithStampedeProtection' | 'incrementCounterWithInitialTtlSeconds'
-> {
+function makeCacheProvider() {
   const store = new Map<string, string>();
   return {
     get: jest.fn(async (key: string) => store.get(key) ?? null),
@@ -36,7 +41,14 @@ function makeCache(): Pick<
   };
 }
 
+function makeRankingCache() {
+  const cacheProvider = makeCacheProvider();
+  const rankingCache = new TagRankingCache(cacheProvider as unknown as CacheProvider, makeLogger());
+  return { cache: cacheProvider, rankingCache };
+}
+
 interface BusFake extends TagDomainEventBusPort {
+  subscribe: jest.Mock;
   emitTagCreated: jest.Mock;
   emitTagUpdated: jest.Mock;
   emitTagDeleted: jest.Mock;
@@ -47,6 +59,7 @@ interface BusFake extends TagDomainEventBusPort {
 
 function makeBus(): BusFake {
   return {
+    subscribe: jest.fn(() => () => undefined),
     emitTagCreated: jest.fn(),
     emitTagUpdated: jest.fn(),
     emitTagDeleted: jest.fn(),
@@ -56,84 +69,13 @@ function makeBus(): BusFake {
   };
 }
 
-function _makeService(
-  opts: {
-    tagRepository?: Partial<TagRepositoryPort>;
-    tagRankingRepository?: Partial<TagRankingRepositoryPort>;
-    versionInitial?: string;
-  } = {},
-) {
-  const tagRepository: TagRepositoryPort = {
-    findMany: jest.fn(async () => []),
-    findById: jest.fn(async () => null),
-    findBySlug: jest.fn(async () => null),
-    findBySlugs: jest.fn(async () => []),
-    findByIdIncludingDeleted: jest.fn(async () => null),
-    create: jest.fn(
-      async ({ name, slug, nowIso }: { name: string; slug: string; nowIso: string }) => ({
-        tagId: 'tag-1',
-        name,
-        slug,
-        deletedAt: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }),
-    ),
-    update: jest.fn(
-      async ({ tagId }: { tagId: string }) =>
-        ({
-          tagId,
-          name: 'updated',
-          slug: 'updated',
-          deletedAt: null,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-02T00:00:00.000Z',
-        }) as TagRow,
-    ),
-    softDelete: jest.fn(async () => true),
-    restore: jest.fn(async () => null),
-    ...opts.tagRepository,
-  };
-
-  const tagFollowRepository: TagFollowRepositoryPort = {
-    followTag: jest.fn(async () => ({ followId: 'f', isNew: true })),
-    unfollowTag: jest.fn(async () => ({ unfollowed: true })),
-    listFollowedTags: jest.fn(async () => []),
-  };
-
-  const tagRankingRepository: TagRankingRepositoryPort = {
-    findRelatedBySlug: jest.fn(async () => []),
-    getPopularTags: jest.fn(async () => []),
-    getTrendingTags: jest.fn(async () => []),
-    ...opts.tagRankingRepository,
-  };
-
-  const cache = makeCache();
-  if (opts.versionInitial !== undefined) {
-    cache.set.mockResolvedValueOnce(undefined);
-    (cache.get as jest.Mock).mockResolvedValueOnce(opts.versionInitial);
-  }
-  const bus = makeBus();
-
-  const service = new TagDomainService(
-    tagRepository,
-    tagFollowRepository,
-    tagRankingRepository,
-    bus,
-    cache as unknown as RedisService,
-    makeLogger(),
-  );
-
-  return { service, tagRepository, tagRankingRepository, cache, bus };
-}
-
 const baseCreateCommand: CreateTagCommand = { name: 'Math', slug: 'math' };
 const baseUpdateCommand: UpdateTagCommand = { name: 'Mathematics' };
 
 describe('TagDomainService — ranking cache version bumps', () => {
   it('createTag bumps the version after the event is emitted', async () => {
-    const cache = makeCache();
-    (cache.get as jest.Mock).mockResolvedValueOnce(null); // version lookup
+    const { cache, rankingCache } = makeRankingCache();
+    cache.get.mockResolvedValueOnce(null);
     const bus = makeBus();
     const service = new TagDomainService(
       {
@@ -142,7 +84,6 @@ describe('TagDomainService — ranking cache version bumps', () => {
           tagId: 'tag-1',
           name: 'Math',
           slug,
-          deletedAt: null,
           createdAt: '2026-01-01T00:00:00.000Z',
           updatedAt: '2026-01-01T00:00:00.000Z',
         })),
@@ -158,33 +99,40 @@ describe('TagDomainService — ranking cache version bumps', () => {
         getTrendingTags: jest.fn(),
       },
       bus,
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
     await service.createTag(baseCreateCommand);
 
     expect(bus.emitTagCreated).toHaveBeenCalledTimes(1);
-    const incrCalls = (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mock.calls;
+    const incrCalls = cache.incrementCounterWithInitialTtlSeconds.mock.calls;
     expect(incrCalls).toHaveLength(1);
     expect(incrCalls[0][0]).toBe('tag:ranking:version');
   });
 
   it('updateTag bumps the version after the event is emitted', async () => {
-    const cache = makeCache();
-    (cache.get as jest.Mock).mockResolvedValueOnce('4'); // current version
+    const { cache, rankingCache } = makeRankingCache();
+    cache.get.mockResolvedValueOnce('4');
     const bus = makeBus();
     const service = new TagDomainService(
       {
         findById: jest.fn(),
-        update: jest.fn(async ({ tagId }: { tagId: string; patch: unknown; nowIso: string }) => ({
-          tagId,
-          name: 'Mathematics',
-          slug: 'math',
-          deletedAt: null,
-          createdAt: '2026-01-01T00:00:00.000Z',
-          updatedAt: '2026-01-02T00:00:00.000Z',
-        })),
+        update: jest.fn(
+          async ({
+            tagId,
+          }: {
+            tagId: string;
+            patch: unknown;
+            nowIso: string;
+          }): Promise<TagRow> => ({
+            tagId,
+            name: 'Mathematics',
+            slug: 'math',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          }),
+        ),
       } as unknown as TagRepositoryPort,
       {
         followTag: jest.fn(),
@@ -197,21 +145,21 @@ describe('TagDomainService — ranking cache version bumps', () => {
         getTrendingTags: jest.fn(),
       },
       bus,
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
     await service.updateTag('tag-1', baseUpdateCommand);
 
     expect(bus.emitTagUpdated).toHaveBeenCalledTimes(1);
-    const incrCalls = (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mock.calls;
+    const incrCalls = cache.incrementCounterWithInitialTtlSeconds.mock.calls;
     expect(incrCalls).toHaveLength(1);
     expect(incrCalls[0][0]).toBe('tag:ranking:version');
   });
 
   it('deleteTag still bumps the version (regression guard)', async () => {
-    const cache = makeCache();
-    (cache.get as jest.Mock).mockResolvedValueOnce(null);
+    const { cache, rankingCache } = makeRankingCache();
+    cache.get.mockResolvedValueOnce(null);
     const bus = makeBus();
     const service = new TagDomainService(
       {
@@ -229,20 +177,20 @@ describe('TagDomainService — ranking cache version bumps', () => {
         getTrendingTags: jest.fn(),
       },
       bus,
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
     await service.deleteTag('tag-1');
 
     expect(bus.emitTagDeleted).toHaveBeenCalledTimes(1);
-    expect((cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mock.calls[0][0]).toBe(
+    expect(cache.incrementCounterWithInitialTtlSeconds.mock.calls[0][0]).toBe(
       'tag:ranking:version',
     );
   });
 
   it('getPopularTags uses a versioned cache key with stampede protection', async () => {
-    const cache = makeCache();
+    const { cache, rankingCache } = makeRankingCache();
     const rows = [{ slug: 'math', count: 5 }];
     const tagRankingRepository = {
       findRelatedBySlug: jest.fn(),
@@ -255,7 +203,7 @@ describe('TagDomainService — ranking cache version bumps', () => {
       {} as unknown as TagFollowRepositoryPort,
       tagRankingRepository,
       bus,
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
@@ -272,8 +220,8 @@ describe('TagDomainService — ranking cache version bumps', () => {
   });
 
   it('getPopularTags reads via cache and writes through on miss', async () => {
-    const cache = makeCache();
-    (cache.getOrSetWithStampedeProtection as jest.Mock).mockImplementation(
+    const { cache, rankingCache } = makeRankingCache();
+    cache.getOrSetWithStampedeProtection.mockImplementation(
       async (_key: string, _ttl: number, fetcher: () => Promise<unknown>) => fetcher(),
     );
     const rows = [{ slug: 'math', count: 5 }];
@@ -287,7 +235,7 @@ describe('TagDomainService — ranking cache version bumps', () => {
       {} as unknown as TagFollowRepositoryPort,
       tagRankingRepository,
       makeBus(),
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
@@ -298,10 +246,8 @@ describe('TagDomainService — ranking cache version bumps', () => {
   });
 
   it('propagates error when cache completely fails', async () => {
-    const cache = makeCache();
-    (cache.getOrSetWithStampedeProtection as jest.Mock).mockRejectedValue(
-      new Error('redis completely down'),
-    );
+    const { cache, rankingCache } = makeRankingCache();
+    cache.getOrSetWithStampedeProtection.mockRejectedValue(new Error('redis completely down'));
     const tagRankingRepository = {
       findRelatedBySlug: jest.fn(),
       getPopularTags: jest.fn(),
@@ -312,10 +258,58 @@ describe('TagDomainService — ranking cache version bumps', () => {
       {} as unknown as TagFollowRepositoryPort,
       tagRankingRepository,
       makeBus(),
-      cache as unknown as RedisService,
+      rankingCache,
       makeLogger(),
     );
 
     await expect(service.getPopularTags({ limit: 10 })).rejects.toThrow('redis completely down');
+  });
+
+  it('maps name_conflict and slug_conflict repository errors to distinct domain errors', async () => {
+    const { rankingCache } = makeRankingCache();
+    const createMock = jest
+      .fn()
+      .mockRejectedValueOnce(new TagRepositoryConstraintError('name_conflict'))
+      .mockRejectedValueOnce(new TagRepositoryConstraintError('slug_conflict'));
+
+    const service = new TagDomainService(
+      { create: createMock } as unknown as TagRepositoryPort,
+      {} as unknown as TagFollowRepositoryPort,
+      {} as unknown as TagRankingRepositoryPort,
+      makeBus(),
+      rankingCache,
+      makeLogger(),
+    );
+
+    await expect(service.createTag(baseCreateCommand)).rejects.toBeInstanceOf(TagNameConflictError);
+    await expect(service.createTag(baseCreateCommand)).rejects.toBeInstanceOf(TagSlugConflictError);
+  });
+
+  it('throws TagNotFoundError when deleteTag softDelete returns false', async () => {
+    const { rankingCache } = makeRankingCache();
+    const service = new TagDomainService(
+      { softDelete: jest.fn(async () => false) } as unknown as TagRepositoryPort,
+      {} as unknown as TagFollowRepositoryPort,
+      {} as unknown as TagRankingRepositoryPort,
+      makeBus(),
+      rankingCache,
+      makeLogger(),
+    );
+
+    await expect(service.deleteTag('missing-tag')).rejects.toBeInstanceOf(TagNotFoundError);
+  });
+
+  it('throws BadRequestException for invalid tag slug', async () => {
+    const { rankingCache } = makeRankingCache();
+    const service = new TagDomainService(
+      {} as unknown as TagRepositoryPort,
+      {} as unknown as TagFollowRepositoryPort,
+      {} as unknown as TagRankingRepositoryPort,
+      makeBus(),
+      rankingCache,
+      makeLogger(),
+    );
+
+    await expect(service.getTagBySlug('BAD_SLUG!')).rejects.toBeInstanceOf(BadRequestException);
   });
 });

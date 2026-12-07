@@ -1,19 +1,24 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import {
   DEFAULT_RETRY_QUEUE_DLQ_KEYS,
   retryQueueConfig,
   type RetryQueueConfig,
 } from '@/core/config';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
 import { RetryQueue } from '@/common/events/retry-queue';
+import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
+import { COIN_DOMAIN_EVENT_BUS } from './coin-domain-event-bus.port';
+
+import type { CoinDomainEventBusPort } from './coin-domain-event-bus.port';
 import type {
   CoinBalanceChangedEvent,
-  CoinRefundedEvent,
+  CoinDomainEvent,
   CoinTransactionRecordedEvent,
 } from './coin-domain.events';
-import { COIN_DOMAIN_EVENT_BUS, type CoinDomainEventBusPort } from './coin-domain-event-bus.port';
-import type { CoinDomainEvent } from './coin-domain.events';
 
 export { COIN_DOMAIN_EVENT_BUS };
 
@@ -82,17 +87,6 @@ export class CoinDomainEventBus implements CoinDomainEventBusPort, OnModuleInit,
       eventType: 'coin.transaction_recorded',
       userId: event.userId,
       reason: event.reason,
-    });
-    this.retryQueue.dispatch(event);
-  }
-
-  emitRefunded(event: CoinRefundedEvent): void {
-    this.logger.debug({
-      event: 'coin_event_emitted',
-      eventType: 'coin.refunded',
-      userId: event.userId,
-      refundAmount: event.refundAmount,
-      refundReason: event.refundReason,
     });
     this.retryQueue.dispatch(event);
   }

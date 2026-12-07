@@ -7,7 +7,6 @@ import {
   bookmarkedQuizzes,
   categories,
   quizzes,
-  quizReviews,
   quizTags,
   tags,
 } from '@/core/database/schema';
@@ -217,10 +216,20 @@ export class BookmarkRepository implements BookmarkRepositoryPort {
       return [];
     }
 
+    const activeQuizzes = await this.db
+      .select({ quizId: quizzes.quizId })
+      .from(quizzes)
+      .where(and(inArray(quizzes.quizId, params.quizIds), notDeleted(quizzes.deletedAt)));
+
+    const activeQuizIds = activeQuizzes.map((q) => q.quizId);
+    if (activeQuizIds.length === 0) {
+      return [];
+    }
+
     const insertedRows = await this.db
       .insert(bookmarkedQuizzes)
       .values(
-        params.quizIds.map((quizId) => ({
+        activeQuizIds.map((quizId) => ({
           collectionId: params.collectionId,
           quizId,
           bookmarkedAt: params.nowIso,
@@ -353,23 +362,35 @@ export class BookmarkRepository implements BookmarkRepositoryPort {
     const [summary, topCategories, topTags] = await Promise.all([
       this.db
         .select({
-          totalBookmarks: sql<number>`COUNT(${bookmarkedQuizzes.bookmarkId})::int`,
+          totalBookmarks: sql<number>`COUNT(DISTINCT ${bookmarkedQuizzes.bookmarkId})::int`,
           totalQuizzes: sql<number>`COUNT(DISTINCT ${bookmarkedQuizzes.quizId})::int`,
-          averageQuizRating: sql<number>`ROUND(COALESCE(AVG(${quizReviews.rating}::numeric), 0), 2)`,
-          uniqueCategories: sql<number>`COUNT(DISTINCT ${quizzes.categoryId})::int`,
-          uniqueTags: sql<number>`COUNT(DISTINCT ${quizTags.tagId})::int`,
+          averageQuizRating: sql<number>`COALESCE((
+            SELECT ROUND(AVG(qr.rating::numeric), 2)
+            FROM quiz_reviews qr
+            INNER JOIN bookmarked_quizzes bq2 ON bq2.quiz_id = qr.quiz_id
+            INNER JOIN quizzes q2 ON q2.quiz_id = bq2.quiz_id AND q2.deleted_at IS NULL
+            WHERE bq2.collection_id = ${collectionId}
+              AND qr.deleted_at IS NULL
+          ), 0)`,
+          uniqueCategories: sql<number>`COUNT(DISTINCT ${categories.categoryId})::int`,
+          uniqueTags: sql<number>`COUNT(DISTINCT ${tags.tagId})::int`,
         })
         .from(bookmarkCollections)
         .leftJoin(
           bookmarkedQuizzes,
           eq(bookmarkCollections.collectionId, bookmarkedQuizzes.collectionId),
         )
-        .leftJoin(quizzes, eq(bookmarkedQuizzes.quizId, quizzes.quizId))
-        .leftJoin(quizReviews, eq(quizzes.quizId, quizReviews.quizId))
+        .leftJoin(
+          quizzes,
+          and(eq(bookmarkedQuizzes.quizId, quizzes.quizId), notDeleted(quizzes.deletedAt)),
+        )
+        .leftJoin(
+          categories,
+          and(eq(quizzes.categoryId, categories.categoryId), notDeleted(categories.deletedAt)),
+        )
         .leftJoin(quizTags, eq(quizzes.quizId, quizTags.quizId))
-        .where(
-          and(eq(bookmarkCollections.collectionId, collectionId), notDeleted(quizzes.deletedAt)),
-        ),
+        .leftJoin(tags, and(eq(quizTags.tagId, tags.tagId), notDeleted(tags.deletedAt)))
+        .where(eq(bookmarkCollections.collectionId, collectionId)),
       this.db.execute<{
         category_id: string;
         name: string;

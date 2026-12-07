@@ -56,10 +56,7 @@ export const friendships = pgTable(
       table.deletedAt.asc().nullsLast().op('timestamptz_ops'),
     ),
     uniqueIndex('uq_friendships_pair')
-      .on(
-        table.requesterId.asc().nullsLast().op('uuid_ops'),
-        table.addresseeId.asc().nullsLast().op('uuid_ops'),
-      )
+      .on(sql`LEAST(requester_id, addressee_id)`, sql`GREATEST(requester_id, addressee_id)`)
       .where(sql`deleted_at IS NULL`),
     foreignKey({
       columns: [table.requesterId],

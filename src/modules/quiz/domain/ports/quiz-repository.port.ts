@@ -67,6 +67,7 @@ export type QuizWithPublishedVersionRow = {
   publishedVersionPublishedAt: string | null;
   publishedVersionArchivedAt: string | null;
   publishedVersionUpdatedAt: string | null;
+  sortValue?: number;
 };
 
 export type QuizListFilters = {
@@ -77,6 +78,7 @@ export type QuizListFilters = {
   q?: string;
   sort?: 'newest' | 'popular' | 'top_rated' | 'trending';
   isHidden?: boolean;
+  featured?: boolean;
   minRating?: number;
 };
 
@@ -88,6 +90,7 @@ export type FindRelatedQuizzesParams = {
 export type QuizCursor = {
   createdAt: string;
   quizId: string;
+  sortValue?: number;
 };
 
 export type CreateQuizPayload = {
@@ -141,11 +144,17 @@ export type QuizStatsRow = {
 export interface QuizRepositoryPort {
   getActiveQuizRecordById(quizId: string): Promise<QuizRecordRow | null>;
 
-  getQuizWithPublishedVersionById(quizId: string): Promise<QuizWithPublishedVersionRow | null>;
+  getQuizWithPublishedVersionById(
+    quizId: string,
+    options?: { usePrimary?: boolean; includeHidden?: boolean },
+  ): Promise<QuizWithPublishedVersionRow | null>;
 
-  getQuizWithPublishedVersionBySlug(slug: string): Promise<QuizWithPublishedVersionRow | null>;
+  getQuizWithPublishedVersionBySlug(
+    slug: string,
+    options?: { includeHidden?: boolean },
+  ): Promise<QuizWithPublishedVersionRow | null>;
 
-  getTagsForQuiz(quizId: string): Promise<QuizTagRow[]>;
+  getTagsForQuiz(quizId: string, options?: { usePrimary?: boolean }): Promise<QuizTagRow[]>;
 
   getTagsForQuizIds(quizIds: string[]): Promise<Map<string, QuizTagRow[]>>;
 
@@ -198,7 +207,7 @@ export interface QuizRepositoryPort {
   updateQuizWithLinks(params: {
     quizId: string;
     patch: UpdateQuizPatch;
-    categoryId: string | null;
+    categoryId?: string | null;
     tagIds: string[] | null;
     nowIso: string;
   }): Promise<{

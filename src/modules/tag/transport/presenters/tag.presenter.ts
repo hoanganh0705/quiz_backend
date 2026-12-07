@@ -3,11 +3,9 @@ import { ApiResponse } from '@/common/responses/api-response';
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 import type { PaginationMeta } from '@/common/responses/pagination';
 import type { DeleteTagResponseDto } from '../../dto/response/delete-tag-response.dto';
-import type {
-  FollowedTagsResponseDto,
-  RankedTagResponseDto,
-  TagAnalyticsResponseDto,
-} from '../../dto/response/parity-response.dto';
+import type { FollowedTagsResponseDto } from '../../dto/response/followed-tags-response.dto';
+import type { RankedTagResponseDto } from '../../dto/response/ranked-tag-response.dto';
+import type { TagAnalyticsResponseDto } from '../../dto/response/tag-analytics-response.dto';
 import type { QuizListResponseDto } from '@/modules/quiz/dto/response/quiz-list-response.dto';
 import type { TagListResponseDto } from '../../dto/response/tag-list-response.dto';
 import type { TagResponseDto } from '../../dto/response/tag-response.dto';
@@ -16,7 +14,6 @@ import type { TagResponseDto } from '../../dto/response/tag-response.dto';
 export class TagPresenter {
   private static readonly ok = <T>(payload: T): ApiResponseEnvelope<T> => ApiResponse.ok(payload);
 
-  readonly getTagById = TagPresenter.ok<TagResponseDto>;
   readonly getTagBySlug = TagPresenter.ok<TagResponseDto>;
   readonly getTagAnalytics = TagPresenter.ok<TagAnalyticsResponseDto>;
   readonly createTag = TagPresenter.ok<TagResponseDto>;
@@ -36,5 +33,4 @@ export class TagPresenter {
   readonly getPopularTags = (items: RankedTagResponseDto[]) => ApiResponse.ok([...items]);
   readonly getTrendingTags = (items: RankedTagResponseDto[]) => ApiResponse.ok([...items]);
   readonly getRelatedTags = (items: TagResponseDto[]) => ApiResponse.ok([...items]);
-  readonly getTagsBySlugs = (items: TagResponseDto[]) => ApiResponse.ok([...items]);
 }

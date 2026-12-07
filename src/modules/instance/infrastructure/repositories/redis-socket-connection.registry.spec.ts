@@ -23,9 +23,9 @@ function makeCache(): CacheProvider {
 }
 
 describe('RedisSocketConnectionRegistry default TTL', () => {
-  it('uses a 5-minute default so healthy sockets survive transient disconnects', () => {
+  it('uses a 2-hour default so healthy sockets survive long-running quizzes', () => {
     const registry = new RedisSocketConnectionRegistry(makeCache(), makeLogger());
-    expect(registry.getTtlMs()).toBe(5 * 60 * 1000);
+    expect(registry.getTtlMs()).toBe(2 * 60 * 60 * 1000);
   });
 
   it('honors the setTtlMs operator knob', () => {
@@ -45,9 +45,9 @@ describe('RedisSocketConnectionRegistry default TTL', () => {
     const registry = new RedisSocketConnectionRegistry(cache, makeLogger());
     await registry.record('sock-1', { instanceId: 'i-1', userId: 'u-1' });
     expect(cache.set).toHaveBeenCalledWith(
-      'socket-connection:sock-1',
+      'instance:socket:sock-1',
       expect.any(String),
-      5 * 60 * 1000,
+      2 * 60 * 60 * 1000,
     );
   });
 });

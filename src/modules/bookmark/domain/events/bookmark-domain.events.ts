@@ -43,4 +43,21 @@ export class BookmarkRemovedEvent {
   }
 }
 
-export type BookmarkDomainEvent = BookmarkAddedEvent | BookmarkRemovedEvent;
+export class BookmarkCollectionUpdatedEvent {
+  constructor(
+    public readonly collectionId: string,
+    public readonly userId: string,
+    public readonly nowIso: string,
+  ) {}
+
+  get eventType(): 'bookmark.collection_updated' {
+    return 'bookmark.collection_updated';
+  }
+
+  get timestamp(): Date {
+    return new Date(this.nowIso);
+  }
+}
+
+export type BookmarkDomainEvent =
+  BookmarkAddedEvent | BookmarkRemovedEvent | BookmarkCollectionUpdatedEvent;

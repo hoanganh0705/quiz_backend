@@ -36,38 +36,33 @@ export class SocialRepository implements SocialRepositoryPort {
 
   // Cross-domain methods
   async getRelationshipStatus(userId: string, targetId: string): Promise<RelationshipStatus> {
-    const [friendRes, pendingRes] = await Promise.all([
-      this.db.execute<{ is_friend: boolean }>(sql`
-        SELECT EXISTS(
-          SELECT 1 FROM friendships f
-          WHERE ((f.requester_id = ${userId}::uuid AND f.addressee_id = ${targetId}::uuid)
-              OR (f.requester_id = ${targetId}::uuid AND f.addressee_id = ${userId}::uuid))
-            AND f.status = 'accepted'
-            AND f.deleted_at IS NULL
-        ) AS is_friend
+    const [statusRes, blockedResult, blockedByResult] = await Promise.all([
+      this.db.execute<{ is_friend: boolean; has_pending: boolean }>(sql`
+        SELECT
+          EXISTS(
+            SELECT 1 FROM friendships f
+            WHERE ((f.requester_id = ${userId}::uuid AND f.addressee_id = ${targetId}::uuid)
+                OR (f.requester_id = ${targetId}::uuid AND f.addressee_id = ${userId}::uuid))
+              AND f.status = 'accepted'
+              AND f.deleted_at IS NULL
+          ) AS is_friend,
+          EXISTS(
+            SELECT 1 FROM friendships f
+            WHERE ((f.requester_id = ${userId}::uuid AND f.addressee_id = ${targetId}::uuid)
+                OR (f.requester_id = ${targetId}::uuid AND f.addressee_id = ${userId}::uuid))
+              AND f.status = 'pending'
+              AND f.deleted_at IS NULL
+          ) AS has_pending
       `),
-      this.db.execute<{ has_pending: boolean }>(sql`
-        SELECT EXISTS(
-          SELECT 1 FROM friendships
-          WHERE requester_id = ${userId}::uuid
-            AND addressee_id = ${targetId}::uuid
-            AND status = 'pending'
-            AND deleted_at IS NULL
-        ) AS has_pending
-      `),
-    ]);
-
-    const [blockedResult, blockedByResult] = await Promise.all([
       this.blockRepository.isBlocked(userId, targetId),
       this.blockRepository.isBlocked(targetId, userId),
     ]);
 
-    const friendResult = friendRes.rows[0] as { is_friend: boolean } | undefined;
-    const pendingResult = pendingRes.rows[0] as { has_pending: boolean } | undefined;
+    const statusRow = statusRes.rows[0] as { is_friend: boolean; has_pending: boolean } | undefined;
 
     return {
-      isFriend: friendResult?.is_friend ?? false,
-      hasPendingRequest: pendingResult?.has_pending ?? false,
+      isFriend: statusRow?.is_friend ?? false,
+      hasPendingRequest: statusRow?.has_pending ?? false,
       isBlocked: blockedResult,
       isBlockedBy: blockedByResult,
     };
@@ -97,7 +92,10 @@ export class SocialRepository implements SocialRepositoryPort {
             CASE WHEN f.requester_id = ${userId}::uuid THEN f.addressee_id ELSE f.requester_id END AS target_id,
             'friend' AS relationship_type
           FROM friendships f
-          WHERE (f.requester_id = ${userId}::uuid OR f.addressee_id = ${userId}::uuid)
+          WHERE (
+              (f.requester_id = ${userId}::uuid AND f.addressee_id = ANY(${targetIds}::uuid[]))
+              OR (f.addressee_id = ${userId}::uuid AND f.requester_id = ANY(${targetIds}::uuid[]))
+            )
             AND f.status = 'accepted'
             AND f.deleted_at IS NULL
         ),
@@ -105,6 +103,7 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT addressee_id AS target_id, 'pending_sent' AS relationship_type
           FROM friendships
           WHERE requester_id = ${userId}::uuid
+            AND addressee_id = ANY(${targetIds}::uuid[])
             AND status = 'pending'
             AND deleted_at IS NULL
         ),
@@ -112,6 +111,7 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT requester_id AS target_id, 'pending_received' AS relationship_type
           FROM friendships
           WHERE addressee_id = ${userId}::uuid
+            AND requester_id = ANY(${targetIds}::uuid[])
             AND status = 'pending'
             AND deleted_at IS NULL
         ),
@@ -119,12 +119,14 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT blocked_id AS target_id, 'blocked' AS relationship_type
           FROM blocked_users
           WHERE blocker_id = ${userId}::uuid
+            AND blocked_id = ANY(${targetIds}::uuid[])
             AND deleted_at IS NULL
         ),
         blocked_by_cte AS (
           SELECT blocker_id AS target_id, 'blocked_by' AS relationship_type
           FROM blocked_users
           WHERE blocked_id = ${userId}::uuid
+            AND blocker_id = ANY(${targetIds}::uuid[])
             AND deleted_at IS NULL
         ),
         all_relationships AS (

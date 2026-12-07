@@ -1,5 +1,5 @@
-import type { CoinReason } from '../types/coin.types';
 import type { CoinReferenceType } from '../ports/coin-repository.port';
+import type { CoinReason } from '../types/coin.types';
 
 export interface CoinBalanceChangedEvent {
   readonly eventType: 'coin.balance_changed';
@@ -24,19 +24,4 @@ export interface CoinTransactionRecordedEvent {
   readonly timestamp: Date;
 }
 
-export interface CoinRefundedEvent {
-  readonly eventType: 'coin.refunded';
-  readonly refundId: string;
-  readonly userId: string;
-  readonly originalTransactionId: string;
-  readonly originalReason: CoinReason;
-  readonly refundAmount: number;
-  readonly balanceAfter: number;
-  readonly refundReason: string;
-  readonly referenceType: CoinReferenceType | null;
-  readonly referenceId: string | null;
-  readonly timestamp: Date;
-}
-
-export type CoinDomainEvent =
-  CoinBalanceChangedEvent | CoinTransactionRecordedEvent | CoinRefundedEvent;
+export type CoinDomainEvent = CoinBalanceChangedEvent | CoinTransactionRecordedEvent;

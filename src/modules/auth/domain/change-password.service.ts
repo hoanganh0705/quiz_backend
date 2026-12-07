@@ -1,9 +1,13 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
-import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
+
 import { SecurityConfig } from '../config/security.config';
+
 import { InvalidPasswordError, PasswordReuseError, UserNotFoundError } from './errors';
+import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
+import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { SessionService } from './session.service';
 
 @Injectable()
 export class ChangePasswordService {
@@ -13,6 +17,7 @@ export class ChangePasswordService {
     @Inject(PASSWORD_PROVIDER)
     private readonly passwordProvider: PasswordProvider,
     private readonly securityConfig: SecurityConfig,
+    private readonly sessionService: SessionService,
     @InjectPinoLogger(ChangePasswordService.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -81,24 +86,33 @@ export class ChangePasswordService {
     const nowIso = new Date().toISOString();
     const newPasswordHash = await this.passwordProvider.hash(newPassword);
 
-    // The repository owns the transaction: it atomically archives the old hash to
-    // password_history (pruning if needed), updates the user's password,
-    // revokes all other sessions, and writes the outbox event.
-    // All four operations share one pg_advisory_xact_lock.
+    let revokedSessions: Awaited<
+      ReturnType<UserRepositoryPort['changePasswordAndRevokeOtherSessions']>
+    >['revokedSessions'];
+
     try {
-      await this.userRepository.changePasswordAndRevokeOtherSessions({
+      const result = await this.userRepository.changePasswordAndRevokeOtherSessions({
         userId,
         passwordHash: newPasswordHash,
         currentSessionId,
         nowIso,
         previousPasswordHash: credentials.passwordHash,
         maxHistorySize: this.securityConfig.maxPasswordHistorySize,
-        eventPayload: { eventType: 'password_changed', userId, timestamp: nowIso, ipAddress },
+        eventPayload: {
+          eventType: 'password_changed',
+          userId,
+          sessionId: currentSessionId,
+          timestamp: nowIso,
+          ipAddress,
+        },
       });
+      revokedSessions = result.revokedSessions;
     } catch (error) {
       this.logAtomicFailure(userId, error);
       throw error;
     }
+
+    await this.sessionService.notifySessionsRevoked(revokedSessions, 'password_changed');
 
     this.logger.info({ event: 'auth_password_changed', userId });
 

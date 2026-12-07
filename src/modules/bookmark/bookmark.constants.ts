@@ -8,3 +8,9 @@ export const BOOKMARK_MOVE_SAME_COLLECTION_MESSAGE =
   'Source and target collections must be different';
 
 export const ANALYTICS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+export const ANALYTICS_CACHE_PREFIX = 'bookmark:collection:';
+
+export const BOOKMARK_SEARCH_MIN_LENGTH = 3;
+export const BOOKMARK_SEARCH_MAX_LENGTH = 64;
+export const BOOKMARK_BULK_MAX_ITEMS = 100;
+export const BOOKMARK_DEFAULT_PAGE_LIMIT = 10;

@@ -1,52 +1,62 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { buildSlug, normalizeSlugOrThrow } from '@/common/utils/slug.util';
+
 import { hasOwn } from '@/common/utils/object.util';
+import { buildSlug, normalizeSlugOrThrow } from '@/common/utils/slug.util';
+
+import { TagRankingCache } from '../infrastructure/cache/tag-ranking-cache.service';
+import { TagRepositoryConstraintError } from '../infrastructure/repositories/tag.repository.errors';
 import { TAG_SLUG_EMPTY_MESSAGE, TAG_SLUG_INVALID_MESSAGE } from '../tag.constants';
 import {
-  TAG_REPOSITORY_PORT,
-  TAG_FOLLOW_REPOSITORY_PORT,
-  TAG_RANKING_REPOSITORY_PORT,
-  type TagRepositoryPort,
-  type TagFollowRepositoryPort,
-  type TagRankingRepositoryPort,
-  type TagRow,
-  type FollowedTagRow,
-  type RankedTagRow,
-} from './ports';
-import {
   TagAlreadyActiveError,
+  TagNameConflictError,
   TagNotFoundError,
   TagRestoreInvariantError,
   TagSlugConflictError,
 } from './errors';
-import type {
-  CreateTagCommand,
-  ListTagsQuery,
-  ListFollowedTagsQuery,
-  TagRankingQuery,
-  RelatedTagsQuery,
-  UpdateTagCommand,
-} from './types/tag-commands';
-import { TagRepositoryConstraintError } from '../infrastructure/repositories/tag.repository.errors';
-import {
-  TAG_DOMAIN_EVENT_BUS,
-  type TagDomainEventBusPort,
-} from './events/tag-domain-event-bus.port';
 import {
   TagCreatedEvent,
-  TagUpdatedEvent,
   TagDeletedEvent,
-  TagRestoredEvent,
   TagFollowedEvent,
+  TagRestoredEvent,
   TagUnfollowedEvent,
+  TagUpdatedEvent,
 } from './events/tag-domain.events';
-import { RedisService } from '@/core/redis/redis.service';
+import {
+  TAG_DOMAIN_EVENT_BUS,
+  TAG_FOLLOW_REPOSITORY_PORT,
+  TAG_RANKING_REPOSITORY_PORT,
+  TAG_REPOSITORY_PORT,
+} from './ports';
 
-const RANKING_CACHE_TTL_MS = 10 * 60 * 1000;
-const STAMPEDE_LOCK_TTL_MS = 5_000;
-const STAMPEDE_RETRY_DELAY_MS = 50;
-const STAMPEDE_MAX_RETRIES = 10;
+import type {
+  FollowedTagRow,
+  RankedTagRow,
+  TagDomainEventBusPort,
+  TagFollowRepositoryPort,
+  TagRankingRepositoryPort,
+  TagRepositoryPort,
+  TagRow,
+} from './ports';
+import type {
+  CreateTagCommand,
+  ListFollowedTagsQuery,
+  ListTagsQuery,
+  RelatedTagsQuery,
+  TagRankingQuery,
+  UpdateTagCommand,
+} from './types/tag-commands';
+
+const mapTagConstraintError = (error: unknown): never => {
+  if (error instanceof TagRepositoryConstraintError) {
+    if (error.constraint === 'name_conflict') {
+      throw new TagNameConflictError();
+    }
+    throw new TagSlugConflictError();
+  }
+  throw error;
+};
 
 @Injectable()
 export class TagDomainService {
@@ -59,7 +69,7 @@ export class TagDomainService {
     private readonly tagRankingRepository: TagRankingRepositoryPort,
     @Inject(TAG_DOMAIN_EVENT_BUS)
     private readonly eventBus: TagDomainEventBusPort,
-    private readonly cache: RedisService,
+    private readonly tagRankingCache: TagRankingCache,
     @InjectPinoLogger(TagDomainService.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -116,21 +126,6 @@ export class TagDomainService {
     return tag;
   }
 
-  async getTagsBySlugs(slugs: string[]): Promise<TagRow[]> {
-    const normalized = Array.from(
-      new Set(
-        slugs
-          .map((slug) => slug.trim())
-          .filter((slug) => slug.length > 0)
-          .map((slug) => this.normalizeSlug(slug)),
-      ),
-    );
-
-    if (normalized.length === 0) return [];
-
-    return this.tagRepository.findBySlugs(normalized);
-  }
-
   async getRelatedTags(slug: string, query: RelatedTagsQuery): Promise<TagRow[]> {
     const normalizedSlug = this.normalizeSlug(slug);
     const relatedTags = await this.tagRankingRepository.findRelatedBySlug({
@@ -161,15 +156,12 @@ export class TagDomainService {
         slug,
         errorName: error instanceof Error ? error.name : 'UNKNOWN',
       });
-      if (error instanceof TagRepositoryConstraintError && error.constraint === 'slug_conflict') {
-        throw new TagSlugConflictError();
-      }
-      throw error;
+      return mapTagConstraintError(error);
     }
 
     this.logger.info({ event: 'tag_created', tagId: tag.tagId, slug });
     this.eventBus.emitTagCreated(new TagCreatedEvent(tag.tagId, name, slug, nowIso));
-    await this.invalidateRankingCache();
+    await this.tagRankingCache.invalidateAll();
 
     return tag;
   }
@@ -177,11 +169,11 @@ export class TagDomainService {
   async updateTag(tagId: string, payload: UpdateTagCommand): Promise<TagRow> {
     const patch: { name?: string; slug?: string } = {};
 
-    if (hasOwn(payload, 'name') && payload.name !== undefined) {
+    if (hasOwn(payload, 'name') && typeof payload.name === 'string') {
       patch.name = payload.name.trim();
     }
 
-    if (hasOwn(payload, 'slug') && payload.slug !== undefined) {
+    if (hasOwn(payload, 'slug') && typeof payload.slug === 'string') {
       patch.slug = this.normalizeSlug(payload.slug);
     }
 
@@ -200,10 +192,7 @@ export class TagDomainService {
         tagId,
         errorName: error instanceof Error ? error.name : 'UNKNOWN',
       });
-      if (error instanceof TagRepositoryConstraintError && error.constraint === 'slug_conflict') {
-        throw new TagSlugConflictError();
-      }
-      throw error;
+      return mapTagConstraintError(error);
     }
 
     if (!updated) {
@@ -213,7 +202,7 @@ export class TagDomainService {
 
     this.logger.info({ event: 'tag_updated', tagId });
     this.eventBus.emitTagUpdated(new TagUpdatedEvent(tagId, nowIso));
-    await this.invalidateRankingCache();
+    await this.tagRankingCache.invalidateAll();
 
     return updated;
   }
@@ -227,7 +216,7 @@ export class TagDomainService {
     }
     this.logger.info({ event: 'tag_deleted', tagId });
     this.eventBus.emitTagDeleted(new TagDeletedEvent(tagId, nowIso));
-    await this.invalidateRankingCache();
+    await this.tagRankingCache.invalidateAll();
   }
 
   async restoreTag(tagId: string): Promise<TagRow> {
@@ -250,11 +239,16 @@ export class TagDomainService {
     try {
       restored = await this.tagRepository.restore(tagId, nowIso);
     } catch (error: unknown) {
-      if (error instanceof TagRepositoryConstraintError && error.constraint === 'slug_conflict') {
-        this.logger.warn({ event: 'tag_restore_slug_conflict', tagId });
-        throw new TagSlugConflictError();
+      if (error instanceof TagRepositoryConstraintError) {
+        this.logger.warn({
+          event:
+            error.constraint === 'name_conflict'
+              ? 'tag_restore_name_conflict'
+              : 'tag_restore_slug_conflict',
+          tagId,
+        });
       }
-      throw error;
+      return mapTagConstraintError(error);
     }
 
     if (!restored) {
@@ -264,7 +258,7 @@ export class TagDomainService {
 
     this.logger.info({ event: 'tag_restored', tagId });
     this.eventBus.emitTagRestored(new TagRestoredEvent(tagId, nowIso));
-    await this.invalidateRankingCache();
+    await this.tagRankingCache.invalidateAll();
     return restored;
   }
 
@@ -327,55 +321,15 @@ export class TagDomainService {
 
   async getPopularTags(query: TagRankingQuery): Promise<RankedTagRow[]> {
     const limit = query.limit ?? 10;
-    const cacheKey = await this.buildRankingCacheKey('tag:ranking:popular', limit);
-
-    return this.cache.getOrSetWithStampedeProtection<RankedTagRow[]>(
-      cacheKey,
-      RANKING_CACHE_TTL_MS,
-      () => this.tagRankingRepository.getPopularTags(limit),
-      STAMPEDE_LOCK_TTL_MS,
-      STAMPEDE_RETRY_DELAY_MS,
-      STAMPEDE_MAX_RETRIES,
+    return this.tagRankingCache.getOrSetPopular(limit, () =>
+      this.tagRankingRepository.getPopularTags(limit),
     );
   }
 
   async getTrendingTags(query: TagRankingQuery): Promise<RankedTagRow[]> {
     const limit = query.limit ?? 10;
-    const cacheKey = await this.buildRankingCacheKey('tag:ranking:trending', limit);
-
-    return this.cache.getOrSetWithStampedeProtection<RankedTagRow[]>(
-      cacheKey,
-      RANKING_CACHE_TTL_MS,
-      () => this.tagRankingRepository.getTrendingTags(limit),
-      STAMPEDE_LOCK_TTL_MS,
-      STAMPEDE_RETRY_DELAY_MS,
-      STAMPEDE_MAX_RETRIES,
+    return this.tagRankingCache.getOrSetTrending(limit, () =>
+      this.tagRankingRepository.getTrendingTags(limit),
     );
-  }
-
-  /**
-   * Bump the cache version so future reads bypass any stale ranking entries
-   * stored under previous versions. The stored value is a monotonically
-   * increasing counter — missing keys are treated as 0 so the first
-   * invalidation writes 1, not the previous 1 (which would have caused
-   * version collisions on cold restart).
-   */
-  private async invalidateRankingCache(): Promise<void> {
-    await this.cache.incrementCounterWithInitialTtlSeconds('tag:ranking:version', 86_400);
-  }
-
-  private async buildRankingCacheKey(namespace: string, limit: number): Promise<string> {
-    const version = await this.getRankingVersion();
-    return `${namespace}:${limit}:v${version}`;
-  }
-
-  /**
-   * Read the current ranking cache version, defaulting to 0 when no
-   * invalidation has happened yet. Callers build their cache keys as
-   * `:limit:v${version}` so a bump in this value forces a fresh fetch.
-   */
-  private async getRankingVersion(): Promise<number> {
-    const version = await this.cache.get('tag:ranking:version');
-    return Number(version ?? '0') || 0;
   }
 }

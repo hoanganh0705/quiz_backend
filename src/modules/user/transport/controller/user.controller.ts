@@ -16,7 +16,11 @@ import { Public } from '@/common/decorators/public.decorator';
 import { ApiAuth } from '@/common/swagger/swagger-decorators';
 import { ListQuizzesQueryDto } from '@/modules/quiz/dto/request/list-quizzes-query.dto';
 import { RecentlyPlayedQuizzesService } from '../../application/recently-played-quizzes.service';
-import { RecentlyPlayedQuizzesResponseDto } from '../../dto/response/recently-played-quizzes.dto';
+import { RecentlyPlayedQuizItemDto } from '../../dto/response/recently-played-quizzes.dto';
+import {
+  ListRecentlyPlayedQuizzesQueryDto,
+  RECENTLY_PLAYED_DEFAULT_LIMIT,
+} from '../../dto/request/list-recently-played-quizzes-query.dto';
 import { RecentlyPlayedCursorMapper } from '../../mappers/recently-played-cursor.mapper';
 import { UserProfileBundleService } from '../../application/user-profile-bundle.service';
 import { UserProfileBundleResponseDto } from '../../dto/response/user-profile-bundle.dto';
@@ -63,22 +67,15 @@ export class UserController {
       'Returns a cursor-paginated list of quizzes the authenticated user has completed, newest first. ' +
       'Replaces the client-side `recently_played_quizzes_v1` localStorage cache.',
   })
-  @ApiOkResourceList(RecentlyPlayedQuizzesResponseDto, 'cursor', {
+  @ApiOkResourceList(RecentlyPlayedQuizItemDto, 'cursor', {
     description: 'Recent quizzes returned',
   })
   async getRecentlyPlayedQuizzes(
     @CurrentUser('sub') userId: string,
-    @Query() query: ListQuizzesQueryDto,
+    @Query() query: ListRecentlyPlayedQuizzesQueryDto,
   ) {
-    let cursor: { playedAt: string; attemptId: string } | null = null;
-    if (query.cursor) {
-      try {
-        cursor = RecentlyPlayedCursorMapper.parse(query.cursor);
-      } catch {
-        cursor = null;
-      }
-    }
-    const limit = query.limit ?? 8;
+    const cursor = query.cursor ? RecentlyPlayedCursorMapper.parse(query.cursor) : null;
+    const limit = query.limit ?? RECENTLY_PLAYED_DEFAULT_LIMIT;
     const result = await this.recentlyPlayedQuizzesService.getRecentlyPlayed(userId, {
       cursor,
       limit,
@@ -147,10 +144,7 @@ export class UserController {
   @ApiAuth()
   @ApiOperation({
     summary: 'List my activity events',
-    description:
-      'Returns a cursor-paginated list of activity events for the authenticated user. ' +
-      'Honours the `showActivity` privacy flag (403 when the flag is false and the requester ' +
-      'is not the owner).',
+    description: 'Returns a cursor-paginated list of activity events for the authenticated user.',
   })
   @ApiUserActivityResponse()
   @ApiBadRequestAndInternal()
@@ -254,7 +248,7 @@ export class UserController {
     @OptionalCurrentUser() user: { sub?: string } | undefined,
     @Headers('accept-language') acceptLanguage?: string,
   ) {
-    const requesterId = user?.sub ?? userId;
+    const requesterId = user?.sub ?? null;
     const result = await this.userProfileBundleService.getBundleForUser(
       userId,
       requesterId,

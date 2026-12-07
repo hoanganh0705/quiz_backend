@@ -168,7 +168,7 @@ export class CommentService {
           throw new SelfParentError();
         }
 
-        const replyCount = await this.repo.countReplies(params.parentCommentId);
+        const replyCount = await this.repo.countReplies(params.parentCommentId, tx);
         if (replyCount >= MAX_REPLIES_PER_COMMENT) {
           throw new ReplyLimitExceededError(MAX_REPLIES_PER_COMMENT);
         }
@@ -180,11 +180,6 @@ export class CommentService {
         await this.repo.incrementRepliesCount(params.parentCommentId, 1, tx);
       }
 
-      const author = await this.repo.getAuthorForComment(comment.id, tx);
-      if (author === null) {
-        throw new CommentNotFoundError(comment.id);
-      }
-
       const parsedMentions = this.parseMentionUsernames(params.body);
       let mentionedUsers: UserPublicInfo[] = [];
       if (parsedMentions.length > 0) {
@@ -193,7 +188,7 @@ export class CommentService {
 
       return {
         comment,
-        author,
+        author: comment.author,
         parentAuthorId: parent?.authorId ?? null,
         mentionedUsers,
       };
@@ -260,7 +255,7 @@ export class CommentService {
   }
 
   async editComment(params: EditCommentParams): Promise<CommentView> {
-    return this.repo.transactionally(async (tx) => {
+    const updated = await this.repo.transactionally(async (tx) => {
       const existing = await this.repo.getCommentByIdForUpdate(params.commentId, tx);
       if (!existing) {
         throw new CommentNotFoundError(params.commentId);
@@ -280,28 +275,20 @@ export class CommentService {
         );
       }
 
-      const updated = await this.repo.editComment(params);
-      const author = await this.repo.getAuthorForComment(updated.id, tx);
-      if (author === null) {
-        throw new CommentNotFoundError(updated.id);
-      }
-      const fullCommentView: CommentView = {
-        ...updated,
-        author,
-      };
-
-      this.eventBus.emitCommentEdited({
-        eventType: 'comment_edited',
-        commentId: updated.id,
-        quizId: updated.quizId,
-        authorId: updated.authorId,
-        timestamp: new Date(),
-        snapshot: createCommentSnapshot(fullCommentView),
-      });
-
-      this.logger.info({ event: 'comment_edited', commentId: updated.id });
-      return updated;
+      return this.repo.editComment(params, tx);
     });
+
+    this.eventBus.emitCommentEdited({
+      eventType: 'comment_edited',
+      commentId: updated.id,
+      quizId: updated.quizId,
+      authorId: updated.authorId,
+      timestamp: new Date(),
+      snapshot: createCommentSnapshot(updated),
+    });
+
+    this.logger.info({ event: 'comment_edited', commentId: updated.id });
+    return updated;
   }
 
   async deleteComment(params: DeleteCommentParams): Promise<void> {
@@ -364,8 +351,9 @@ export class CommentService {
       const existing = await this.repo.getUserVoteForComment(userId, commentId, tx);
 
       let counts: { votesCount: number; upvotesCount: number; downvotesCount: number };
+      const removed = existing === value;
 
-      if (existing === value) {
+      if (removed) {
         await this.repo.removeVote({ userId, commentId }, tx);
         counts = await this.repo.incrementVoteCount(
           commentId,
@@ -391,24 +379,38 @@ export class CommentService {
       return {
         quizId: comment.quizId,
         counts,
+        removed,
       };
     });
 
     const votesCount = txResult.counts.votesCount;
 
-    this.eventBus.emitVoteCast({
-      eventType: 'vote_cast',
-      commentId,
-      quizId: txResult.quizId,
-      voterId: userId,
-      value,
-      timestamp: new Date(),
-      votesCount,
-      upvotesCount: txResult.counts.upvotesCount,
-      downvotesCount: txResult.counts.downvotesCount,
-    });
-
-    this.logger.debug({ event: 'vote_cast', userId, commentId, value });
+    if (txResult.removed) {
+      this.eventBus.emitVoteRemoved({
+        eventType: 'vote_removed',
+        commentId,
+        quizId: txResult.quizId,
+        voterId: userId,
+        timestamp: new Date(),
+        votesCount,
+        upvotesCount: txResult.counts.upvotesCount,
+        downvotesCount: txResult.counts.downvotesCount,
+      });
+      this.logger.debug({ event: 'vote_removed', userId, commentId });
+    } else {
+      this.eventBus.emitVoteCast({
+        eventType: 'vote_cast',
+        commentId,
+        quizId: txResult.quizId,
+        voterId: userId,
+        value,
+        timestamp: new Date(),
+        votesCount,
+        upvotesCount: txResult.counts.upvotesCount,
+        downvotesCount: txResult.counts.downvotesCount,
+      });
+      this.logger.debug({ event: 'vote_cast', userId, commentId, value });
+    }
   }
 
   async removeVote(params: { userId: string; commentId: string }): Promise<void> {
@@ -572,19 +574,18 @@ export class CommentService {
       }
     });
 
+    if (wasHidden) {
+      return {
+        commentId: params.commentId,
+        isHidden: true,
+        changed: false,
+      };
+    }
+
     const comment = await this.repo.getCommentById(params.commentId);
     if (comment === null) {
       throw new CommentNotFoundError(params.commentId);
     }
-
-    const author = await this.repo.getAuthorForComment(comment.id);
-    if (author === null) {
-      throw new CommentNotFoundError(comment.id);
-    }
-    const fullCommentView: CommentView = {
-      ...comment,
-      author,
-    };
 
     this.eventBus.emitCommentHidden({
       eventType: 'comment_hidden',
@@ -592,7 +593,7 @@ export class CommentService {
       quizId: comment.quizId,
       moderatorId: params.moderatorId,
       timestamp: new Date(),
-      snapshot: createCommentSnapshot(fullCommentView),
+      snapshot: createCommentSnapshot(comment),
     });
 
     this.logger.info({
@@ -604,7 +605,7 @@ export class CommentService {
     return {
       commentId: params.commentId,
       isHidden: true,
-      changed: !wasHidden,
+      changed: true,
     };
   }
 
@@ -619,6 +620,9 @@ export class CommentService {
     await this.repo.transactionally(async (tx) => {
       const comment = await this.repo.getCommentByIdForUpdate(params.commentId, tx);
       if (!comment) {
+        throw new CommentNotFoundError(params.commentId);
+      }
+      if (comment.deletedAt !== null) {
         throw new CommentNotFoundError(params.commentId);
       }
 
@@ -639,19 +643,18 @@ export class CommentService {
       });
     });
 
+    if (wasVisible) {
+      return {
+        commentId: params.commentId,
+        isHidden: false,
+        changed: false,
+      };
+    }
+
     const comment = await this.repo.getCommentById(params.commentId);
     if (comment === null) {
       throw new CommentNotFoundError(params.commentId);
     }
-
-    const author = await this.repo.getAuthorForComment(comment.id);
-    if (author === null) {
-      throw new CommentNotFoundError(comment.id);
-    }
-    const fullCommentView: CommentView = {
-      ...comment,
-      author,
-    };
 
     this.eventBus.emitCommentRestored({
       eventType: 'comment_restored',
@@ -659,7 +662,7 @@ export class CommentService {
       quizId: comment.quizId,
       moderatorId: params.moderatorId,
       timestamp: new Date(),
-      snapshot: createCommentSnapshot(fullCommentView),
+      snapshot: createCommentSnapshot(comment),
     });
 
     this.logger.info({
@@ -671,7 +674,7 @@ export class CommentService {
     return {
       commentId: params.commentId,
       isHidden: false,
-      changed: wasVisible,
+      changed: true,
     };
   }
 }

@@ -1,24 +1,24 @@
-import { Controller, Delete, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
-import { ApiParam, ApiQuery, ApiTags, ApiOperation } from '@nestjs/swagger';
+import { Controller, Delete, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { Public } from '@/common/decorators/public.decorator';
+
+import { ACHIEVEMENT_THROTTLE_VALUES } from '@/core/config/achievement-throttle.config';
+
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
-import { JwtGuard } from '@/common/guards/jwt.guard';
-import { ApiForbidden, ApiAuth, ApiNotFound } from '@/common/swagger/swagger-decorators';
-import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { Public } from '@/common/decorators/public.decorator';
 import { PaginationQueryDto } from '@/common/dto/pagination-query.dto';
-import { ACHIEVEMENT_THROTTLE_VALUES } from '@/core/config/achievement-throttle.config';
+import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
+import { ApiAuth, ApiForbidden, ApiNotFound } from '@/common/swagger/swagger-decorators';
+
 import { AchievementApplicationService } from '../../application/achievement.application.service';
-import { AchievementPresenter } from '../presenters/achievement.presenter';
-import { BadgeDetailsResponseDto } from '../../dto/response/badge-details-response.dto';
-import { BadgeProgressResponseDto } from '../../dto/response/badge-progress-response.dto';
+import { AchievementHistoryItemResponseDto } from '../../dto/response/achievement-history-item-response.dto';
 import { BadgeCatalogItemResponseDto } from '../../dto/response/badge-catalog-item-response.dto';
+import { BadgeDetailsResponseDto } from '../../dto/response/badge-details-response.dto';
 import { MyBadgeItemDto } from '../../dto/response/my-badges-response.dto';
 import { PublicAchievementProfileResponseDto } from '../../dto/response/public-achievement-profile-response.dto';
-import { UserBadgeAnalyticsResponseDto } from '../../dto/response/user-badge-analytics-response.dto';
-import { AchievementHistoryItemResponseDto } from '../../dto/response/achievement-history-item-response.dto';
+import { AchievementPresenter } from '../presenters/achievement.presenter';
 
 @ApiTags('achievements')
 @Controller('achievements')
@@ -56,7 +56,6 @@ export class AchievementController {
   }
 
   @Get('me/badges')
-  @UseGuards(JwtGuard)
   @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getMyBadges })
   @ApiAuth()
   @ApiOperation({
@@ -97,7 +96,6 @@ export class AchievementController {
   }
 
   @Delete('/users/:userId/badges/:badgeId')
-  @UseGuards(JwtGuard)
   @Permissions(Permission.ACHIEVEMENT_REVOKE)
   @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.revokeUserBadge })
   @ApiAuth()
@@ -117,7 +115,6 @@ export class AchievementController {
   }
 
   @Get('/users/:userId/achievements')
-  @UseGuards(JwtGuard)
   @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getPublicAchievementProfile })
   @ApiAuth()
   @ApiOperation({
@@ -141,7 +138,6 @@ export class AchievementController {
   }
 
   @Get('/users/me/achievements/history')
-  @UseGuards(JwtGuard)
   @Throttle({ default: ACHIEVEMENT_THROTTLE_VALUES.getMyAchievementHistory })
   @ApiAuth()
   @ApiOperation({
@@ -170,5 +166,4 @@ export class AchievementController {
     const items = await this.achievementApplicationService.getMyAchievementHistory(userId, query);
     return this.presenter.getMyAchievementHistory(items);
   }
-
 }

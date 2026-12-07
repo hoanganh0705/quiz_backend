@@ -1,18 +1,7 @@
-export interface UserSearchResult {
-  userId: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  avatarPublicId: string | null;
-}
+import type { UserPublicRow } from './user-repository.port';
 
-export interface UsernameSuggestion {
-  userId: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  avatarPublicId: string | null;
-}
+export type UserSearchResult = UserPublicRow;
+export type UsernameSuggestion = UserPublicRow;
 
 export interface UserSearchPort {
   searchUsers(query: string, limit: number, excludeUserId?: string): Promise<UserSearchResult[]>;

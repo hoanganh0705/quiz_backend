@@ -16,6 +16,8 @@ export {
 
 export {
   InvalidOAuthTokenError,
-  OAuthAccountAlreadyExistsError,
+  OAuthAccountAlreadyLinkedError,
   OAuthAccountLinkingRequiredError,
+  OAuthAccountNotFoundError,
+  OAuthUnlinkPasswordRequiredError,
 } from '../oauth/errors';

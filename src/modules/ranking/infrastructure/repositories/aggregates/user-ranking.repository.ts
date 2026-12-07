@@ -5,28 +5,33 @@
  */
 
 import { Inject, Injectable, Optional } from '@nestjs/common';
-import { DRIZZLE } from '@/core/database/drizzle.constants';
+
+import { asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
 import { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { eq, sql, desc, inArray, asc, count } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { DRIZZLE } from '@/core/database/drizzle.constants';
 import * as schema from '@/core/database/schema';
-import { userRanking, rankRecalculationWorkItems } from '@/core/database/schema';
-import {
-  TransactionalContext,
-  TRANSACTIONAL_CONTEXT,
-} from '@/common/interceptors/transactional-context';
+import { idempotencyKeys, rankRecalculationWorkItems, userRanking } from '@/core/database/schema';
+
 import { batchUpdateWithValues } from '@/common/database/batch-update';
+import {
+  TRANSACTIONAL_CONTEXT,
+  TransactionalContext,
+} from '@/common/interceptors/transactional-context';
+
+import { RankingMilestone, RankingPeriod } from '../../../domain/types/ranking.types';
+import {
+  getDayStartUtc,
+  getMonthStartUtc,
+  getWeekStartUtc,
+} from '../../../domain/utils/ranking-period-time.util';
+
 import type {
+  PeakRanksRow,
   UserRankingRow,
   UserRankingWithUserRow,
-  PeakRanksRow,
 } from '../../../domain/ports/ranking-repository.port';
-import {
-  RankingPeriod,
-  RankingMilestone,
-  getWeekStart,
-  getMonthStart,
-} from '../../../domain/types/ranking.types';
 
 type RawQueryResult<T> = {
   rows: T[];
@@ -83,21 +88,19 @@ export class UserRankingRepository {
   }
 
   private getDayStart(date: Date): Date {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
+    return getDayStartUtc(date);
   }
 
   private shouldResetWeekly(date: Date, lastWeeklyResetAt: string | null | undefined): boolean {
     if (!lastWeeklyResetAt) return false;
-    const weekStart = getWeekStart(date);
+    const weekStart = getWeekStartUtc(date);
     const lastReset = new Date(lastWeeklyResetAt);
     return weekStart > lastReset;
   }
 
   private shouldResetMonthly(date: Date, lastMonthlyResetAt: string | null | undefined): boolean {
     if (!lastMonthlyResetAt) return false;
-    const monthStart = getMonthStart(date);
+    const monthStart = getMonthStartUtc(date);
     const lastReset = new Date(lastMonthlyResetAt);
     return monthStart > lastReset;
   }
@@ -193,8 +196,8 @@ export class UserRankingRepository {
 
   async createUserRanking(userId: string): Promise<UserRankingRow> {
     const now = new Date().toISOString();
-    const weekStart = getWeekStart(new Date()).toISOString();
-    const monthStart = getMonthStart(new Date()).toISOString();
+    const weekStart = getWeekStartUtc(new Date()).toISOString();
+    const monthStart = getMonthStartUtc(new Date()).toISOString();
     const dayStart = this.getDayStart(new Date()).toISOString();
 
     const [result] = await this.db
@@ -268,23 +271,21 @@ export class UserRankingRepository {
         allTimeXp: sql`${userRanking.allTimeXp} + ${amount}`,
         weeklyXp: sql`CASE
           WHEN ${userRanking.lastWeeklyResetAt} < date_trunc('week', NOW() AT TIME ZONE 'UTC')
-            OR ${userRanking.lastMonthlyResetAt} < date_trunc('month', NOW() AT TIME ZONE 'UTC')
-          THEN 0
+          THEN ${amount}
           ELSE ${userRanking.weeklyXp} + ${amount}
         END`,
         monthlyXp: sql`CASE
           WHEN ${userRanking.lastMonthlyResetAt} < date_trunc('month', NOW() AT TIME ZONE 'UTC')
-          THEN 0
+          THEN ${amount}
           ELSE ${userRanking.monthlyXp} + ${amount}
         END`,
         dailyXp: sql`CASE
           WHEN ${userRanking.lastDailyResetAt} < date_trunc('day', NOW() AT TIME ZONE 'UTC')
-          THEN 0
+          THEN ${amount}
           ELSE ${userRanking.dailyXp} + ${amount}
         END`,
         lastWeeklyResetAt: sql`CASE
           WHEN ${userRanking.lastWeeklyResetAt} < date_trunc('week', NOW() AT TIME ZONE 'UTC')
-            OR ${userRanking.lastMonthlyResetAt} < date_trunc('month', NOW() AT TIME ZONE 'UTC')
           THEN date_trunc('week', NOW() AT TIME ZONE 'UTC')
           ELSE ${userRanking.lastWeeklyResetAt}
         END`,
@@ -445,19 +446,20 @@ export class UserRankingRepository {
     if (userIds.length === 0) return;
 
     const client = tx as typeof this.db;
-    const userIdsArray = sql.raw(
-      `ARRAY[${userIds.map((id) => `'${id.replace(/'/g, "''")}'::uuid`).join(',')}]`,
+    const userIdParams = sql.join(
+      userIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
     );
 
     await client.execute(sql`
       WITH users_with_pending AS (
         SELECT DISTINCT user_id
         FROM rank_recalculation_work_items
-        WHERE user_id = ANY(${userIdsArray})
+        WHERE user_id IN (${userIdParams})
       ),
       users_to_clear AS (
         SELECT u.user_id
-        FROM unnest(${userIdsArray}) AS u(user_id)
+        FROM unnest(ARRAY[${userIdParams}]) AS u(user_id)
         LEFT JOIN users_with_pending p ON p.user_id = u.user_id
         WHERE p.user_id IS NULL
       )
@@ -470,18 +472,19 @@ export class UserRankingRepository {
   private async executeClearDirtyFlags(
     userIds: string[],
   ): Promise<RawQueryResult<{ userId: string }>> {
-    const userIdsArray = sql.raw(
-      `ARRAY[${userIds.map((id) => `'${id.replace(/'/g, "''")}'::uuid`).join(',')}]`,
+    const userIdParams = sql.join(
+      userIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
     );
     return this.db.execute(sql<{ userId: string }>`
       WITH users_with_pending AS (
         SELECT DISTINCT user_id
         FROM rank_recalculation_work_items
-        WHERE user_id = ANY(${userIdsArray})
+        WHERE user_id IN (${userIdParams})
       ),
       users_to_clear AS (
         SELECT u.user_id
-        FROM unnest(${userIdsArray}) AS u(user_id)
+        FROM unnest(ARRAY[${userIdParams}]) AS u(user_id)
         LEFT JOIN users_with_pending p ON p.user_id = u.user_id
         WHERE p.user_id IS NULL
       )
@@ -511,12 +514,12 @@ export class UserRankingRepository {
       SET ${sql.raw(rankCol)} = ${rank},
           updated_at = ${nowIso}
       WHERE user_id = ${userId}::uuid
-      RETURNING ${sql.raw(rankCol)} AS previous_rank
+      RETURNING (SELECT previous_rank FROM prev) AS previous_rank
     `);
 
     if (result.rows.length === 0) return null;
     const previousRank = result.rows[0].previous_rank;
-    return previousRank;
+    return previousRank !== null && previousRank !== undefined ? Number(previousRank) : null;
   }
 
   async batchUpdateRanks(params: {
@@ -550,111 +553,74 @@ export class UserRankingRepository {
     if (params.updates.length === 0) return [];
     const nowIso = params.now.toISOString();
 
-    const userIdArray = sql.raw(
-      `ARRAY[${params.updates.map((u) => `'${u.userId.replace(/'/g, "''")}'::uuid`).join(',')}]`,
-    );
-    const periodArray = sql.raw(
-      `ARRAY[${params.updates.map((u) => `'${u.period}'::text`).join(',')}]`,
-    );
-    const rankArray = sql.raw(`ARRAY[${params.updates.map((u) => `${u.rank}`).join(',')}]`);
+    const byPeriod = new Map<RankingPeriod, Array<{ userId: string; rank: number }>>();
+    for (const u of params.updates) {
+      const list = byPeriod.get(u.period) ?? [];
+      list.push({ userId: u.userId, rank: u.rank });
+      byPeriod.set(u.period, list);
+    }
 
-    const _result = await this.executeRaw<{
-      user_id: string;
-      period: string;
-      prev_peak: number | null;
-    }>(sql`
-      WITH existing AS (
-        SELECT
-          ur.user_id,
-          CASE
-            WHEN ${sql.raw(
-              `ARRAY['all_time', 'weekly', 'monthly', 'daily'][1]`,
-            )} = ANY(${periodArray})
-            THEN (
-              SELECT peak_all_time_rank FROM user_ranking WHERE user_id = ur.user_id
-            )
-            ELSE NULL
-          END AS prev_peak_all_time,
-          CASE
-            WHEN ${sql.raw(`ARRAY['weekly'][1]`)} = ANY(${periodArray})
-            THEN (
-              SELECT peak_weekly_rank FROM user_ranking WHERE user_id = ur.user_id
-            )
-            ELSE NULL
-          END AS prev_peak_weekly,
-          CASE
-            WHEN ${sql.raw(`ARRAY['monthly'][1]`)} = ANY(${periodArray})
-            THEN (
-              SELECT peak_monthly_rank FROM user_ranking WHERE user_id = ur.user_id
-            )
-            ELSE NULL
-          END AS prev_peak_monthly,
-          CASE
-            WHEN ${sql.raw(`ARRAY['daily'][1]`)} = ANY(${periodArray})
-            THEN (
-              SELECT peak_daily_rank FROM user_ranking WHERE user_id = ur.user_id
-            )
-            ELSE NULL
-          END AS prev_peak_daily
-        FROM unnest(${userIdArray}) AS ur(user_id)
-      ),
-      updates AS (
-        SELECT
-          u.user_id,
-          u.period_idx,
-          CASE u.period_idx
-            WHEN 1 THEN 'all_time'
-            WHEN 2 THEN 'weekly'
-            WHEN 3 THEN 'monthly'
-            WHEN 4 THEN 'daily'
-          END AS period_name,
-          CASE u.period_idx
-            WHEN 1 THEN e.prev_peak_all_time
-            WHEN 2 THEN e.prev_peak_weekly
-            WHEN 3 THEN e.prev_peak_monthly
-            WHEN 4 THEN e.prev_peak_daily
-          END AS prev_peak,
-          CASE u.period_idx
-            WHEN 1 THEN
-              CASE WHEN e.prev_peak_all_time IS NULL OR e.prev_peak_all_time > u.rank
-                   THEN u.rank ELSE e.prev_peak_all_time END
-            WHEN 2 THEN
-              CASE WHEN e.prev_peak_weekly IS NULL OR e.prev_peak_weekly > u.rank
-                   THEN u.rank ELSE e.prev_peak_weekly END
-            WHEN 3 THEN
-              CASE WHEN e.prev_peak_monthly IS NULL OR e.prev_peak_monthly > u.rank
-                   THEN u.rank ELSE e.prev_peak_monthly END
-            WHEN 4 THEN
-              CASE WHEN e.prev_peak_daily IS NULL OR e.prev_peak_daily > u.rank
-                   THEN u.rank ELSE e.prev_peak_daily END
-          END AS new_peak
-        FROM (
-          SELECT user_id, rank,
-            generate_series(1, array_length(${rankArray}, 1)) AS period_idx
-          FROM unnest(${userIdArray}, ${rankArray}) AS t(user_id, rank)
-        ) u
-        JOIN existing e ON e.user_id = u.user_id
-      )
-      UPDATE user_ranking AS ur
-      SET
-        peak_all_time_rank = CASE WHEN u.period_name = 'all_time' THEN u.new_peak ELSE ur.peak_all_time_rank END,
-        peak_all_time_rank_achieved_at = CASE WHEN u.period_name = 'all_time' AND u.new_peak IS DISTINCT FROM ur.peak_all_time_rank THEN ${nowIso} ELSE ur.peak_all_time_rank_achieved_at END,
-        peak_weekly_rank = CASE WHEN u.period_name = 'weekly' THEN u.new_peak ELSE ur.peak_weekly_rank END,
-        peak_weekly_rank_achieved_at = CASE WHEN u.period_name = 'weekly' AND u.new_peak IS DISTINCT FROM ur.peak_weekly_rank THEN ${nowIso} ELSE ur.peak_weekly_rank_achieved_at END,
-        peak_monthly_rank = CASE WHEN u.period_name = 'monthly' THEN u.new_peak ELSE ur.peak_monthly_rank END,
-        peak_monthly_rank_achieved_at = CASE WHEN u.period_name = 'monthly' AND u.new_peak IS DISTINCT FROM ur.peak_monthly_rank THEN ${nowIso} ELSE ur.peak_monthly_rank_achieved_at END,
-        peak_daily_rank = CASE WHEN u.period_name = 'daily' THEN u.new_peak ELSE ur.peak_daily_rank END,
-        peak_daily_rank_achieved_at = CASE WHEN u.period_name = 'daily' AND u.new_peak IS DISTINCT FROM ur.peak_daily_rank THEN ${nowIso} ELSE ur.peak_daily_rank_achieved_at END
-      FROM updates u
-      WHERE ur.user_id = u.user_id
-        AND (u.new_peak IS DISTINCT FROM u.prev_peak)
-    `);
+    const improved: Array<{
+      userId: string;
+      period: RankingPeriod;
+      previousPeakRank: number | null;
+    }> = [];
 
-    return params.updates.map((u) => ({
-      userId: u.userId,
-      period: u.period,
-      previousPeakRank: null,
-    }));
+    for (const [period, periodUpdates] of byPeriod.entries()) {
+      const peakCol = this.getPeakRankColumnSnakeCase(period);
+      const achievedAtCol = this.getPeakAchievedAtColumnSnakeCase(period);
+
+      const userIdParams = sql.join(
+        periodUpdates.map((u) => sql`${u.userId}::uuid`),
+        sql`, `,
+      );
+      const rankParams = sql.join(
+        periodUpdates.map((u) => sql`${u.rank}::integer`),
+        sql`, `,
+      );
+
+      const result = await this.executeRaw<{
+        userId: string;
+        previousPeakRank: number | string | null;
+      }>(sql`
+        WITH incoming AS (
+          SELECT user_id, MIN(rank) AS rank
+          FROM unnest(ARRAY[${userIdParams}], ARRAY[${rankParams}]) AS t(user_id, rank)
+          GROUP BY user_id
+        ),
+        prev AS (
+          SELECT ur.user_id, ur.${sql.raw(peakCol)} AS prev_peak
+          FROM user_ranking ur
+          INNER JOIN incoming inc ON inc.user_id = ur.user_id
+          WHERE ur.${sql.raw(peakCol)} IS NULL OR ur.${sql.raw(peakCol)} > inc.rank
+        )
+        UPDATE user_ranking AS ur
+        SET
+          ${sql.raw(peakCol)} = inc.rank,
+          ${sql.raw(achievedAtCol)} = ${nowIso}::timestamptz,
+          updated_at = ${nowIso}::timestamptz
+        FROM incoming inc
+        INNER JOIN prev p ON p.user_id = inc.user_id
+        WHERE ur.user_id = inc.user_id
+          AND (ur.${sql.raw(peakCol)} IS NULL OR ur.${sql.raw(peakCol)} > inc.rank)
+        RETURNING
+          ur.user_id AS "userId",
+          p.prev_peak AS "previousPeakRank"
+      `);
+
+      for (const row of result.rows) {
+        improved.push({
+          userId: row.userId,
+          period,
+          previousPeakRank:
+            row.previousPeakRank !== null && row.previousPeakRank !== undefined
+              ? Number(row.previousPeakRank)
+              : null,
+        });
+      }
+    }
+
+    return improved;
   }
 
   async findDirtyUsersMissingRanks(): Promise<Map<string, Map<RankingPeriod, number>>> {
@@ -739,43 +705,148 @@ export class UserRankingRepository {
     `);
   }
 
+  async claimXpIdempotencyInTx(
+    tx: unknown,
+    params: { key: string; userId: string; expiresAt: Date },
+  ): Promise<boolean> {
+    const client = tx as typeof this.db;
+    const dbKey = params.key.length <= 255 ? params.key : params.key.slice(0, 255);
+    const inserted = await client
+      .insert(idempotencyKeys)
+      .values({
+        key: dbKey,
+        userId: params.userId,
+        operation: 'xp_ingest',
+        response: null,
+        expiresAt: params.expiresAt.toISOString(),
+      })
+      .onConflictDoNothing({ target: idempotencyKeys.key })
+      .returning({ key: idempotencyKeys.key });
+
+    return inserted.length > 0;
+  }
+
   async processXpEventsBatch(params: {
     events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
-  }): Promise<void> {
-    if (params.events.length === 0) return;
+  }): Promise<UserRankingRow[]> {
+    return this.processXpEventsBatchInTx(this.db, params);
+  }
 
-    const userIds = sql.raw(
-      `ARRAY[${params.events.map((e) => `'${e.userId.replace(/'/g, "''")}'::uuid`).join(',')}]`,
+  async processXpEventsBatchInTx(
+    tx: unknown,
+    params: {
+      events: ReadonlyArray<{ userId: string; amount: number; now: Date }>;
+    },
+  ): Promise<UserRankingRow[]> {
+    if (params.events.length === 0) return [];
+
+    const aggregated = new Map<string, number>();
+    for (const event of params.events) {
+      aggregated.set(event.userId, (aggregated.get(event.userId) ?? 0) + event.amount);
+    }
+
+    const entries = Array.from(aggregated.entries());
+    const userIdParams = sql.join(
+      entries.map(([userId]) => sql`${userId}::uuid`),
+      sql`, `,
     );
-    const amounts = sql.raw(`ARRAY[${params.events.map((e) => `${e.amount}`).join(',')}]`);
+    const amountParams = sql.join(
+      entries.map(([, amount]) => sql`${amount}::integer`),
+      sql`, `,
+    );
     const nowIso = params.events[0].now.toISOString();
+    const client = tx as typeof this.db;
 
-    await this.db.execute(sql`
-      UPDATE user_ranking
+    const result = (await client.execute(sql`
+      INSERT INTO user_ranking (
+        user_id,
+        all_time_xp,
+        weekly_xp,
+        monthly_xp,
+        daily_xp,
+        last_weekly_reset_at,
+        last_monthly_reset_at,
+        last_daily_reset_at,
+        last_activity_at,
+        updated_at,
+        is_dirty
+      )
+      SELECT
+        t.user_id,
+        t.amount,
+        t.amount,
+        t.amount,
+        t.amount,
+        date_trunc('week', NOW() AT TIME ZONE 'UTC'),
+        date_trunc('month', NOW() AT TIME ZONE 'UTC'),
+        date_trunc('day', NOW() AT TIME ZONE 'UTC'),
+        ${nowIso}::timestamptz,
+        ${nowIso}::timestamptz,
+        true
+      FROM unnest(ARRAY[${userIdParams}], ARRAY[${amountParams}]) AS t(user_id, amount)
+      ON CONFLICT (user_id) DO UPDATE
       SET
-        all_time_xp = all_time_xp + amounts.idx,
+        all_time_xp = user_ranking.all_time_xp + EXCLUDED.all_time_xp,
         weekly_xp = CASE
-          WHEN last_weekly_reset_at < date_trunc('week', NOW() AT TIME ZONE 'UTC')
-               OR last_monthly_reset_at < date_trunc('month', NOW() AT TIME ZONE 'UTC')
-          THEN amounts.idx
-          ELSE weekly_xp + amounts.idx
+          WHEN user_ranking.last_weekly_reset_at < date_trunc('week', NOW() AT TIME ZONE 'UTC')
+          THEN EXCLUDED.weekly_xp
+          ELSE user_ranking.weekly_xp + EXCLUDED.weekly_xp
         END,
         monthly_xp = CASE
-          WHEN last_monthly_reset_at < date_trunc('month', NOW() AT TIME ZONE 'UTC')
-          THEN amounts.idx
-          ELSE monthly_xp + amounts.idx
+          WHEN user_ranking.last_monthly_reset_at < date_trunc('month', NOW() AT TIME ZONE 'UTC')
+          THEN EXCLUDED.monthly_xp
+          ELSE user_ranking.monthly_xp + EXCLUDED.monthly_xp
         END,
         daily_xp = CASE
-          WHEN last_daily_reset_at < date_trunc('day', NOW() AT TIME ZONE 'UTC')
-          THEN amounts.idx
-          ELSE daily_xp + amounts.idx
+          WHEN user_ranking.last_daily_reset_at < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+          THEN EXCLUDED.daily_xp
+          ELSE user_ranking.daily_xp + EXCLUDED.daily_xp
         END,
-        last_activity_at = ${nowIso},
-        updated_at = ${nowIso},
+        last_weekly_reset_at = CASE
+          WHEN user_ranking.last_weekly_reset_at < date_trunc('week', NOW() AT TIME ZONE 'UTC')
+          THEN date_trunc('week', NOW() AT TIME ZONE 'UTC')
+          ELSE user_ranking.last_weekly_reset_at
+        END,
+        last_monthly_reset_at = CASE
+          WHEN user_ranking.last_monthly_reset_at < date_trunc('month', NOW() AT TIME ZONE 'UTC')
+          THEN date_trunc('month', NOW() AT TIME ZONE 'UTC')
+          ELSE user_ranking.last_monthly_reset_at
+        END,
+        last_daily_reset_at = CASE
+          WHEN user_ranking.last_daily_reset_at < date_trunc('day', NOW() AT TIME ZONE 'UTC')
+          THEN date_trunc('day', NOW() AT TIME ZONE 'UTC')
+          ELSE user_ranking.last_daily_reset_at
+        END,
+        last_activity_at = ${nowIso}::timestamptz,
+        updated_at = ${nowIso}::timestamptz,
         is_dirty = true
-      FROM unnest(${userIds}, ${amounts}) AS amounts(user_id, idx)
-      WHERE user_ranking.user_id = amounts.user_id
-    `);
+      RETURNING
+        user_id AS "userId",
+        all_time_xp AS "allTimeXp",
+        weekly_xp AS "weeklyXp",
+        monthly_xp AS "monthlyXp",
+        daily_xp AS "dailyXp",
+        all_time_rank AS "allTimeRank",
+        weekly_rank AS "weeklyRank",
+        monthly_rank AS "monthlyRank",
+        daily_rank AS "dailyRank",
+        last_weekly_reset_at AS "lastWeeklyResetAt",
+        last_monthly_reset_at AS "lastMonthlyResetAt",
+        last_daily_reset_at AS "lastDailyResetAt",
+        peak_all_time_rank AS "peakAllTimeRank",
+        peak_all_time_rank_achieved_at AS "peakAllTimeRankAchievedAt",
+        peak_weekly_rank AS "peakWeeklyRank",
+        peak_weekly_rank_achieved_at AS "peakWeeklyRankAchievedAt",
+        peak_monthly_rank AS "peakMonthlyRank",
+        peak_monthly_rank_achieved_at AS "peakMonthlyRankAchievedAt",
+        peak_daily_rank AS "peakDailyRank",
+        peak_daily_rank_achieved_at AS "peakDailyRankAchievedAt",
+        last_activity_at AS "lastActivityAt",
+        is_dirty AS "isDirty",
+        updated_at AS "updatedAt"
+    `)) as unknown as RawQueryResult<UserRankingRow>;
+
+    return result.rows ?? [];
   }
 
   async updatePeakRank(params: {
@@ -789,31 +860,52 @@ export class UserRankingRepository {
     const peakAchievedAtColumn = this.getPeakAchievedAtColumnSnakeCase(period);
 
     const result = await this.executeRaw<{
-      previousPeakRank: number | null;
-      newPeakRank: number | null;
+      previousPeakRank: number | string | null;
+      newPeakRank: number | string | null;
     }>(sql`
+      WITH prev AS (
+        SELECT ${sql.raw(peakRankColumn)} AS prev_peak
+        FROM user_ranking
+        WHERE user_id = ${userId}::uuid
+      )
       UPDATE user_ranking
       SET ${sql.raw(peakRankColumn)} = ${rank},
           ${sql.raw(peakAchievedAtColumn)} = NOW()
       WHERE user_id = ${userId}::uuid
         AND (${sql.raw(peakRankColumn)} IS NULL OR ${sql.raw(peakRankColumn)} > ${rank})
       RETURNING
+        (SELECT prev_peak FROM prev) AS "previousPeakRank",
         ${sql.raw(peakRankColumn)} AS "newPeakRank"
     `);
 
     if (result.rows.length === 0) {
       const current = await this.getUserRanking(userId);
+      const camelField = this.getPeakRankFieldCamelCase(period);
       return {
         updated: false,
-        previousPeakRank: current ? (current[peakRankColumn as PeakRankField] ?? null) : null,
+        previousPeakRank: current ? (current[camelField] ?? null) : null,
       };
     }
 
-    const current = await this.getUserRanking(userId);
+    const prev = result.rows[0].previousPeakRank;
     return {
       updated: true,
-      previousPeakRank: current?.[peakRankColumn as PeakRankField] ?? null,
+      previousPeakRank: prev !== null && prev !== undefined ? Number(prev) : null,
     };
+  }
+
+  private getPeakRankFieldCamelCase(period: RankingPeriod): PeakRankField {
+    switch (period) {
+      case RankingPeriod.DAILY:
+        return 'peakDailyRank';
+      case RankingPeriod.WEEKLY:
+        return 'peakWeeklyRank';
+      case RankingPeriod.MONTHLY:
+        return 'peakMonthlyRank';
+      case RankingPeriod.ALL_TIME:
+      default:
+        return 'peakAllTimeRank';
+    }
   }
 
   private getPeakRankColumnSnakeCase(period: RankingPeriod): string {
@@ -929,7 +1021,7 @@ export class UserRankingRepository {
         OR rwi."allTimeXp" < 0
         OR rwi."weeklyXp" > rwi."allTimeXp"
         OR rwi."monthlyXp" > rwi."allTimeXp"
-        OR rwi."allTimeXp" <> COALESCE(ax."earnedSum", 0)
+        OR rwi."allTimeXp" < COALESCE(ax."earnedSum", 0)
     `);
 
     return result.rows.map((row) => ({

@@ -11,8 +11,3 @@ export const EMAIL_JOB_NAMES = {
   SEND_PASSWORD_RESET_EMAIL: 'sendPasswordResetEmail',
   SEND_PAYMENT_RECEIPT_EMAIL: 'sendPaymentReceiptEmail',
 } as const;
-
-export const EMAIL_DEFAULT_BASE_URLS = Object.freeze({
-  VERIFICATION: 'http://localhost:3000/verify-email',
-  PASSWORD_RESET: 'http://localhost:3000/reset-password',
-} as const);

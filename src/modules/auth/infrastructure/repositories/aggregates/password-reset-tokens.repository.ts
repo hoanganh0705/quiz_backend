@@ -1,12 +1,18 @@
-import { Inject, Injectable, InternalServerErrorException } from '@nestjs/common';
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { Inject, Injectable } from '@nestjs/common';
+
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
-import { users, passwordResetTokens, userSessions } from '@/core/database/schema';
-import { OUTBOX_PORT } from '@/modules/auth/domain/ports/outbox.port';
-import type { OutboxPort } from '@/modules/auth/domain/ports/outbox.port';
-import { InvalidTokenError } from '@/modules/auth/domain/errors';
+import { passwordHistory, passwordResetTokens, users, userSessions } from '@/core/database/schema';
+
 import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { InvalidTokenError } from '@/modules/auth/domain/errors';
+import { OUTBOX_PORT } from '@/modules/auth/domain/ports/outbox.port';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { OutboxPort } from '@/modules/auth/domain/ports/outbox.port';
+import type { RevokedSessionRef } from '@/modules/auth/domain/ports/session-repository.port';
 
 @Injectable()
 export class PasswordResetTokensRepository {
@@ -20,10 +26,6 @@ export class PasswordResetTokensRepository {
     tokenHash: string,
     expiresAt: string,
   ): Promise<void> {
-    // Both revocation of old tokens and insertion of the new token must happen atomically.
-    // If the process crashes between the revoke and the insert, all active tokens are
-    // invalidated but no new token exists — locking the user out of their account.
-    // Wrapping both in a single transaction eliminates this failure window.
     const nowIso = new Date().toISOString();
     await this.db.transaction(async (tx) => {
       await tx
@@ -53,12 +55,6 @@ export class PasswordResetTokensRepository {
     const [record] = await this.db
       .select({
         userId: passwordResetTokens.userId,
-        // Needed so the auth domain can include the row's PK in the
-        // outbox event payload. The outbox adapter derives a
-        // deterministic idempotency key from
-        // `password_reset:completed:<userId>:<passwordResetTokenId>`,
-        // and that lookup requires either `resetId` or
-        // `passwordResetTokenId` in the payload.
         passwordResetTokenId: passwordResetTokens.passwordResetTokenId,
       })
       .from(passwordResetTokens)
@@ -73,55 +69,27 @@ export class PasswordResetTokensRepository {
           notDeleted(users.deletedAt),
         ),
       )
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to find password reset token');
-      });
+      .limit(1);
 
     return record ?? null;
   }
 
-  async revokeAllActivePasswordResetTokensForUser(userId: string, nowIso: string): Promise<void> {
-    await this.db
-      .update(passwordResetTokens)
-      .set({
-        revokedAt: nowIso,
-        isActive: false,
-      })
-      .where(
-        and(
-          eq(passwordResetTokens.userId, userId),
-          eq(passwordResetTokens.isActive, true),
-          isNull(passwordResetTokens.usedAt),
-        ),
-      )
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to revoke active password reset tokens');
-      });
-  }
-
   /**
-   * Atomically consumes a password-reset token, updates the user's password hash,
-   * and revokes all active sessions.
+   * Atomically consumes a password-reset token, archives the new password hash
+   * into `password_history`, updates the user's password hash, revokes all active
+   * sessions, and schedules the outbox event inside a per-user advisory lock.
    *
-   * Race-condition fix: uses pg_advisory_xact_lock(hashtext(userId)) scoped to the
-   * user, so concurrent requests for the same user serialize at the advisory lock.
-   * The lock is held for the duration of the transaction only. Lightweight compared
-   * to SELECT FOR UPDATE — it does not block concurrent reads of the token row.
-   * If the token is invalid, the lookup returns null before any lock is acquired.
-   *
-   * @throws {InvalidTokenError} token not found, expired, already used, or user deleted
+   * @throws {InvalidTokenError} token not found, expired, revoked, already used, or user deleted
    */
   async consumePasswordResetTokenAndResetPassword(params: {
     tokenHash: string;
     passwordHash: string;
     nowIso: string;
+    maxHistorySize?: number;
     eventPayload?: Record<string, unknown>;
-  }): Promise<{ userId: string }> {
-    const { tokenHash, passwordHash, nowIso, eventPayload } = params;
+  }): Promise<{ userId: string; revokedSessions: RevokedSessionRef[] }> {
+    const { tokenHash, passwordHash, nowIso, maxHistorySize, eventPayload } = params;
 
-    // Step 1: lightweight lookup to get the userId (no lock held).
-    // Returns null fast if the token is invalid — avoids acquiring any lock.
     const [tokenLookup] = await this.db
       .select({ userId: passwordResetTokens.userId })
       .from(passwordResetTokens)
@@ -136,10 +104,7 @@ export class PasswordResetTokensRepository {
           notDeleted(users.deletedAt),
         ),
       )
-      .limit(1)
-      .catch(() => {
-        throw new InternalServerErrorException('Failed to validate password reset token');
-      });
+      .limit(1);
 
     if (!tokenLookup) {
       throw new InvalidTokenError('Invalid or expired password reset token');
@@ -147,22 +112,22 @@ export class PasswordResetTokensRepository {
 
     const userId = tokenLookup.userId;
 
-    // Step 2: acquire advisory lock scoped to this userId, then do all writes atomically.
-    // pg_advisory_xact_lock is transaction-scoped — automatically released on commit/rollback.
-    // Concurrent requests for the SAME user serialize here; requests for different users proceed in parallel.
-    await this.db.transaction(async (tx) => {
+    const revokedSessions = await this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
 
-      // Re-validate the token inside the lock in case it was consumed by a concurrent request.
+      // Re-validate BOTH token state (including revokedAt) and active user inside the lock.
       const [tokenRecord] = await tx
         .select({ userId: passwordResetTokens.userId })
         .from(passwordResetTokens)
+        .innerJoin(users, eq(passwordResetTokens.userId, users.userId))
         .where(
           and(
             eq(passwordResetTokens.tokenHash, tokenHash),
             eq(passwordResetTokens.isActive, true),
             sql`${passwordResetTokens.expiresAt} > ${nowIso}`,
             isNull(passwordResetTokens.usedAt),
+            isNull(passwordResetTokens.revokedAt),
+            notDeleted(users.deletedAt),
           ),
         )
         .limit(1);
@@ -171,10 +136,34 @@ export class PasswordResetTokensRepository {
         throw new InvalidTokenError('Invalid or expired password reset token');
       }
 
-      await tx
+      const [updatedUser] = await tx
         .update(users)
         .set({ passwordHash, passwordChangedAt: nowIso, updatedAt: nowIso })
-        .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)));
+        .where(and(eq(users.userId, userId), notDeleted(users.deletedAt)))
+        .returning({ userId: users.userId });
+
+      if (!updatedUser) {
+        throw new InvalidTokenError('Invalid or expired password reset token');
+      }
+
+      if (maxHistorySize !== undefined && maxHistorySize > 0) {
+        await tx.insert(passwordHistory).values({
+          userId,
+          passwordHash,
+          createdAt: nowIso,
+        });
+
+        const allEntries = await tx
+          .select({ historyId: passwordHistory.historyId })
+          .from(passwordHistory)
+          .where(eq(passwordHistory.userId, userId))
+          .orderBy(desc(passwordHistory.createdAt));
+
+        if (allEntries.length > maxHistorySize) {
+          const idsToDelete = allEntries.slice(maxHistorySize).map((e) => e.historyId);
+          await tx.delete(passwordHistory).where(inArray(passwordHistory.historyId, idsToDelete));
+        }
+      }
 
       await tx
         .update(passwordResetTokens)
@@ -187,10 +176,15 @@ export class PasswordResetTokensRepository {
           ),
         );
 
-      await tx
+      const revoked = await tx
         .update(userSessions)
-        .set({ revokedAt: nowIso })
-        .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)));
+        .set({ revokedAt: nowIso, lastUsedAt: nowIso })
+        .where(and(eq(userSessions.userId, userId), isNull(userSessions.revokedAt)))
+        .returning({
+          sessionId: userSessions.sessionId,
+          jti: userSessions.jti,
+          refreshTokenHash: userSessions.refreshTokenHash,
+        });
 
       if (eventPayload) {
         await this.outbox.scheduleEvent(
@@ -203,8 +197,10 @@ export class PasswordResetTokensRepository {
           tx,
         );
       }
+
+      return revoked;
     });
 
-    return { userId };
+    return { userId, revokedSessions };
   }
 }

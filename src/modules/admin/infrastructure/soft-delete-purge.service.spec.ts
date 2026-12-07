@@ -1,6 +1,10 @@
 import type { DrizzleDB } from '@/core/database/database.module';
 
-import { SoftDeletePurgeService, type PurgeResult } from './soft-delete-purge.service';
+import {
+  SOFT_DELETE_PURGE_POLICY,
+  SoftDeletePurgeService,
+  type PurgeResult,
+} from './soft-delete-purge.service';
 import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
 
@@ -44,9 +48,20 @@ class FakeDrizzle {
     };
   }
 
+  private extractSqlText(chunk: unknown): string {
+    if (typeof chunk === 'string') return chunk;
+    if (Array.isArray(chunk)) return chunk.map((c) => this.extractSqlText(c)).join('');
+    if (chunk && typeof chunk === 'object') {
+      const obj = chunk as { value?: unknown; queryChunks?: unknown };
+      if (obj.value !== undefined) return this.extractSqlText(obj.value);
+      if (obj.queryChunks !== undefined) return this.extractSqlText(obj.queryChunks);
+    }
+    return '';
+  }
+
   execute(sql: unknown): Promise<{ rows: Array<{ id: string }> }> {
     this.executeCallCount += 1;
-    const sqlText = String(sql);
+    const sqlText = this.extractSqlText(sql) || String(sql);
     this.calls.push({ sql: sqlText, params: [] });
 
     const lower = sqlText.toLowerCase();
@@ -62,12 +77,6 @@ class FakeDrizzle {
       }
     }
 
-    if (this.executeResponses.size > 0) {
-      const firstEntry = this.executeResponses.entries().next().value;
-      if (firstEntry) {
-        return Promise.resolve({ rows: firstEntry[1].slice() });
-      }
-    }
     return Promise.resolve({ rows: [] });
   }
 }
@@ -117,8 +126,8 @@ describe('SoftDeletePurgeService', () => {
     );
   }
 
-  describe('parallel table purging', () => {
-    it('purges all 5 tables concurrently', async () => {
+  describe('table purging', () => {
+    it('purges all 11 configured purgeable tables in FK-safe order', async () => {
       fakeDb.executeResponses.set('quizzes', [{ id: 'q-1' }]);
       fakeDb.executeResponses.set('quiz_reviews', [{ id: 'r-1' }, { id: 'r-2' }]);
       fakeDb.executeResponses.set('comments', [{ id: 'c-1' }, { id: 'c-2' }, { id: 'c-3' }]);
@@ -141,7 +150,7 @@ describe('SoftDeletePurgeService', () => {
       const results = await newService().purgeOnce();
       const elapsed = Date.now() - start;
 
-      expect(results).toHaveLength(5);
+      expect(results).toHaveLength(11);
       expect(results.reduce((acc, r) => acc + r.deleted, 0)).toBe(15);
       expect(elapsed).toBeLessThan(500);
     });
@@ -218,7 +227,7 @@ describe('SoftDeletePurgeService', () => {
       fakeDb.executeResponses.set('notifications', [{ id: 'n-1' }]);
       fakeDb.executeResponses.set('tournaments', [{ id: 't-1' }]);
       await newService().purgeOnce();
-      expect(fakeDb.executeCallCount).toBe(5);
+      expect(fakeDb.executeCallCount).toBe(11);
       const deleteCalls = fakeDb.calls.filter((c) => c.sql.startsWith('DELETE FROM '));
       expect(deleteCalls.length).toBe(5);
     });
@@ -262,6 +271,20 @@ describe('SoftDeletePurgeService', () => {
       );
       await service.nightlyPurge();
       expect(fakeDb.calls.length).toBe(0);
+    });
+  });
+
+  describe('SOFT_DELETE_PURGE_POLICY completeness', () => {
+    it('classifies all 13 soft-deletable tables with no overlap', () => {
+      const purgeable = new Set<string>(SOFT_DELETE_PURGE_POLICY.purgeable);
+      const retained = new Set<string>(Object.keys(SOFT_DELETE_PURGE_POLICY.retained));
+      for (const table of purgeable) {
+        expect(retained.has(table)).toBe(false);
+      }
+      expect(purgeable.size).toBe(11);
+      expect(retained.size).toBe(2);
+      expect(retained.has('users')).toBe(true);
+      expect(retained.has('direct_messages')).toBe(true);
     });
   });
 });

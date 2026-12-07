@@ -1,16 +1,20 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  QUIZ_DOMAIN_EVENT_BUS,
-  type QuizDomainEventBusPort,
-} from '../domain/ports/quiz-domain-event-bus.port';
+
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
+
 import {
   QuizCreatedEvent,
-  QuizUpdatedEvent,
   QuizDeletedEvent,
+  QuizUpdatedEvent,
+  QuizVersionPublishedEvent,
 } from '../domain/events/quiz-domain.events';
-import { MetricsRegistry } from '@/core/observability/metrics.registry';
+import { QUIZ_DOMAIN_EVENT_BUS } from '../domain/ports/quiz-domain-event-bus.port';
+
 import { QuizCacheService } from './quiz-cache.service';
+
+import type { QuizDomainEventBusPort } from '../domain/ports/quiz-domain-event-bus.port';
 
 type AffectedQuiz = { quizId: string };
 
@@ -34,11 +38,23 @@ export class QuizCacheInvalidationHandler implements OnModuleInit, OnModuleDestr
         this.cache.invalidateList().catch((error: unknown) => {
           this.recordFailure('quiz-list', error);
         });
+        this.cache.invalidateFeatured().catch((error: unknown) => {
+          this.recordFailure('quiz-featured', error);
+        });
+        this.cache.invalidateTrending().catch((error: unknown) => {
+          this.recordFailure('quiz-trending', error);
+        });
+        this.cache.invalidatePopular().catch((error: unknown) => {
+          this.recordFailure('quiz-popular', error);
+        });
 
         const quizId = this.quizIdOf(event);
         if (quizId) {
           this.cache.invalidateStats(quizId).catch((error: unknown) => {
             this.recordFailure('quiz-stats', error, { quizId });
+          });
+          this.cache.invalidateAggregate(quizId).catch((error: unknown) => {
+            this.recordFailure('quiz-aggregate', error, { quizId });
           });
         }
       }
@@ -66,16 +82,22 @@ export class QuizCacheInvalidationHandler implements OnModuleInit, OnModuleDestr
 
   private isMutationEvent(
     event: unknown,
-  ): event is QuizCreatedEvent | QuizUpdatedEvent | QuizDeletedEvent {
+  ): event is QuizCreatedEvent | QuizUpdatedEvent | QuizDeletedEvent | QuizVersionPublishedEvent {
     if (event === null || typeof event !== 'object') return false;
     const kind = (event as { kind?: unknown }).kind;
-    if (kind === 'quiz.created' || kind === 'quiz.updated' || kind === 'quiz.deleted') {
+    if (
+      kind === 'quiz.created' ||
+      kind === 'quiz.updated' ||
+      kind === 'quiz.deleted' ||
+      kind === 'quiz.version.published'
+    ) {
       return true;
     }
     return (
       event instanceof QuizCreatedEvent ||
       event instanceof QuizUpdatedEvent ||
-      event instanceof QuizDeletedEvent
+      event instanceof QuizDeletedEvent ||
+      event instanceof QuizVersionPublishedEvent
     );
   }
 

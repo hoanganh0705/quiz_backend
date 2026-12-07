@@ -1,6 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+
 import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+
+import { AUDIT_DOMAINS } from '@/common/audit/audit-log.service';
+
 import type { AuditDomain } from '@/common/audit/audit-log.service';
 
 export class AdminAuditSearchQueryDto {
@@ -14,10 +18,10 @@ export class AdminAuditSearchQueryDto {
 
   @ApiPropertyOptional({
     description: 'Filter by structured domain.',
-    enum: ['auth', 'user', 'achievement', 'review', 'social', 'quiz', 'comment'],
+    enum: AUDIT_DOMAINS,
   })
   @IsOptional()
-  @IsString()
+  @IsIn(AUDIT_DOMAINS)
   domain?: AuditDomain;
 
   @ApiPropertyOptional({

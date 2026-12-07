@@ -1,21 +1,32 @@
-import { Body, Controller, HttpCode, HttpStatus, Inject, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  HttpCode,
+  HttpStatus,
+  Inject,
+  Post,
+} from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { paymentConfig, type PaymentConfig } from '@/core/config';
+
+import { paymentConfig } from '@/core/config';
+
+import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
+import { Permission } from '@/common/authorization/permissions';
 import { ApiResponse } from '@/common/responses/api-response';
-import { PAYMENT_CONSTANTS } from '../../payment.constants';
-import { PaymentOrderNotFoundError } from '../../domain/errors/payment-domain.errors';
-import {
-  PAYMENT_GATEWAY_PORT,
-  type PaymentGatewayPort,
-} from '../../domain/ports/payment-gateway.port';
-import {
-  PAYMENT_REPOSITORY_PORT,
-  type PaymentRepositoryPort,
-} from '../../domain/ports/payment-repository.port';
+
 import { PaymentSettlementService } from '../../application/payment-settlement.service';
+import { PaymentOrderNotFoundError } from '../../domain/errors/payment-domain.errors';
+import { PAYMENT_GATEWAY_PORT } from '../../domain/ports/payment-gateway.port';
+import { PAYMENT_REPOSITORY_PORT } from '../../domain/ports/payment-repository.port';
 import { SimulatePaymentWebhookDto } from '../../dto/request/payment-request.dto';
 import { FakePaymentGatewayAdapter } from '../../infrastructure/gateways/fake-payment-gateway.adapter';
 import { signPayosData } from '../../infrastructure/gateways/payos-signature.util';
+import { PAYMENT_CONSTANTS } from '../../payment.constants';
+
+import type { PaymentConfig } from '@/core/config';
+import type { PaymentGatewayPort } from '../../domain/ports/payment-gateway.port';
+import type { PaymentRepositoryPort } from '../../domain/ports/payment-repository.port';
 
 /**
  * Development & test-only webhook simulator controller.
@@ -38,8 +49,13 @@ export class PaymentDevController {
   ) {}
 
   @Post('simulate-webhook')
+  @Permissions(Permission.PAYMENT_CATALOG_MANAGE)
   @HttpCode(HttpStatus.OK)
   async simulateWebhook(@Body() body: SimulatePaymentWebhookDto) {
+    if (this.config.adapter !== 'fake') {
+      throw new ForbiddenException('Webhook simulation is only enabled with the fake adapter');
+    }
+
     const scenario = body.scenario ?? 'paid';
 
     if (scenario === 'probe') {

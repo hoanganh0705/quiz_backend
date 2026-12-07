@@ -1,21 +1,28 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import {
   SessionRevocationRegistry,
   type SessionRevocationChecker,
 } from '@/common/guards/session-revocation.registry';
+
 import { SessionConfig } from '../config/session.config';
-import type { AuthTokens, SessionRequestContext } from '../types/auth-context.types';
-import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
-import {
-  SESSION_REPOSITORY_PORT,
-  type SessionRepositoryPort,
-  type SessionRecord,
-} from './ports/session-repository.port';
 import {
   SessionInvalidationBus,
   type SessionInvalidationEvent,
 } from '../infrastructure/session/session-invalidation.bus';
-import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
+import {
+  SESSION_REPOSITORY_PORT,
+  type RevokedSessionRef,
+  type RotateSessionResult,
+  type SessionRecord,
+  type SessionRepositoryPort,
+} from './ports/session-repository.port';
+
+import type { AuthTokens, SessionRequestContext } from '../types/auth-context.types';
 
 /**
  * Discriminant-keyed identifier for the unified deny-list. Carrying the
@@ -23,10 +30,14 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
  * layout and makes lookups self-documenting at every call site.
  */
 export type DeniedIdentifier =
-  | { kind: 'user'; value: string }
   | { kind: 'session_id'; value: string }
   | { kind: 'jti'; value: string }
   | { kind: 'refresh_token_hash'; value: string };
+
+type UserRevocationWindow = {
+  revokedAtMs: number;
+  expiresAtMs: number;
+};
 
 function toDeniedKey(identifier: DeniedIdentifier): string {
   return `${identifier.kind}:${identifier.value}`;
@@ -34,14 +45,19 @@ function toDeniedKey(identifier: DeniedIdentifier): string {
 
 @Injectable()
 export class SessionService implements OnModuleInit, OnModuleDestroy {
-  // Single deny-list keyed by a canonical `kind:value` string so lookups
-  // match by value rather than object reference. Each entry carries its
-  // absolute expiry timestamp so the read path can self-prune on lookup.
+  // Single deny-list keyed by `kind:value` for per-session/JTI/hash denials.
   private readonly denied = new Map<string, number>();
+  // Timestamp-bounded user-level revocations (`all_for_user`): only tokens
+  // issued at or before `revokedAtMs` are rejected, so a subsequent fresh
+  // login succeeds immediately on EVERY instance without re-enabling old tokens.
+  private readonly userRevokedBefore = new Map<string, UserRevocationWindow>();
   private unsubscribeBus: (() => void) | null = null;
   private denyListSweepInterval: NodeJS.Timeout | null = null;
-  private readonly revocationChecker: SessionRevocationChecker = (sessionId, userId) =>
-    this.isSessionDenied(sessionId, userId);
+  private readonly revocationChecker: SessionRevocationChecker = (
+    sessionId,
+    userId,
+    tokenIssuedAtSeconds,
+  ) => this.isSessionDenied(sessionId, userId, tokenIssuedAtSeconds);
 
   constructor(
     @Inject(SESSION_REPOSITORY_PORT)
@@ -58,26 +74,13 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
 
   onModuleInit(): void {
     this.revocationRegistry?.register(this.revocationChecker);
-    // Subscribe to the cross-instance invalidation bus. When a peer
-    // instance revokes a session, the bus dispatches a typed event
-    // here and we add the identifier to the local deny-list. The
-    // read paths short-circuit on the deny-list before hitting the
-    // database, so a revoked session is rejected immediately on
-    // every instance, not just the one that issued the revocation.
     this.unsubscribeBus = this.invalidationBus.onInvalidation((event) => {
       this.applyInvalidationLocally(event);
     });
 
-    // Periodically sweep expired entries from the deny-list. The
-    // bus gives us a TTL for each entry, so the Map only ever
-    // holds entries that are still in their validity window.
-    // Without the sweep, a long-running instance would accumulate
-    // entries indefinitely. 60-second cadence is a trade-off
-    // between memory and sweep overhead.
     this.denyListSweepInterval = setInterval(() => {
       this.sweepDenyList();
     }, 60_000);
-    // Don't keep the process alive just to sweep the deny-list.
     if (typeof this.denyListSweepInterval.unref === 'function') {
       this.denyListSweepInterval.unref();
     }
@@ -92,12 +95,11 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       this.denyListSweepInterval = null;
     }
     this.denied.clear();
+    this.userRevokedBefore.clear();
   }
 
   private getRefreshTokenExpiresAtIso(rememberMe: boolean = false): string {
-    const ttlMs = rememberMe
-      ? 30 * 24 * 60 * 60 * 1000 // 30 days
-      : 24 * 60 * 60 * 1000; // 1 day
+    const ttlMs = this.sessionConfig.getRefreshTtlMs(rememberMe);
     return new Date(Date.now() + ttlMs).toISOString();
   }
 
@@ -105,20 +107,10 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     return new Date().toISOString();
   }
 
-  /**
-   * Apply a single invalidation event to the in-process deny-list.
-   * Called for every event received on the pub/sub channel,
-   * including events emitted by the local instance (the bus is
-   * a fan-out — there is no "skip the publisher" optimization
-   * because the cost of a few extra Map writes is negligible
-   * compared to the cost of an instance missing its own
-   * revocation).
-   */
   private applyInvalidationLocally(event: SessionInvalidationEvent): void {
     const expiresAtMs = event.emittedAtMs + this.invalidationBus.denyListTtlMs;
     const now = Date.now();
     if (expiresAtMs <= now) {
-      // Already expired by the time we received it; nothing to do.
       return;
     }
 
@@ -135,7 +127,11 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       );
     }
     if (event.kind === 'all_for_user' && event.identifier) {
-      this.denied.set(toDeniedKey({ kind: 'user', value: event.identifier }), expiresAtMs);
+      const existing = this.userRevokedBefore.get(event.identifier);
+      this.userRevokedBefore.set(event.identifier, {
+        revokedAtMs: Math.max(existing?.revokedAtMs ?? 0, event.emittedAtMs),
+        expiresAtMs: Math.max(existing?.expiresAtMs ?? 0, expiresAtMs),
+      });
     }
   }
 
@@ -144,6 +140,11 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     for (const [key, expiresAt] of this.denied) {
       if (expiresAt <= now) {
         this.denied.delete(key);
+      }
+    }
+    for (const [userId, window] of this.userRevokedBefore) {
+      if (window.expiresAtMs <= now) {
+        this.userRevokedBefore.delete(userId);
       }
     }
   }
@@ -159,8 +160,20 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     return true;
   }
 
-  private isDeniedUser(userId: string): boolean {
-    return this.isDenied({ kind: 'user', value: userId });
+  private isUserTokenRevoked(userId: string, tokenIssuedAtSeconds?: number): boolean {
+    const window = this.userRevokedBefore.get(userId);
+    if (!window) return false;
+    if (window.expiresAtMs <= Date.now()) {
+      this.userRevokedBefore.delete(userId);
+      return false;
+    }
+    if (typeof tokenIssuedAtSeconds === 'number' && Number.isFinite(tokenIssuedAtSeconds)) {
+      // JWT `iat` has 1-second resolution; compare against floor(revokedAtMs / 1000)
+      // so tokens minted before or in the exact revocation second are denied while
+      // tokens minted strictly after are accepted across all instances.
+      return tokenIssuedAtSeconds <= Math.floor(window.revokedAtMs / 1_000);
+    }
+    return true;
   }
 
   private isDeniedSessionId(sessionId: string): boolean {
@@ -171,9 +184,9 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     return this.isDenied({ kind: 'jti', value: jti });
   }
 
-  isSessionDenied(sessionId: string, userId?: string): boolean {
-    if (this.isDeniedSessionId(sessionId)) return true;
-    if (userId && this.isDeniedUser(userId)) return true;
+  isSessionDenied(sessionId: string, userId?: string, tokenIssuedAtSeconds?: number): boolean {
+    if (sessionId && this.isDeniedSessionId(sessionId)) return true;
+    if (userId && this.isUserTokenRevoked(userId, tokenIssuedAtSeconds)) return true;
     return false;
   }
 
@@ -181,8 +194,48 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     return this.isDeniedJti(jti);
   }
 
-  private isDeniedRefreshTokenHash(hash: string): boolean {
-    return this.isDenied({ kind: 'refresh_token_hash', value: hash });
+  async notifySessionsRevoked(revokedSessions: RevokedSessionRef[], reason: string): Promise<void> {
+    if (revokedSessions.length === 0) return;
+
+    await Promise.all(
+      revokedSessions.map((item) =>
+        this.invalidationBus.publish({
+          kind: 'session',
+          identifier: item.sessionId,
+          sessionId: item.sessionId,
+          jti: item.jti,
+          refreshTokenHash: item.refreshTokenHash,
+          reason,
+        }),
+      ),
+    );
+  }
+
+  async notifyAllUserSessionsRevoked(
+    userId: string,
+    revokedSessions: RevokedSessionRef[],
+    reason: string,
+  ): Promise<void> {
+    // Publish BOTH user-level timestamp revocation (covers any in-flight tokens
+    // without waiting on per-row fanout) AND per-session invalidations so every
+    // revoked sessionId / JTI remains denied even after the user logs back in.
+    await Promise.all([
+      this.invalidationBus.publish({
+        kind: 'all_for_user',
+        identifier: userId,
+        reason,
+      }),
+      ...revokedSessions.map((item) =>
+        this.invalidationBus.publish({
+          kind: 'session',
+          identifier: item.sessionId,
+          sessionId: item.sessionId,
+          jti: item.jti,
+          refreshTokenHash: item.refreshTokenHash,
+          reason,
+        }),
+      ),
+    ]);
   }
 
   async createSession(
@@ -197,33 +250,38 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     const expiresAt = this.getRefreshTokenExpiresAtIso(rememberMe);
     const nowIso = this.getNowIso();
 
-    // Clear any prior user-level deny entry (e.g. from a recent logout-all)
-    // so the newly created session is immediately usable.
-    this.denied.delete(toDeniedKey({ kind: 'user', value: userId }));
+    const { sessionId, evictedSessions } =
+      await this.userSessionRepository.createSessionWithActiveLimit(
+        {
+          jti: refreshTokenJti,
+          userId,
+          refreshTokenHash,
+          ipAddress: context.ipAddress,
+          deviceBrowser: context.deviceBrowser,
+          deviceOs: context.deviceOs,
+          deviceType: context.deviceType,
+          rememberMe,
+          expiresAt,
+        },
+        nowIso,
+        this.sessionConfig.maxActiveSessionsPerUser,
+        explicitSessionId,
+      );
 
-    return this.userSessionRepository.createSessionWithActiveLimit(
-      {
-        jti: refreshTokenJti,
-        userId,
-        refreshTokenHash,
-        ipAddress: context.ipAddress,
-        deviceBrowser: context.deviceBrowser,
-        deviceOs: context.deviceOs,
-        deviceType: context.deviceType,
-        expiresAt,
-      },
-      nowIso,
-      this.sessionConfig.maxActiveSessionsPerUser,
-      explicitSessionId,
-    );
+    if (evictedSessions.length > 0) {
+      await this.notifySessionsRevoked(evictedSessions, 'max_active_sessions_eviction');
+    }
+
+    return sessionId;
   }
 
   async getSessionByJtiAndUserId(
     jti: string,
     userId: string,
     nowIso: string,
+    tokenIssuedAtSeconds?: number,
   ): Promise<SessionRecord | null> {
-    if (this.isDeniedJti(jti) || this.isDeniedUser(userId)) {
+    if (this.isDeniedJti(jti) || this.isUserTokenRevoked(userId, tokenIssuedAtSeconds)) {
       return null;
     }
     return this.userSessionRepository.getSessionByJtiAndUserId(jti, userId, nowIso);
@@ -232,22 +290,27 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
   async findLatestActiveSessionByUserId(
     userId: string,
     nowIso: string,
+    tokenIssuedAtSeconds?: number,
   ): Promise<SessionRecord | null> {
-    if (this.isDeniedUser(userId)) {
+    if (this.isUserTokenRevoked(userId, tokenIssuedAtSeconds)) {
       return null;
     }
     return this.userSessionRepository.findLatestActiveSessionByUserId(userId, nowIso);
   }
 
   async findActiveSessionsByUserId(userId: string): Promise<SessionRecord[]> {
-    if (this.isDeniedUser(userId)) {
-      return [];
-    }
     return this.userSessionRepository.findActiveSessionsByUserId(userId, this.getNowIso());
   }
 
-  async findSessionByIdAndUserId(sessionId: string, userId: string): Promise<SessionRecord | null> {
-    if (this.isDeniedSessionId(sessionId) || this.isDeniedUser(userId)) {
+  async findSessionByIdAndUserId(
+    sessionId: string,
+    userId: string,
+    tokenIssuedAtSeconds?: number,
+  ): Promise<SessionRecord | null> {
+    if (
+      this.isDeniedSessionId(sessionId) ||
+      (tokenIssuedAtSeconds !== undefined && this.isUserTokenRevoked(userId, tokenIssuedAtSeconds))
+    ) {
       return null;
     }
     return this.userSessionRepository.findSessionByIdAndUserId(sessionId, userId, this.getNowIso());
@@ -255,18 +318,18 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
 
   async rotateSession(
     sessionId: string,
+    expectedSessionJti: string,
     tokens: AuthTokens,
     context: SessionRequestContext,
     nowIso: string,
     rememberMe: boolean = false,
-  ): Promise<void> {
+  ): Promise<RotateSessionResult> {
     const nextRefreshTokenHash = this.cryptoService.hashSha256(tokens.refreshToken);
     const expiresAt = this.getRefreshTokenExpiresAtIso(rememberMe);
 
-    // Uses rotateSessionWithLock which holds pg_advisory_xact_lock(hashtext(sessionId))
-    // for the duration of the transaction — preventing concurrent refresh requests for
-    // the same session from racing and overwriting each other's token hash.
-    await this.userSessionRepository.rotateSessionWithLock(sessionId, {
+    return this.userSessionRepository.rotateSessionWithLock(sessionId, {
+      expectedSessionJti,
+      nowIso,
       jti: tokens.refreshTokenJti,
       refreshTokenHash: nextRefreshTokenHash,
       ipAddress: context.ipAddress,
@@ -283,14 +346,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
     const revoked = await this.userSessionRepository.revokeSessionsByUserId(userId, nowIso);
     if (revoked.length === 0) return;
 
-    // The `all_for_user` event is the single signal that every
-    // session for the user is now invalid. Subscribers react once per
-    // user instead of once per revoked session.
-    await this.invalidationBus.publish({
-      kind: 'all_for_user',
-      identifier: userId,
-      reason: 'revoke_all_active_sessions',
-    });
+    await this.notifyAllUserSessionsRevoked(userId, revoked, 'revoke_all_active_sessions');
   }
 
   async revokeOtherActiveSessions(userId: string, sessionId: string): Promise<void> {
@@ -300,22 +356,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       sessionId,
       nowIso,
     );
-    if (revoked.length === 0) return;
-
-    // Publish per-session invalidations ONLY for the revoked sessions so the
-    // caller's current session (and user-level lookups) remain valid.
-    await Promise.all(
-      revoked.map((item) =>
-        this.invalidationBus.publish({
-          kind: 'session',
-          identifier: item.sessionId,
-          sessionId: item.sessionId,
-          jti: item.jti,
-          refreshTokenHash: item.refreshTokenHash,
-          reason: 'revoke_other_active_sessions',
-        }),
-      ),
-    );
+    await this.notifySessionsRevoked(revoked, 'revoke_other_active_sessions');
   }
 
   async revokeOtherActiveSessionsAndReturnCount(
@@ -329,21 +370,7 @@ export class SessionService implements OnModuleInit, OnModuleDestroy {
       nowIso,
     );
 
-    if (revoked.length > 0) {
-      await Promise.all(
-        revoked.map((item) =>
-          this.invalidationBus.publish({
-            kind: 'session',
-            identifier: item.sessionId,
-            sessionId: item.sessionId,
-            jti: item.jti,
-            refreshTokenHash: item.refreshTokenHash,
-            reason: 'revoke_other_active_sessions_with_count',
-          }),
-        ),
-      );
-    }
-
+    await this.notifySessionsRevoked(revoked, 'revoke_other_active_sessions_with_count');
     return revoked.length;
   }
 

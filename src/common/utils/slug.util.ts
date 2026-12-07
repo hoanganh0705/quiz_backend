@@ -1,3 +1,5 @@
+import { BadRequestException } from '@nestjs/common';
+
 export const DEFAULT_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export const buildSlug = (input: string): string =>
@@ -20,13 +22,13 @@ export const normalizeSlugOrThrow = (
   const slug = input.trim().toLowerCase();
 
   if (!slug) {
-    throw new Error(options?.emptyMessage ?? 'Slug cannot be empty');
+    throw new BadRequestException(options?.emptyMessage ?? 'Slug cannot be empty');
   }
 
   const pattern = options?.pattern ?? DEFAULT_SLUG_PATTERN;
 
   if (!pattern.test(slug)) {
-    throw new Error(
+    throw new BadRequestException(
       options?.invalidMessage ??
         'Slug must be lowercase and can only contain letters, numbers, and hyphens',
     );

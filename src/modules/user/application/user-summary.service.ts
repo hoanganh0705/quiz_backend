@@ -27,17 +27,41 @@ export class UserSummaryService {
     private readonly coinRepository: CoinRepositoryPort,
   ) {}
 
+  async assertProfileVisible(targetUserId: string, requesterId: string | null): Promise<void> {
+    await this.userDomainService.assertProfileVisible(targetUserId, requesterId);
+  }
+
+  async getPrivacyFlags(targetUserId: string) {
+    return this.userDomainService.getUserPrivacyFlags(targetUserId);
+  }
+
   async getSummary(
     targetUserId: string,
-    _requesterId: string,
+    requesterId: string | null,
     acceptLanguage?: string,
+    options?: {
+      showStatistics?: boolean;
+      preloadedAnalytics?: UserAnalyticsResponseDto | null;
+      preloadedWallet?: { balance: number } | null;
+    },
   ): Promise<UserSummaryResponseDto> {
+    const isOwner = requesterId !== null && requesterId === targetUserId;
+    const includeStats = isOwner || (options?.showStatistics ?? true);
+
     const [me, quizAnalytics, userAnalytics, socialCounts, wallet] = await Promise.all([
       this.userDomainService.getMe(targetUserId),
       this.quizListing.getMyQuizAnalytics(targetUserId),
-      this.userDomainService.getUserAnalytics(targetUserId, targetUserId),
+      options?.preloadedAnalytics !== undefined
+        ? Promise.resolve(options.preloadedAnalytics)
+        : includeStats
+          ? this.userDomainService.getUserAnalytics(targetUserId, requesterId)
+          : Promise.resolve(null),
       this.socialService.getSocialCounts(targetUserId),
-      this.coinRepository.getWallet(targetUserId),
+      options?.preloadedWallet !== undefined
+        ? Promise.resolve(options.preloadedWallet)
+        : isOwner
+          ? this.coinRepository.getWallet(targetUserId)
+          : Promise.resolve(null),
     ]);
 
     const level = projectLevel(me.xpTotal);
@@ -64,23 +88,27 @@ export class UserSummaryService {
       longestStreak: me.longestStreak,
       quizzesCreated: quizAnalytics.totalQuizzes,
       quizzesPublished: quizAnalytics.publishedQuizzes,
-      quizzesTaken: userAnalytics.summary.completedQuizzes,
+      quizzesTaken: userAnalytics?.summary.completedQuizzes ?? 0,
       followers: socialCounts.followerCount,
       following: socialCounts.followingCount,
       friends: socialCounts.friendCount,
-      coinBalance: wallet?.balance ?? 0,
+      coinBalance: isOwner ? (wallet?.balance ?? 0) : null,
     };
   }
 
-  async getAnalytics(targetUserId: string, requesterId: string): Promise<UserAnalyticsResponseDto> {
+  async getAnalytics(
+    targetUserId: string,
+    requesterId: string | null,
+  ): Promise<UserAnalyticsResponseDto> {
     return this.userApplicationService.getUserAnalytics(targetUserId, requesterId);
   }
 
   async getRecentActivity(
     targetUserId: string,
-    _requesterId: string,
+    requesterId: string | null,
     limit: number,
   ): Promise<UserActivityItemDto[]> {
+    await this.userDomainService.assertPrivacyFlag(targetUserId, requesterId, 'showActivity');
     const result = await this.userApplicationService.listMyActivity(targetUserId, { limit });
     return result.items ?? [];
   }

@@ -38,8 +38,6 @@ import {
   CompleteAttemptResponseDto,
   WithdrawAnswerResponseDto,
   AttemptAnswersResponseDto,
-  AttemptAnalyticsResponseDto,
-  UserAttemptStatsResponseDto,
   AttemptReviewResponseDto,
 } from '../../dto/response';
 import { ATTEMPT_THROTTLE } from './throttle.constants';
@@ -75,16 +73,10 @@ import {
   completeAttemptInternalErrorExample,
   listMyAttemptsBadRequestExample,
   listMyAttemptsInternalErrorExample,
-  getMyAttemptStatsInternalErrorExample,
   getAttemptAnswersNotFoundExample,
   getAttemptAnswersForbiddenExample,
   getAttemptAnswersBadRequestExample,
   getAttemptAnswersInternalErrorExample,
-  getAttemptAnalyticsNotFoundExample,
-  getAttemptAnalyticsForbiddenExample,
-  getAttemptAnalyticsBadRequestExample,
-  getAttemptAnalyticsUnprocessableExample,
-  getAttemptAnalyticsInternalErrorExample,
   getAttemptReviewNotFoundExample,
   getAttemptReviewForbiddenExample,
   getAttemptReviewBadRequestExample,
@@ -345,6 +337,7 @@ export class AttemptController {
   }
 
   @Post('attempts/:attemptId/complete')
+  @HttpCode(HttpStatus.OK)
   @Throttle({ default: ATTEMPT_THROTTLE.completeAttempt })
   @ApiAuth()
   @ApiOperation({
@@ -431,7 +424,7 @@ export class AttemptController {
     description:
       'Returns all submitted answers for a specific attempt as raw submission records. ' +
       'Per-question correctness is intentionally not exposed by this endpoint; ' +
-      'use GET /attempts/{attemptId}/analytics for aggregate scoring data.',
+      'use GET /attempts/{attemptId}/review after completing the attempt for scoring and correctness details.',
   })
   @ApiParam({
     name: 'attemptId',

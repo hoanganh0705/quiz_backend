@@ -15,10 +15,15 @@
  */
 
 import { Inject, Injectable } from '@nestjs/common';
+
 import { sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
+
+import { getCorrelationId } from '@/common/interceptors/correlation-id';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 import type { RankingOutboxPort } from '../../domain/ports/ranking-outbox.port';
 
 @Injectable()
@@ -55,6 +60,7 @@ export class RankingOutboxAdapter implements RankingOutboxPort {
         payload: params.payload,
         createdAt: params.nowIso,
         idempotencyKey: params.idempotencyKey,
+        correlationId: getCorrelationId() ?? null,
       })
       .onConflictDoNothing({
         target: outboxEvents.idempotencyKey,

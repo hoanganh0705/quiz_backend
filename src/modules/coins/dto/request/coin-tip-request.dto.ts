@@ -1,4 +1,5 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
 import { IsEnum, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 
 export enum CoinTipAmount {
@@ -10,7 +11,7 @@ export class CoinTipRequestDto {
   @IsUUID()
   recipientUserId!: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     format: 'uuid',
     description:
       'Quiz that prompted the tip. Optional in MVP but recommended for the recipient activity feed.',
@@ -19,7 +20,7 @@ export class CoinTipRequestDto {
   @IsUUID()
   quizId?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     description:
       'Optional short message (≤ 280 chars). Stored in the ledger metadata for the recipient.',
     maxLength: 280,
@@ -30,12 +31,13 @@ export class CoinTipRequestDto {
   @MaxLength(280)
   message?: string;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     enum: CoinTipAmount,
     description:
-      'Coin amount to tip. MVP-only enum — the only allowed value today is 25 (COIN_SPEND_AMOUNTS.TIP_QUIZ_AUTHOR).',
+      'Coin amount to tip. Optional — defaults to 25 (COIN_SPEND_AMOUNTS.TIP_QUIZ_AUTHOR).',
     default: CoinTipAmount.STANDARD,
   })
+  @IsOptional()
   @IsEnum(CoinTipAmount)
-  amount!: CoinTipAmount;
+  amount?: CoinTipAmount;
 }

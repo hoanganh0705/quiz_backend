@@ -38,9 +38,10 @@ export class TagFollowRepository implements TagFollowRepositoryPort {
       return { followId: existingActiveFollow.followId, isNew: false };
     }
 
-    const [existingDeletedFollow] = await this.db
-      .select({ followId: tagFollows.followId })
-      .from(tagFollows)
+    // Restore a soft-deleted follow row if one exists, refreshing createdAt so re-followed tags sort first.
+    const [restored] = await this.db
+      .update(tagFollows)
+      .set({ deletedAt: null, createdAt: nowIso })
       .where(
         and(
           eq(tagFollows.userId, userId),
@@ -48,16 +49,10 @@ export class TagFollowRepository implements TagFollowRepositoryPort {
           sql`${tagFollows.deletedAt} IS NOT NULL`,
         ),
       )
-      .limit(1);
+      .returning({ followId: tagFollows.followId });
 
-    if (existingDeletedFollow) {
-      const [restored] = await this.db
-        .update(tagFollows)
-        .set({ deletedAt: null })
-        .where(eq(tagFollows.followId, existingDeletedFollow.followId))
-        .returning({ followId: tagFollows.followId });
-
-      return { followId: restored.followId, isNew: false };
+    if (restored) {
+      return { followId: restored.followId, isNew: true };
     }
 
     const [newFollow] = await this.db
@@ -67,9 +62,29 @@ export class TagFollowRepository implements TagFollowRepositoryPort {
         tagId,
         createdAt: nowIso,
       })
+      .onConflictDoNothing({
+        target: [tagFollows.userId, tagFollows.tagId],
+        where: sql`deleted_at IS NULL`,
+      })
       .returning({ followId: tagFollows.followId });
 
-    return { followId: newFollow.followId, isNew: true };
+    if (newFollow) {
+      return { followId: newFollow.followId, isNew: true };
+    }
+
+    const [concurrentActive] = await this.db
+      .select({ followId: tagFollows.followId })
+      .from(tagFollows)
+      .where(
+        and(
+          eq(tagFollows.userId, userId),
+          eq(tagFollows.tagId, tagId),
+          notDeleted(tagFollows.deletedAt),
+        ),
+      )
+      .limit(1);
+
+    return { followId: concurrentActive.followId, isNew: false };
   }
 
   async unfollowTag(params: {

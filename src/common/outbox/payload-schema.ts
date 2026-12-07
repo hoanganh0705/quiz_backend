@@ -36,6 +36,40 @@ export interface DailyChallengeXpOutboxPayload {
   readonly timestamp: string;
 }
 
+export interface AchievementAwardedOutboxPayload {
+  readonly eventType: 'achievement.awarded';
+  readonly userId: string;
+  readonly badgeId: string;
+  readonly badgeSlug: string;
+  readonly badgeName: string;
+  readonly badgeCategory: string;
+  readonly period?: string;
+  readonly rank?: number;
+  readonly timestamp: string;
+  readonly correlationId?: string;
+}
+
+export interface BadgeRevokedOutboxPayload {
+  readonly eventType: 'badge.revoked';
+  readonly userId: string;
+  readonly badgeId: string;
+  readonly badgeSlug: string;
+  readonly revokedAt: string;
+  readonly reason: string;
+  readonly revokedBy: string;
+  readonly correlationId?: string;
+}
+
+export interface BadgeRestoredOutboxPayload {
+  readonly eventType: 'badge.restored';
+  readonly userId: string;
+  readonly badgeId: string;
+  readonly badgeSlug: string;
+  readonly restoredAt: string;
+  readonly restoredBy: string;
+  readonly correlationId?: string;
+}
+
 /**
  * Thrown when an outbox payload fails shape validation. The error
  * carries the field path so a producer bug is debuggable from the
@@ -97,6 +131,17 @@ export function parseAttemptXpOutboxPayload(value: unknown): AttemptXpOutboxPayl
  * payload. Same contract as the attempt variant, with
  * `challengeId` substituted for `attemptId`.
  */
+function optionalNumber(value: unknown, field: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new OutboxPayloadValidationError(
+      field,
+      `expected finite number when present, got ${typeof value}`,
+    );
+  }
+  return value;
+}
+
 export function parseDailyChallengeXpOutboxPayload(value: unknown): DailyChallengeXpOutboxPayload {
   if (!isObjectRecord(value)) {
     throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
@@ -108,4 +153,76 @@ export function parseDailyChallengeXpOutboxPayload(value: unknown): DailyChallen
   const correlationId = optionalString(value['correlationId'], 'correlationId');
   const timestamp = requireString(value['timestamp'], 'timestamp');
   return { userId, challengeId, amount, idempotencyKey, correlationId, timestamp };
+}
+
+export function parseAchievementAwardedOutboxPayload(
+  value: unknown,
+): AchievementAwardedOutboxPayload {
+  if (!isObjectRecord(value)) {
+    throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
+  }
+  const eventType = requireString(value['eventType'], 'eventType');
+  if (eventType !== 'achievement.awarded') {
+    throw new OutboxPayloadValidationError(
+      'eventType',
+      `expected "achievement.awarded", got "${eventType}"`,
+    );
+  }
+  return {
+    eventType: 'achievement.awarded',
+    userId: requireString(value['userId'], 'userId'),
+    badgeId: requireString(value['badgeId'], 'badgeId'),
+    badgeSlug: requireString(value['badgeSlug'], 'badgeSlug'),
+    badgeName: requireString(value['badgeName'], 'badgeName'),
+    badgeCategory: requireString(value['badgeCategory'], 'badgeCategory'),
+    period: optionalString(value['period'], 'period'),
+    rank: optionalNumber(value['rank'], 'rank'),
+    timestamp: requireString(value['timestamp'], 'timestamp'),
+    correlationId: optionalString(value['correlationId'], 'correlationId'),
+  };
+}
+
+export function parseBadgeRevokedOutboxPayload(value: unknown): BadgeRevokedOutboxPayload {
+  if (!isObjectRecord(value)) {
+    throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
+  }
+  const eventType = requireString(value['eventType'], 'eventType');
+  if (eventType !== 'badge.revoked') {
+    throw new OutboxPayloadValidationError(
+      'eventType',
+      `expected "badge.revoked", got "${eventType}"`,
+    );
+  }
+  return {
+    eventType: 'badge.revoked',
+    userId: requireString(value['userId'], 'userId'),
+    badgeId: requireString(value['badgeId'], 'badgeId'),
+    badgeSlug: requireString(value['badgeSlug'], 'badgeSlug'),
+    revokedAt: requireString(value['revokedAt'], 'revokedAt'),
+    reason: requireString(value['reason'], 'reason'),
+    revokedBy: requireString(value['revokedBy'], 'revokedBy'),
+    correlationId: optionalString(value['correlationId'], 'correlationId'),
+  };
+}
+
+export function parseBadgeRestoredOutboxPayload(value: unknown): BadgeRestoredOutboxPayload {
+  if (!isObjectRecord(value)) {
+    throw new OutboxPayloadValidationError('payload', 'must be a JSON object');
+  }
+  const eventType = requireString(value['eventType'], 'eventType');
+  if (eventType !== 'badge.restored') {
+    throw new OutboxPayloadValidationError(
+      'eventType',
+      `expected "badge.restored", got "${eventType}"`,
+    );
+  }
+  return {
+    eventType: 'badge.restored',
+    userId: requireString(value['userId'], 'userId'),
+    badgeId: requireString(value['badgeId'], 'badgeId'),
+    badgeSlug: requireString(value['badgeSlug'], 'badgeSlug'),
+    restoredAt: requireString(value['restoredAt'], 'restoredAt'),
+    restoredBy: requireString(value['restoredBy'], 'restoredBy'),
+    correlationId: optionalString(value['correlationId'], 'correlationId'),
+  };
 }

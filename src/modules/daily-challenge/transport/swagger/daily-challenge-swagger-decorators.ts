@@ -10,9 +10,7 @@ import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 import { ProblemDetailDto } from '@/common/swagger/swagger-schemas';
 import {
   DailyChallengeAnswerResponseDto,
-  DailyChallengeCategoryBreakdownResponseDto,
-  DailyChallengeHistoryResponseDto,
-  DailyChallengeLeaderboardResponseDto,
+  DailyChallengeHistoryItemDto,
 } from '../../dto/response/daily-challenge-history-response.dto';
 import { DailyChallengeResponseDto } from '../../dto/response/daily-challenge-response.dto';
 
@@ -101,19 +99,9 @@ export const ApiDailyChallengeToday = (): MethodDecorator =>
 
 export const ApiDailyChallengeHistory = (): MethodDecorator =>
   applyDecorators(
-    ApiOkResourceList(DailyChallengeHistoryResponseDto as unknown as Type, 'cursor', {
+    ApiOkResourceList(DailyChallengeHistoryItemDto as unknown as Type, 'cursor', {
       description: 'Cursor-paginated completed daily-challenge history for the viewer.',
     }),
-    ApiUnauthorizedResponse(problem.unauthorized(dailyChallengeUnauthorizedExample)),
-    ApiInternalServerErrorResponse(problem.internalError(dailyChallengeInternalErrorExample)),
-  );
-
-export const ApiDailyChallengeLeaderboard = (): MethodDecorator =>
-  applyDecorators(
-    ApiOkResource(DailyChallengeLeaderboardResponseDto as unknown as Type, {
-      description: 'Daily-challenge leaderboard for the supplied period.',
-    }),
-    ApiBadRequestResponse(problem.badRequest(dailyChallengeBadRequestExample)),
     ApiInternalServerErrorResponse(problem.internalError(dailyChallengeInternalErrorExample)),
   );
 
@@ -121,21 +109,11 @@ export const ApiDailyChallengeAnswer = (): MethodDecorator =>
   applyDecorators(
     ApiOkResource(DailyChallengeAnswerResponseDto as unknown as Type, {
       description:
-        'Acknowledgement for an answer submission. The next question index is `null` when the attempt is complete.',
+        'Acknowledgement for an answer submission. `nextQuestionIndex` equals `totalQuestions` when the attempt is complete.',
     }),
     ApiBadRequestResponse(problem.badRequest(dailyChallengeBadRequestExample)),
     ApiNotFoundResponse(problem.notFound(dailyChallengeNotFoundExample)),
     ApiConflictResponse(problem.conflict(dailyChallengeConflictExample)),
     ApiUnauthorizedResponse(problem.unauthorized(dailyChallengeUnauthorizedExample)),
-    ApiInternalServerErrorResponse(problem.internalError(dailyChallengeInternalErrorExample)),
-  );
-
-export const ApiDailyChallengeCategoryBreakdown = (): MethodDecorator =>
-  applyDecorators(
-    ApiOkResource(DailyChallengeCategoryBreakdownResponseDto as unknown as Type, {
-      description:
-        'Per-category rollup of the viewer’s completed daily-challenge attempts. ' +
-        'Returns an empty `items` array for viewers with no completed attempts.',
-    }),
     ApiInternalServerErrorResponse(problem.internalError(dailyChallengeInternalErrorExample)),
   );

@@ -6,10 +6,15 @@ import {
   type BookmarkEventHandler,
   BOOKMARK_DOMAIN_EVENT_BUS,
 } from './bookmark-domain-event-bus.port';
-import { BookmarkAddedEvent, BookmarkRemovedEvent } from './bookmark-domain.events';
+import {
+  BookmarkAddedEvent,
+  BookmarkCollectionUpdatedEvent,
+  BookmarkRemovedEvent,
+  type BookmarkDomainEvent,
+} from './bookmark-domain.events';
 import { TracingProvider } from '@/core/observability/tracing.provider';
 
-export type BookmarkDomainEvent = BookmarkAddedEvent | BookmarkRemovedEvent;
+export type { BookmarkDomainEvent };
 
 @Injectable()
 export class BookmarkDomainEventBus
@@ -49,6 +54,16 @@ export class BookmarkDomainEventBus
       bookmarkId: event.bookmarkId,
       collectionId: event.collectionId,
       quizId: event.quizId,
+      userId: event.userId,
+    });
+    this.dispatch(event);
+  }
+
+  emitCollectionUpdated(event: BookmarkCollectionUpdatedEvent): void {
+    this.logger.debug({
+      event: 'bookmark_event_emitted',
+      eventType: 'bookmark.collection_updated',
+      collectionId: event.collectionId,
       userId: event.userId,
     });
     this.dispatch(event);

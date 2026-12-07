@@ -1,12 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, ne, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { and, asc, desc, eq, isNotNull, ne, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { quizzes, quizStats, quizTags, tags } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { quizzes, tags, quizTags, quizStats } from '@/core/database/schema';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type { TagRankingRepositoryPort } from '../../domain/ports/tag-ranking-repository.port';
-import type { TagRow, RankedTagRow } from '../../domain/ports/tag-repository.types';
+import type { RankedTagRow, TagRow } from '../../domain/ports/tag-repository.types';
 
 const TAG_COLUMNS = {
   tagId: tags.tagId,
@@ -46,13 +49,14 @@ export class TagRankingRepository implements TagRankingRepositoryPort {
       .from(tags)
       .innerJoin(quizTags, eq(quizTags.tagId, tags.tagId))
       .innerJoin(sourceQuizIds, eq(sourceQuizIds.quizId, quizTags.quizId))
-      .innerJoin(quizzes, eq((quizzes as { quizId: AnyPgColumn }).quizId, quizTags.quizId))
+      .innerJoin(quizzes, eq(quizzes.quizId, quizTags.quizId))
       .where(
         and(
           notDeleted(tags.deletedAt),
           ne(tags.slug, slug),
-          notDeleted((quizzes as { deletedAt: AnyPgColumn }).deletedAt),
-          eq((quizzes as { isHidden: AnyPgColumn }).isHidden, false),
+          notDeleted(quizzes.deletedAt),
+          eq(quizzes.isHidden, false),
+          isNotNull(quizzes.publishedVersionId),
         ),
       )
       .groupBy(tags.tagId, tags.name, tags.slug, tags.createdAt, tags.updatedAt)
@@ -84,25 +88,27 @@ export class TagRankingRepository implements TagRankingRepositoryPort {
         slug: tags.slug,
         createdAt: tags.createdAt,
         updatedAt: tags.updatedAt,
-        totalScore: sql<string>`SUM(${scoreCol})`,
-        totalAttempts: sql<string>`SUM(${quizStats.totalAttempts})`,
+        totalScore: sql<string>`COALESCE(SUM(${scoreCol}), 0)`,
+        totalAttempts: sql<string>`COALESCE(SUM(${quizStats.totalAttempts}), 0)`,
       })
       .from(tags)
-      .innerJoin(quizTags, eq(quizTags.tagId, tags.tagId))
-      .innerJoin(
+      .leftJoin(quizTags, eq(quizTags.tagId, tags.tagId))
+      .leftJoin(
         quizzes,
         and(
-          eq((quizzes as { quizId: AnyPgColumn }).quizId, quizTags.quizId),
-          notDeleted((quizzes as { deletedAt: AnyPgColumn }).deletedAt),
-          eq((quizzes as { isHidden: AnyPgColumn }).isHidden, false),
+          eq(quizzes.quizId, quizTags.quizId),
+          notDeleted(quizzes.deletedAt),
+          eq(quizzes.isHidden, false),
+          isNotNull(quizzes.publishedVersionId),
         ),
       )
-      .innerJoin(quizStats, eq(quizStats.quizId, (quizzes as { quizId: AnyPgColumn }).quizId))
+      .leftJoin(quizStats, eq(quizStats.quizId, quizzes.quizId))
       .where(notDeleted(tags.deletedAt))
       .groupBy(tags.tagId, tags.name, tags.slug, tags.createdAt, tags.updatedAt)
       .orderBy(
-        desc(sql`SUM(${scoreCol})`),
-        desc(sql`SUM(${quizStats.totalAttempts})`),
+        desc(sql`COALESCE(SUM(${scoreCol}), 0)`),
+        desc(sql`COALESCE(SUM(${quizStats.totalAttempts}), 0)`),
+        asc(tags.name),
         asc(tags.tagId),
       )
       .limit(limit);

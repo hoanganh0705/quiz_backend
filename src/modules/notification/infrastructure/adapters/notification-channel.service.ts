@@ -17,6 +17,11 @@ import {
 } from '../../domain/ports';
 import type { NotificationSentEvent } from '../../domain/events/notification.events';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+import {
+  TRANSACTIONAL_CONTEXT,
+  type TransactionalContext,
+} from '@/common/interceptors/transactional-context';
+import { NotificationOutboxAdapter } from '../outbox/notification-outbox.adapter';
 import { instrumentedGet } from '@/core/redis/cache-instrument';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import {
@@ -50,6 +55,11 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     @Optional()
     @InjectPinoLogger(NotificationChannelService.name)
     private readonly logger?: PinoLogger,
+    @Optional()
+    private readonly outboxAdapter?: NotificationOutboxAdapter,
+    @Optional()
+    @Inject(TRANSACTIONAL_CONTEXT)
+    private readonly transactionalContext?: TransactionalContext,
   ) {}
 
   async invalidatePreferencesCache(userId: string): Promise<void> {
@@ -104,7 +114,7 @@ export class NotificationChannelService implements NotificationChannelServiceIns
         const shouldSend = this.shouldSendNotification(userId, params.type, channel, prefs);
         if (shouldSend) {
           try {
-            await this.notificationRepository.create({
+            const notification = await this.notificationRepository.create({
               userId,
               type: params.type,
               title: params.title,
@@ -112,6 +122,8 @@ export class NotificationChannelService implements NotificationChannelServiceIns
               metadata: params.metadata,
               channel,
             });
+            await this.publishNotificationSent(notification);
+            this.dispatchChannelDelivery(notification, channel, params);
             sent++;
           } catch (error) {
             this.logger?.error({
@@ -212,6 +224,25 @@ export class NotificationChannelService implements NotificationChannelServiceIns
       throw error;
     }
 
+    await this.publishNotificationSent(notification);
+
+    this.dispatchChannelDelivery(notification, channel, params);
+  }
+
+  private async publishNotificationSent(notification: DomainNotification): Promise<void> {
+    if (this.outboxAdapter && this.transactionalContext?.getDbClient()) {
+      await this.outboxAdapter.writeEvent(
+        {
+          notificationId: notification.notificationId,
+          userId: notification.userId,
+          type: notification.type,
+          channel: notification.channel,
+        },
+        `notification.sent:${notification.notificationId}`,
+      );
+      return;
+    }
+
     const sentEvent: NotificationSentEvent = {
       eventType: 'notification.sent',
       notificationId: notification.notificationId,
@@ -221,7 +252,13 @@ export class NotificationChannelService implements NotificationChannelServiceIns
       timestamp: new Date(),
     };
     this.eventBus?.emit(sentEvent);
+  }
 
+  private dispatchChannelDelivery(
+    notification: DomainNotification,
+    channel: NotificationChannel,
+    params: { recipientEmail?: string; pushToken?: string },
+  ): void {
     switch (channel) {
       case 'in_app':
         this.sendInApp(notification);
@@ -241,6 +278,11 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     channel: NotificationChannel,
     prefs: NotificationPreferencesRow | null,
   ): boolean {
+    const category: NotificationPreferenceCategory = NOTIFICATION_TYPE_CATEGORY[type];
+    if (category === 'security') {
+      return true;
+    }
+
     if (!prefs) {
       return true;
     }
@@ -250,7 +292,6 @@ export class NotificationChannelService implements NotificationChannelServiceIns
       return false;
     }
 
-    const category: NotificationPreferenceCategory = NOTIFICATION_TYPE_CATEGORY[type];
     if (this.isCategoryDisabled(prefs, category)) {
       return false;
     }
@@ -303,6 +344,10 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     const [endHour, endMin] = prefs.quietHoursEnd.split(':').map(Number);
     const startTime = startHour * 60 + startMin;
     const endTime = endHour * 60 + endMin;
+
+    if (Number.isNaN(startTime) || Number.isNaN(endTime)) {
+      return false;
+    }
 
     if (startTime > endTime) {
       return currentTime >= startTime || currentTime <= endTime;

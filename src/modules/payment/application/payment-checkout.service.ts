@@ -1,7 +1,11 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { paymentConfig, type PaymentConfig } from '@/core/config';
-import { PAYMENT_CONSTANTS } from '../payment.constants';
+
+import { paymentConfig } from '@/core/config';
+
+import { decodeBase64JsonCursor, encodeBase64JsonCursor } from '@/common/utils/cursor.util';
+
 import {
   PaymentCheckoutInProgressError,
   PaymentInvalidIdempotencyKeyError,
@@ -11,23 +15,22 @@ import {
   PaymentProductNotFoundError,
   PaymentsDisabledError,
 } from '../domain/errors/payment-domain.errors';
-import {
-  PAYMENT_GATEWAY_PORT,
-  type PaymentGatewayPort,
-} from '../domain/ports/payment-gateway.port';
-import {
-  PAYMENT_REPOSITORY_PORT,
-  type PaymentRepositoryPort,
-} from '../domain/ports/payment-repository.port';
+import { PAYMENT_GATEWAY_PORT } from '../domain/ports/payment-gateway.port';
+import { PAYMENT_REPOSITORY_PORT } from '../domain/ports/payment-repository.port';
+import { PaymentMetricsService } from '../domain/services/payment-metrics.service';
 import { assertAttemptTransition } from '../domain/state-machine/attempt-state-machine';
 import { assertOrderTransition } from '../domain/state-machine/order-state-machine';
+import { PaymentFulfillmentRegistry } from '../infrastructure/fulfillment/payment-fulfillment.registry';
+import { PAYMENT_CONSTANTS } from '../payment.constants';
+
+import type { PaymentConfig } from '@/core/config';
+import type { PaymentGatewayPort } from '../domain/ports/payment-gateway.port';
+import type { PaymentRepositoryPort } from '../domain/ports/payment-repository.port';
 import type {
   PaymentAttemptRow,
   PaymentOrderRow,
   PaymentOrderStatus,
 } from '../domain/types/payment.types';
-import { PaymentMetricsService } from '../domain/services/payment-metrics.service';
-import { PaymentFulfillmentRegistry } from '../infrastructure/fulfillment/payment-fulfillment.registry';
 
 export type OrderWithAttempt = {
   order: PaymentOrderRow;
@@ -237,6 +240,33 @@ export class PaymentCheckoutService {
     return { items, hasNextPage, nextCursor, limit };
   }
 
+  async listAdminOrders(params: {
+    status?: PaymentOrderStatus;
+    userId?: string;
+    providerOrderCode?: number;
+    cursor?: string;
+    limit?: number;
+  }): Promise<PaginatedOrdersResult> {
+    const limit = Math.min(Math.max(params.limit ?? 20, 1), 50);
+    const decoded = params.cursor ? decodeOrderCursor(params.cursor) : null;
+
+    const rows = await this.repository.listOrdersForAdmin({
+      status: params.status,
+      userId: params.userId,
+      providerOrderCode: params.providerOrderCode,
+      cursorCreatedAt: decoded?.createdAt ?? null,
+      cursorOrderId: decoded?.orderId ?? null,
+      limit: limit + 1,
+    });
+
+    const hasNextPage = rows.length > limit;
+    const items = hasNextPage ? rows.slice(0, limit) : rows;
+    const last = items[items.length - 1];
+    const nextCursor = hasNextPage && last ? encodeOrderCursor(last.createdAt, last.orderId) : null;
+
+    return { items, hasNextPage, nextCursor, limit };
+  }
+
   async cancelUserOrder(
     userId: string,
     orderId: string,
@@ -336,15 +366,12 @@ export class PaymentCheckoutService {
 }
 
 export function encodeOrderCursor(createdAt: string, orderId: string): string {
-  return Buffer.from(JSON.stringify({ createdAt, orderId }), 'utf8').toString('base64url');
+  return encodeBase64JsonCursor({ createdAt, orderId });
 }
 
 export function decodeOrderCursor(cursor: string): { createdAt: string; orderId: string } | null {
   try {
-    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as {
-      createdAt?: unknown;
-      orderId?: unknown;
-    };
+    const parsed = decodeBase64JsonCursor<{ createdAt: string; orderId: string }>(cursor);
     if (typeof parsed.createdAt === 'string' && typeof parsed.orderId === 'string') {
       return { createdAt: parsed.createdAt, orderId: parsed.orderId };
     }

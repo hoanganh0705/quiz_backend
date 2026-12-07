@@ -11,7 +11,7 @@ import {
 } from './ports/review-report-repository.port';
 import { REVIEW_OUTBOX_PORT, type ReviewOutboxPort } from './ports/review-outbox.port';
 import { QUIZ_REPOSITORY_PORT } from '@/modules/quiz/domain/ports';
-import { QuizAnalyticsService } from '@/modules/quiz/domain/analytics';
+import { QUIZ_ANALYTICS_PORT, type QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { sliceWithCursor } from '../application/cursor-pagination.helper';
 import {
@@ -34,7 +34,6 @@ import {
 } from '../review.constants';
 import {
   ReviewSubmittedEvent,
-  ReviewDeletedEvent,
   REVIEW_DOMAIN_EVENT_BUS,
   type ReviewDomainEventBusPort,
 } from './events';
@@ -72,8 +71,8 @@ export class ReviewService {
         publishedVersionId: string | null;
       } | null>;
     },
-    @Inject(QuizAnalyticsService)
-    private readonly quizAnalyticsService: QuizAnalyticsService,
+    @Inject(QUIZ_ANALYTICS_PORT)
+    private readonly quizAnalyticsService: QuizAnalyticsPort,
     @Inject(REVIEW_DOMAIN_EVENT_BUS)
     private readonly reviewEventBus: ReviewDomainEventBusPort,
     @Inject(REVIEW_OUTBOX_PORT)
@@ -118,6 +117,7 @@ export class ReviewService {
         const existingInsideLock = await this.reviewRepository.getReviewByQuizAndUser(
           quizId,
           user.sub,
+          tx,
         );
         if (existingInsideLock) {
           this.logger.warn({
@@ -172,17 +172,6 @@ export class ReviewService {
         userId: user.sub,
         rating,
       });
-
-      this.reviewEventBus.dispatchToSubscribers(
-        new ReviewSubmittedEvent({
-          quizId,
-          quizTitle: quizSnapshot.quizTitle,
-          quizCreatorId: quizSnapshot.quizCreatorId,
-          reviewId: review.reviewId,
-          userId: user.sub,
-          rating,
-        }),
-      );
 
       return review;
     } catch (error) {
@@ -244,7 +233,7 @@ export class ReviewService {
       items,
       limit,
       hasNextPage,
-      nextCursor: nextCursor as { createdAt: string; reviewId: string } | null,
+      nextCursor: nextCursor,
     };
   }
 
@@ -332,6 +321,7 @@ export class ReviewService {
         reviewId,
         userId,
         nowIso,
+        tx,
       });
 
       if (result.inserted && result.quizId) {
@@ -370,6 +360,7 @@ export class ReviewService {
         reviewId,
         userId,
         nowIso,
+        tx,
       });
 
       if (result.removed && result.quizId) {
@@ -555,15 +546,6 @@ export class ReviewService {
       reviewId: existing.reviewId,
       userId: user.sub,
     });
-
-    this.reviewEventBus.dispatchToSubscribers(
-      new ReviewDeletedEvent({
-        quizId,
-        quizTitle: deleteSnapshot.quizTitle,
-        quizCreatorId: deleteSnapshot.quizCreatorId,
-        reviewId: existing.reviewId,
-      }),
-    );
   }
 
   async listReportedReviews(
@@ -598,7 +580,7 @@ export class ReviewService {
       items,
       limit,
       hasNextPage,
-      nextCursor: nextCursor as { createdAt: string; reportId: string } | null,
+      nextCursor: nextCursor,
     };
   }
 

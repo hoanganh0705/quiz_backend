@@ -30,6 +30,7 @@ import type {
   ReviewDetailByIdRow,
   ReviewCursor,
   ReviewHelpfulCursor,
+  ReviewRatingCursor,
   ReviewListCursor,
   ReviewSort,
 } from '@/modules/review/domain/ports';
@@ -60,8 +61,13 @@ export class ReviewRepository implements ReviewRepositoryPort {
 
   private static readonly ACTIVE_REVIEW_PREDICATE = notDeleted(quizReviews.deletedAt);
 
-  async getReviewByQuizAndUser(quizId: string, userId: string): Promise<ReviewRow | null> {
-    const [row] = await this.db
+  async getReviewByQuizAndUser(
+    quizId: string,
+    userId: string,
+    tx?: unknown,
+  ): Promise<ReviewRow | null> {
+    const executor = (tx as DbClient | undefined) ?? this.db;
+    const [row] = await executor
       .select({
         reviewId: quizReviews.reviewId,
         quizId: quizReviews.quizId,
@@ -94,6 +100,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
         username: users.username,
         rating: quizReviews.rating,
         comment: quizReviews.comment,
+        helpfulCount: quizReviews.helpfulCount,
         createdAt: quizReviews.createdAt,
         updatedAt: quizReviews.updatedAt,
       })
@@ -233,6 +240,41 @@ export class ReviewRepository implements ReviewRepositoryPort {
       return this.attachViewerHelpful(rows, params.viewerId);
     }
 
+    if (params.sort === 'highest_rating' || params.sort === 'lowest_rating') {
+      const ratingCursor = params.cursor as ReviewRatingCursor | null | undefined;
+      const ratingCursorCondition = ratingCursor
+        ? params.sort === 'highest_rating'
+          ? or(
+              sql`${quizReviews.rating} < ${ratingCursor.rating}`,
+              and(
+                eq(quizReviews.rating, ratingCursor.rating),
+                sql`${quizReviews.reviewId} < ${ratingCursor.reviewId}`,
+              ),
+            )
+          : or(
+              sql`${quizReviews.rating} > ${ratingCursor.rating}`,
+              and(
+                eq(quizReviews.rating, ratingCursor.rating),
+                sql`${quizReviews.reviewId} < ${ratingCursor.reviewId}`,
+              ),
+            )
+        : undefined;
+
+      const rows = await this.db
+        .select(baseSelect)
+        .from(quizReviews)
+        .innerJoin(users, eq(quizReviews.userId, users.userId))
+        .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
+        .where(ratingCursorCondition ? and(baseWhere, ratingCursorCondition) : baseWhere)
+        .orderBy(
+          params.sort === 'highest_rating' ? desc(quizReviews.rating) : asc(quizReviews.rating),
+          desc(quizReviews.reviewId),
+        )
+        .limit(params.limit + 1);
+
+      return this.attachViewerHelpful(rows, params.viewerId);
+    }
+
     const cursor = params.cursor as ReviewCursor | null | undefined;
     const cursorCondition = cursor
       ? or(
@@ -243,32 +285,6 @@ export class ReviewRepository implements ReviewRepositoryPort {
           ),
         )
       : undefined;
-
-    if (params.sort === 'highest_rating') {
-      const rows = await this.db
-        .select(baseSelect)
-        .from(quizReviews)
-        .innerJoin(users, eq(quizReviews.userId, users.userId))
-        .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
-        .where(params.cursor ? and(baseWhere, cursorCondition) : baseWhere)
-        .orderBy(desc(quizReviews.rating), desc(quizReviews.reviewId))
-        .limit(params.limit + 1);
-
-      return this.attachViewerHelpful(rows, params.viewerId);
-    }
-
-    if (params.sort === 'lowest_rating') {
-      const rows = await this.db
-        .select(baseSelect)
-        .from(quizReviews)
-        .innerJoin(users, eq(quizReviews.userId, users.userId))
-        .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
-        .where(params.cursor ? and(baseWhere, cursorCondition) : baseWhere)
-        .orderBy(asc(quizReviews.rating), desc(quizReviews.reviewId))
-        .limit(params.limit + 1);
-
-      return this.attachViewerHelpful(rows, params.viewerId);
-    }
 
     const rows = await this.db
       .select(baseSelect)
@@ -311,6 +327,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
         quizTitle: quizzes.title,
         rating: quizReviews.rating,
         comment: quizReviews.comment,
+        helpfulCount: quizReviews.helpfulCount,
         createdAt: quizReviews.createdAt,
         updatedAt: quizReviews.updatedAt,
       })
@@ -425,8 +442,9 @@ export class ReviewRepository implements ReviewRepositoryPort {
     reviewId: string;
     userId: string;
     nowIso: string;
+    tx?: unknown;
   }): Promise<{ inserted: boolean; quizId: string | null }> {
-    const { reviewId, userId, nowIso } = params;
+    const { reviewId, userId, nowIso, tx: explicitTx } = params;
 
     const executeAdd = async (
       db: DbClient,
@@ -442,6 +460,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
           UPDATE quiz_reviews
           SET helpful_count = helpful_count + 1
           WHERE review_id = ${reviewId}
+            AND deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM inserted)
           RETURNING quiz_id
         )
@@ -471,7 +490,9 @@ export class ReviewRepository implements ReviewRepositoryPort {
       return { inserted, quizId };
     };
 
-    const existingTx = this.transactionalContext?.getDbClient() as DbClient | null;
+    const existingTx =
+      (explicitTx as DbClient | undefined) ??
+      (this.transactionalContext?.getDbClient() as DbClient | null);
     if (existingTx) {
       return executeAdd(existingTx);
     }
@@ -483,8 +504,9 @@ export class ReviewRepository implements ReviewRepositoryPort {
     reviewId: string;
     userId: string;
     nowIso: string;
+    tx?: unknown;
   }): Promise<{ removed: boolean; quizId: string | null }> {
-    const { reviewId, userId } = params;
+    const { reviewId, userId, tx: explicitTx } = params;
 
     const executeRemove = async (
       db: DbClient,
@@ -523,36 +545,14 @@ export class ReviewRepository implements ReviewRepositoryPort {
       };
     };
 
-    const existingTx = this.transactionalContext?.getDbClient() as DbClient | null;
+    const existingTx =
+      (explicitTx as DbClient | undefined) ??
+      (this.transactionalContext?.getDbClient() as DbClient | null);
     if (existingTx) {
       return executeRemove(existingTx);
     }
 
     return this.db.transaction(async (tx) => executeRemove(tx as unknown as DbClient));
-  }
-
-  async getHelpfulVoteCount(reviewId: string): Promise<number> {
-    const [row] = await this.db
-      .select({ count: sql<number>`COUNT(*)::int` })
-      .from(reviewHelpfulVotes)
-      .where(eq(reviewHelpfulVotes.reviewId, reviewId));
-    return Number(row?.count ?? 0);
-  }
-
-  async reconcileHelpfulCountForReview(reviewId: string): Promise<number> {
-    const result = await this.db.execute(sql`
-      UPDATE quiz_reviews
-      SET helpful_count = (
-        SELECT COUNT(*)::int
-        FROM review_helpful_votes
-        WHERE review_id = ${reviewId}
-      )
-      WHERE review_id = ${reviewId}
-      RETURNING helpful_count
-    `);
-
-    const row = (result as unknown as { rows?: { helpful_count?: number | string }[] }).rows?.[0];
-    return Number(row?.helpful_count ?? 0);
   }
 
   async createReview(params: {
@@ -600,7 +600,10 @@ export class ReviewRepository implements ReviewRepositoryPort {
       setClause.comment = params.comment.set;
     }
 
-    const whereClauses = [eq(quizReviews.reviewId, params.reviewId)];
+    const whereClauses = [
+      eq(quizReviews.reviewId, params.reviewId),
+      ReviewRepository.ACTIVE_REVIEW_PREDICATE,
+    ];
     if (params.expectedUpdatedAt !== undefined) {
       whereClauses.push(eq(quizReviews.updatedAt, params.expectedUpdatedAt));
     }

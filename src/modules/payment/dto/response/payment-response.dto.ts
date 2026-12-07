@@ -1,4 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+import {
+  PAYMENT_ATTEMPT_STATUSES,
+  PAYMENT_CHECKOUT_MODES,
+  PAYMENT_ORDER_STATUSES,
+  PAYMENT_PRODUCT_TYPES,
+  PAYMENT_PROVIDERS,
+} from '../../domain/types/payment.types';
+
 import type {
   PaymentAttemptStatus,
   PaymentCheckoutMode,
@@ -14,7 +23,7 @@ export class PaymentProductResponseDto {
   @ApiProperty({ example: 'coin_pack_popular_vnd' })
   sku!: string;
 
-  @ApiProperty({ enum: ['coin_pack', 'subscription_pass'] })
+  @ApiProperty({ enum: PAYMENT_PRODUCT_TYPES })
   productType!: PaymentProductType;
 
   @ApiProperty({ example: 'Popular Coin Pack' })
@@ -78,23 +87,10 @@ export class PaymentOrderSummaryResponseDto {
   @ApiProperty({ example: 'Popular Coin Pack' })
   productName!: string;
 
-  @ApiProperty({ enum: ['coin_pack', 'subscription_pass'] })
+  @ApiProperty({ enum: PAYMENT_PRODUCT_TYPES })
   orderType!: PaymentProductType;
 
-  @ApiProperty({
-    enum: [
-      'pending',
-      'paid',
-      'fulfilled',
-      'fulfillment_failed',
-      'partially_refunded',
-      'refunded',
-      'cancelled',
-      'expired',
-      'failed',
-      'requires_review',
-    ],
-  })
+  @ApiProperty({ enum: PAYMENT_ORDER_STATUSES })
   status!: PaymentOrderStatus;
 
   @ApiProperty({ example: 'VND' })
@@ -138,13 +134,13 @@ export class PaymentAttemptCheckoutResponseDto {
   @ApiProperty({ format: 'uuid' })
   attemptId!: string;
 
-  @ApiProperty({ enum: ['payos', 'stripe', 'paddle', 'fake'] })
+  @ApiProperty({ enum: PAYMENT_PROVIDERS })
   provider!: PaymentProvider;
 
   @ApiPropertyOptional({ nullable: true })
   providerOrderCode!: number | null;
 
-  @ApiProperty({ enum: ['qr_inline', 'redirect'] })
+  @ApiProperty({ enum: PAYMENT_CHECKOUT_MODES })
   checkoutMode!: PaymentCheckoutMode;
 
   @ApiPropertyOptional({ nullable: true })
@@ -153,18 +149,7 @@ export class PaymentAttemptCheckoutResponseDto {
   @ApiPropertyOptional({ type: () => QrPaymentDetailsResponseDto, nullable: true })
   qrPayment!: QrPaymentDetailsResponseDto | null;
 
-  @ApiProperty({
-    enum: [
-      'initiated',
-      'pending',
-      'succeeded',
-      'late_succeeded',
-      'failed',
-      'cancelled',
-      'expired',
-      'amount_mismatch',
-    ],
-  })
+  @ApiProperty({ enum: PAYMENT_ATTEMPT_STATUSES })
   status!: PaymentAttemptStatus;
 
   @ApiProperty()

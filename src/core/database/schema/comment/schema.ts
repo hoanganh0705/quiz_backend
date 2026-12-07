@@ -168,6 +168,11 @@ export const commentVotes = pgTable(
       'btree',
       table.commentId.asc().nullsLast().op('uuid_ops'),
     ),
+    foreignKey({
+      columns: [table.commentId],
+      foreignColumns: [commentRows.commentId],
+      name: 'comment_votes_comment_id_fkey',
+    }).onDelete('cascade'),
   ],
 );
 
@@ -217,6 +222,11 @@ export const commentReports = pgTable(
       table.reporterId.asc().nullsLast().op('uuid_ops'),
       table.commentId.asc().nullsLast().op('uuid_ops'),
     ),
+    foreignKey({
+      columns: [table.commentId],
+      foreignColumns: [commentRows.commentId],
+      name: 'comment_reports_comment_id_fkey',
+    }).onDelete('cascade'),
     check('comment_reports_reason_nonblank', sql`length(btrim(reason)) > 0`),
   ],
 );

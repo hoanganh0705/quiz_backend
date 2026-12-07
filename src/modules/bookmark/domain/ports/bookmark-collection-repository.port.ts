@@ -30,7 +30,7 @@ export interface BookmarkCollectionRepositoryPort {
     nowIso: string;
   }): Promise<BookmarkCollectionRow | null>;
 
-  deleteCollection(collectionId: string): Promise<void>;
+  deleteCollection(collectionId: string): Promise<{ bookmarkId: string; quizId: string }[]>;
 }
 
 export const BOOKMARK_COLLECTION_REPOSITORY_PORT = Symbol('BOOKMARK_COLLECTION_REPOSITORY_PORT');

@@ -1,23 +1,24 @@
 import { Injectable } from '@nestjs/common';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+
+import { QuizValidationError } from '../domain/errors/quiz-domain.errors';
+import { QuizValidationFieldError } from '../domain/errors/quiz-validation-field.error';
 import { QuizQuestionService } from '../domain/question/quiz-question.service';
-import { QuizQuestionAuthorResponseMapper } from '../mappers/quiz-question-author-response.mapper';
 import { CreateQuizQuestionDto } from '../dto/request/create-quiz-question.dto';
 import { CreateQuizQuestionsDto } from '../dto/request/create-quiz-questions.dto';
 import { UpdateQuizQuestionDto } from '../dto/request/update-quiz-question.dto';
-import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
-import type { BulkQuizQuestionsResponseDto } from '../dto/response/bulk-quiz-questions-response.dto';
-import type { DeleteQuizQuestionResponseDto } from '../dto/response/delete-quiz-question-response.dto';
+import { QuizQuestionAuthorResponseMapper } from '../mappers/quiz-question-author-response.mapper';
+import { QUIZ_QUESTION_TEXT_MAX_LENGTH } from '../quiz.constants';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { QuizValidationErrorCode } from '../domain/errors/quiz-domain.errors';
 import type {
   CreateQuizQuestionCommand,
   CreateQuizQuestionsCommand,
   UpdateQuizQuestionCommand,
 } from '../domain/types';
-import {
-  QuizValidationError,
-  type QuizValidationErrorCode,
-} from '../domain/errors/quiz-domain.errors';
-import { QuizValidationFieldError } from '../domain/errors/quiz-validation-field.error';
+import type { BulkQuizQuestionsResponseDto } from '../dto/response/bulk-quiz-questions-response.dto';
+import type { DeleteQuizQuestionResponseDto } from '../dto/response/delete-quiz-question-response.dto';
+import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
 
 /**
  * Map from a domain validation code to the request DTO field the client
@@ -169,10 +170,10 @@ export class QuizQuestionApplicationService {
     const text = dto.questionText?.trim() ?? '';
     if (text.length === 0) {
       fieldErrors.push({ field: 'questionText', message: 'Question text is required' });
-    } else if (text.length > 1000) {
+    } else if (text.length > QUIZ_QUESTION_TEXT_MAX_LENGTH) {
       fieldErrors.push({
         field: 'questionText',
-        message: 'Question text cannot exceed 1000 characters',
+        message: `Question text cannot exceed ${QUIZ_QUESTION_TEXT_MAX_LENGTH} characters`,
       });
     }
 

@@ -1,5 +1,6 @@
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { encodeBase64JsonCursor } from '@/common/utils/cursor.util';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { InstanceService } from '../domain/instance.service';
 import { INSTANCE_DOMAIN_EVENT_BUS } from '../domain/events';
@@ -26,6 +27,7 @@ import {
   InstanceAlreadyStartedError,
 } from '../domain/errors';
 import type { Server } from 'socket.io';
+import { INSTANCE_WS_EVENTS } from '../transport/gateway/instance-ws.events';
 import { InstanceResponseMapper } from '../mappers/instance-response.mapper';
 import type { LeaderboardCursorPayload } from '../domain/ports';
 import { AttemptApplicationService } from '@/modules/attempt/application/attempt.application.service';
@@ -134,13 +136,17 @@ export class InstanceApplicationService implements OnModuleDestroy {
     this.server = server;
   }
 
-  getActiveRoomSocketCount(instanceId: string): number {
-    if (!this.server) return 0;
-    const nsp =
-      typeof (this.server as any).of === 'function'
-        ? (this.server as any).of('/instances')
-        : this.server;
-    const adapter = nsp?.adapter;
+  async getActiveRoomSocketCount(instanceId: string): Promise<number> {
+    const nsp = this.getNamespace();
+    if (!nsp) return 0;
+    if (typeof nsp.in === 'function') {
+      const roomScope = nsp.in(instanceId);
+      if (typeof roomScope?.fetchSockets === 'function') {
+        const sockets = await roomScope.fetchSockets();
+        return sockets.length;
+      }
+    }
+    const adapter = (nsp as unknown as { adapter?: { rooms?: Map<string, Set<string>> } }).adapter;
     if (adapter?.rooms) {
       const room = adapter.rooms.get(instanceId);
       return room ? room.size : 0;
@@ -150,9 +156,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
 
   private getNamespace(): Server | import('socket.io').Namespace | null {
     if (!this.server) return null;
-    return typeof (this.server as any).of === 'function'
-      ? (this.server as any).of('/instances')
-      : this.server;
+    const maybeRoot = this.server as Server & {
+      of?: (name: string) => import('socket.io').Namespace;
+    };
+    return typeof maybeRoot.of === 'function' ? maybeRoot.of('/instances') : this.server;
   }
 
   private broadcastToNamespace(event: string, data: Record<string, unknown>): void {
@@ -165,7 +172,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       if (event instanceof InstanceCreatedEvent) {
         this.onInstanceCreated(event);
       } else if (event instanceof PlayerJoinedEvent) {
-        this.onPlayerJoined(event);
+        void this.onPlayerJoined(event);
       } else if (event instanceof PlayerAttemptStartedEvent) {
         this.onPlayerAttemptStarted(event);
       } else if (event instanceof PlayerXpEarnedEvent) {
@@ -173,7 +180,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       } else if (event instanceof PlayerFinishedEvent) {
         this.onPlayerFinished(event);
       } else if (event instanceof PlayerDisconnectedEvent) {
-        this.onPlayerDisconnected(event);
+        void this.onPlayerDisconnected(event);
       } else if (event instanceof PlayerAnsweredEvent) {
         this.onPlayerAnswered(event);
       } else if (event instanceof InstanceStartedEvent) {
@@ -330,7 +337,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
     const existingPlayer = await this.instanceService
       .getPlayerByUserAndInstance({ instanceId, userId: user.sub })
       .catch(() => null);
-    if (existingPlayer?.status === 'finished') {
+    if (!existingPlayer) {
+      return { message: 'Not a member of this instance' };
+    }
+    if (existingPlayer.status === 'finished') {
       return { message: 'Player has already finished' };
     }
 
@@ -347,7 +357,6 @@ export class InstanceApplicationService implements OnModuleDestroy {
     this.eventBus.emitPlayerDisconnected(
       new PlayerDisconnectedEvent(instanceId, user.sub, 'http-leave', nowIso),
     );
-    void this.notifyHostPlayerDisconnected(instanceId, user.sub);
 
     if (instance.status === 'running') {
       await this.instanceService.finishIfAllActivePlayersDone(instanceId);
@@ -420,22 +429,6 @@ export class InstanceApplicationService implements OnModuleDestroy {
       }
     }
 
-    const isCandidateStatus = row.status === 'open' || row.status === 'countdown';
-    const isPastTtl = new Date(row.updatedAt).getTime() < Date.now() - 5 * 60 * 1000;
-    if (isCandidateStatus && isPastTtl && this.getActiveRoomSocketCount(instanceId) === 0) {
-      await this.instanceService.disconnectPlayersByInstance(instanceId);
-      const abandonResult = await this.instanceService.abandonInstanceByScheduler({
-        instanceId,
-        expectedVersion: row.version,
-      });
-      if (abandonResult.abandoned) {
-        const updated = await this.instanceService.getInstanceById(instanceId);
-        if (updated) {
-          row = updated;
-        }
-      }
-    }
-
     return this.mapper.toInstanceDetailResponse(
       row,
       playersPage.items.map((p) => this.mapper.toInstancePlayerResponse(p)),
@@ -444,7 +437,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
 
   async listInstancesForController(params: {
     limit: number;
-    cursor?: string | null;
+    cursor?: import('../domain/ports').InstanceCursorPayload | null;
     filters?: {
       status?: string;
       difficulty?: string;
@@ -453,14 +446,18 @@ export class InstanceApplicationService implements OnModuleDestroy {
     };
   }): Promise<InstanceListResponseDto> {
     const result = await this.instanceService.listInstances(params);
-    return {
-      items: result.rows.map((row) => {
+    const items = await Promise.all(
+      result.rows.map(async (row) => {
         let activeCount: number | undefined;
         if (this.server) {
-          activeCount = this.getActiveRoomSocketCount(row.instanceId);
+          activeCount = await this.getActiveRoomSocketCount(row.instanceId);
         }
         return this.mapper.toInstanceListItemResponse(row, activeCount);
       }),
+    );
+
+    return {
+      items,
       pagination: {
         limit: result.limit,
         hasNextPage: result.hasNextPage,
@@ -498,13 +495,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
     const lastItem = items.at(-1);
     const nextCursor =
       hasNextPage && lastItem
-        ? Buffer.from(
-            JSON.stringify({
-              rank: lastItem.rank,
-              instancePlayerId: lastItem.instancePlayerId,
-            }),
-            'utf8',
-          ).toString('base64url')
+        ? encodeBase64JsonCursor({
+            rank: lastItem.rank,
+            instancePlayerId: lastItem.instancePlayerId,
+          })
         : null;
 
     return {
@@ -517,10 +511,18 @@ export class InstanceApplicationService implements OnModuleDestroy {
     };
   }
 
+  async isExistingInstanceMember(instanceId: string, userId: string): Promise<boolean> {
+    const existing = await this.instanceService
+      .getPlayerByUserAndInstance({ instanceId, userId })
+      .catch(() => null);
+    return existing !== null;
+  }
+
   handlePlayerJoinedSocket(params: {
     socketId: string;
     instanceId: string;
     user: JwtPayload;
+    isHost?: boolean;
   }): void {
     if (!params.user?.sub) {
       this.logger.warn({
@@ -532,15 +534,17 @@ export class InstanceApplicationService implements OnModuleDestroy {
       return;
     }
 
-    const pending = this.pendingHostEliminations.get(params.instanceId);
-    if (pending) {
-      clearTimeout(pending);
-      this.pendingHostEliminations.delete(params.instanceId);
-      this.logger.info({
-        event: 'host_elimination_timer_cancelled',
-        instanceId: params.instanceId,
-        userId: params.user.sub,
-      });
+    if (params.isHost) {
+      const pending = this.pendingHostEliminations.get(params.instanceId);
+      if (pending) {
+        clearTimeout(pending);
+        this.pendingHostEliminations.delete(params.instanceId);
+        this.logger.info({
+          event: 'host_elimination_timer_cancelled',
+          instanceId: params.instanceId,
+          userId: params.user.sub,
+        });
+      }
     }
 
     this.cancelPlayerDisconnectTimer(params.instanceId, params.user.sub);
@@ -558,15 +562,23 @@ export class InstanceApplicationService implements OnModuleDestroy {
     isExplicitLeave?: boolean;
   }): Promise<void> {
     let meta: { instanceId: string; userId: string } | null = null;
+    let consumeFailed = false;
     try {
       meta = await this.socketConnectionRegistry.consume(params.socketId);
     } catch (error) {
+      consumeFailed = true;
       this.logger.error({
         event: 'socket_consume_failed',
         socketId: params.socketId,
         instanceId: params.instanceId,
         error: error instanceof Error ? error.message : String(error),
       });
+    }
+
+    // For implicit disconnects, a clean null from GETDEL means this socket was
+    // already handled (e.g., by an explicit leave_instance or duplicate disconnect).
+    if (!meta && !consumeFailed && params.isExplicitLeave === false) {
+      return;
     }
 
     const effectiveInstanceId = meta?.instanceId || params.instanceId;
@@ -604,31 +616,34 @@ export class InstanceApplicationService implements OnModuleDestroy {
 
       // Host socket disconnected (e.g. page refresh / temporary connection loss).
       // Give a 20-second grace period before eliminating the room.
-      const timer = setTimeout(async () => {
+      const timer = setTimeout(() => {
         this.pendingHostEliminations.delete(effectiveInstanceId);
-        try {
-          const currentInstance = await this.instanceService
-            .getInstanceById(effectiveInstanceId)
-            .catch(() => null);
-          if (
-            currentInstance &&
-            currentInstance.hostUserId === effectiveUserId &&
-            (currentInstance.status === 'open' || currentInstance.status === 'countdown')
-          ) {
-            this.logger.info({
-              event: 'host_disconnect_grace_period_expired_eliminating',
+        void (async () => {
+          try {
+            const currentInstance = await this.instanceService
+              .getInstanceById(effectiveInstanceId)
+              .catch(() => null);
+            if (
+              currentInstance &&
+              currentInstance.hostUserId === effectiveUserId &&
+              (currentInstance.status === 'open' || currentInstance.status === 'countdown')
+            ) {
+              this.logger.info({
+                event: 'host_disconnect_grace_period_expired_eliminating',
+                effectiveInstanceId,
+                effectiveUserId,
+              });
+              await this.instanceService.eliminateInstance(effectiveInstanceId, effectiveUserId);
+            }
+          } catch (err) {
+            this.logger.error({
+              event: 'host_disconnect_elimination_failed',
               effectiveInstanceId,
-              effectiveUserId,
+              err,
+              error: err instanceof Error ? err.message : String(err),
             });
-            await this.instanceService.eliminateInstance(effectiveInstanceId, effectiveUserId);
           }
-        } catch (err) {
-          this.logger.error({
-            event: 'host_disconnect_elimination_failed',
-            effectiveInstanceId,
-            error: err instanceof Error ? err.message : String(err),
-          });
-        }
+        })();
       }, HOST_DISCONNECT_GRACE_PERIOD_MS);
       this.pendingHostEliminations.set(effectiveInstanceId, timer);
       return;
@@ -694,34 +709,8 @@ export class InstanceApplicationService implements OnModuleDestroy {
       new PlayerDisconnectedEvent(effectiveInstanceId, effectiveUserId, params.socketId, nowIso),
     );
 
-    void this.notifyHostPlayerDisconnected(effectiveInstanceId, effectiveUserId);
-
     if (instance.status === 'running') {
       await this.instanceService.finishIfAllActivePlayersDone(effectiveInstanceId);
-    }
-  }
-
-  private async notifyHostPlayerDisconnected(
-    instanceId: string,
-    leavingUserId: string,
-  ): Promise<void> {
-    try {
-      const [instance, totalPlayers] = await Promise.all([
-        this.instanceService.getInstanceById(instanceId),
-        this.instanceService.countPlayers(instanceId),
-      ]);
-      await this.instanceService.notifyHostPlayerDisconnected({
-        instanceId,
-        hostUserId: instance.hostUserId,
-        leavingUserId,
-        totalPlayers,
-      });
-    } catch {
-      void this.logger.debug({
-        event: 'instance_host_disconnect_notify_failed',
-        instanceId,
-        leavingUserId,
-      });
     }
   }
 
@@ -788,14 +777,20 @@ export class InstanceApplicationService implements OnModuleDestroy {
     socketId: string,
   ): Promise<void> {
     try {
-      const currentInstance = await this.instanceService.getInstanceById(instanceId).catch(() => null);
+      const currentInstance = await this.instanceService
+        .getInstanceById(instanceId)
+        .catch(() => null);
       if (!currentInstance || currentInstance.status !== 'running') {
         return;
       }
       const currentPlayer = await this.instanceService
         .getPlayerByUserAndInstance({ instanceId, userId })
         .catch(() => null);
-      if (!currentPlayer || currentPlayer.status === 'finished' || currentPlayer.status === 'disconnected') {
+      if (
+        !currentPlayer ||
+        currentPlayer.status === 'finished' ||
+        currentPlayer.status === 'disconnected'
+      ) {
         return;
       }
 
@@ -877,7 +872,8 @@ export class InstanceApplicationService implements OnModuleDestroy {
   }
 
   private emitToRoom(room: string, event: string, data: Record<string, unknown>): void {
-    this.server?.to(room).emit(event, data);
+    const nsp = this.getNamespace();
+    nsp?.to(room).emit(event, data);
   }
 
   private onInstanceCreated(event: InstanceCreatedEvent): void {
@@ -885,7 +881,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       event: 'socket_instance_created',
       instanceId: event.instanceId,
     });
-    this.broadcastToNamespace('instance_created', {
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_CREATED, {
       instanceId: event.instanceId,
       quizVersionId: event.quizVersionId,
       hostUserId: event.hostUserId,
@@ -921,11 +917,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
         joinedAt: playerProfile?.joinedAt ?? at,
       },
     };
-    this.emitToRoom(event.instanceId, 'player_joined', payload);
-    this.emitToRoom(event.instanceId, 'player:joined', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.PLAYER_JOINED, payload);
 
-    const activeCount = this.getActiveRoomSocketCount(event.instanceId);
-    this.broadcastToNamespace('instance_player_count_updated', {
+    const activeCount = await this.getActiveRoomSocketCount(event.instanceId);
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_PLAYER_COUNT_UPDATED, {
       instanceId: event.instanceId,
       playerCount: activeCount > 0 ? activeCount : event.totalPlayers,
       status: 'open',
@@ -933,7 +928,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
   }
 
   private onPlayerAttemptStarted(event: PlayerAttemptStartedEvent): void {
-    this.emitToRoom(event.instanceId, 'player_attempt_started', {
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.PLAYER_ATTEMPT_STARTED, {
       userId: event.userId,
       attemptId: event.attemptId,
       timestamp: event.timestamp.toISOString(),
@@ -941,7 +936,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
   }
 
   private onPlayerXpEarned(event: PlayerXpEarnedEvent): void {
-    this.emitToRoom(event.instanceId, 'xp_earned', {
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.XP_EARNED, {
       userId: event.userId,
       xpEarned: event.xpEarned,
       newAllTimeXp: event.newAllTimeXp,
@@ -950,13 +945,13 @@ export class InstanceApplicationService implements OnModuleDestroy {
   }
 
   private onPlayerFinished(event: PlayerFinishedEvent): void {
-    this.emitToRoom(event.instanceId, 'player_finished', {
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.PLAYER_FINISHED, {
       userId: event.userId,
       timestamp: event.timestamp.toISOString(),
     });
   }
 
-  private onPlayerDisconnected(event: PlayerDisconnectedEvent): void {
+  private async onPlayerDisconnected(event: PlayerDisconnectedEvent): Promise<void> {
     const at = event.timestamp.toISOString();
     const payload = {
       instanceId: event.instanceId,
@@ -967,11 +962,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
       timestamp: at,
       at,
     };
-    this.emitToRoom(event.instanceId, 'player_left', payload);
-    this.emitToRoom(event.instanceId, 'player:left', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.PLAYER_LEFT, payload);
 
-    const activeCount = this.getActiveRoomSocketCount(event.instanceId);
-    this.broadcastToNamespace('instance_player_count_updated', {
+    const activeCount = await this.getActiveRoomSocketCount(event.instanceId);
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_PLAYER_COUNT_UPDATED, {
       instanceId: event.instanceId,
       playerCount: activeCount,
     });
@@ -979,7 +973,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
 
   private onPlayerAnswered(event: PlayerAnsweredEvent): void {
     const at = event.timestamp.toISOString();
-    this.emitToRoom(event.instanceId, 'player_answered', {
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.PLAYER_ANSWERED, {
       instanceId: event.instanceId,
       userId: event.userId,
       attemptId: event.attemptId,
@@ -1000,9 +994,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       at,
       status: 'running',
     };
-    this.emitToRoom(event.instanceId, 'game_started', payload);
-    this.emitToRoom(event.instanceId, 'instance:started', payload);
-    this.emitToRoom(event.instanceId, 'instance_started', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.INSTANCE_STARTED, payload);
   }
 
   private onInstanceClosed(event: InstanceClosedEvent): void {
@@ -1015,12 +1007,10 @@ export class InstanceApplicationService implements OnModuleDestroy {
       status: 'closed',
       reason: 'host_left',
     };
-    this.emitToRoom(event.instanceId, 'game_finished', payload);
-    this.emitToRoom(event.instanceId, 'instance:closed', payload);
-    this.emitToRoom(event.instanceId, 'instance_closed', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.INSTANCE_CLOSED, payload);
 
-    this.broadcastToNamespace('instance_closed', payload);
-    this.broadcastToNamespace('instance_player_count_updated', {
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_CLOSED, payload);
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_PLAYER_COUNT_UPDATED, {
       instanceId: event.instanceId,
       playerCount: 0,
       status: 'closed',
@@ -1085,20 +1075,18 @@ export class InstanceApplicationService implements OnModuleDestroy {
       finalLeaderboard,
     };
 
-    this.emitToRoom(event.instanceId, 'instance_final_leaderboard', {
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.INSTANCE_FINAL_LEADERBOARD, {
       instanceId: event.instanceId,
       eventSequence: nowSeq,
       emittedAt: at,
       payloadVersion: 1,
       data: finalLeaderboard,
     });
-    this.emitToRoom(event.instanceId, 'instance_finished', payload);
-    this.emitToRoom(event.instanceId, 'game_finished', payload);
-    this.emitToRoom(event.instanceId, 'instance:closed', payload);
-    this.emitToRoom(event.instanceId, 'instance_closed', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.INSTANCE_FINISHED, payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.INSTANCE_CLOSED, payload);
 
-    this.broadcastToNamespace('instance_closed', payload);
-    this.broadcastToNamespace('instance_player_count_updated', {
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_CLOSED, payload);
+    this.broadcastToNamespace(INSTANCE_WS_EVENTS.INSTANCE_PLAYER_COUNT_UPDATED, {
       instanceId: event.instanceId,
       playerCount: 0,
       status: 'finished',
@@ -1117,8 +1105,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       at,
       status: 'countdown',
     };
-    this.emitToRoom(event.instanceId, 'countdown_started', payload);
-    this.emitToRoom(event.instanceId, 'countdown:started', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.COUNTDOWN_STARTED, payload);
   }
 
   private onCountdownCancelled(event: CountdownCancelledEvent): void {
@@ -1132,8 +1119,7 @@ export class InstanceApplicationService implements OnModuleDestroy {
       at,
       status: 'open',
     };
-    this.emitToRoom(event.instanceId, 'countdown_cancelled', payload);
-    this.emitToRoom(event.instanceId, 'countdown:cancelled', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.COUNTDOWN_CANCELLED, payload);
   }
 
   private onCountdownCompleted(event: CountdownCompletedEvent): void {
@@ -1146,10 +1132,6 @@ export class InstanceApplicationService implements OnModuleDestroy {
       at,
       status: 'running',
     };
-    this.emitToRoom(event.instanceId, 'countdown_completed', payload);
-    this.emitToRoom(event.instanceId, 'countdown:completed', payload);
-    this.emitToRoom(event.instanceId, 'instance:started', payload);
-    this.emitToRoom(event.instanceId, 'game_started', payload);
-    this.emitToRoom(event.instanceId, 'instance_started', payload);
+    this.emitToRoom(event.instanceId, INSTANCE_WS_EVENTS.COUNTDOWN_COMPLETED, payload);
   }
 }

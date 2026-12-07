@@ -1,12 +1,18 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { and, desc, eq, or, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { tags } from '@/core/database/schema';
-import type { TagRepositoryPort } from '../../domain/ports/tag-repository.port';
-import type { TagRow, TagDeleteStatus } from '../../domain/ports/tag-repository.types';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+import { resolvePgError } from '@/common/utils/db-error.util';
+
 import { TagRepositoryConstraintError } from './tag.repository.errors';
+
+import type { DrizzleDB } from '@/core/database/database.module';
+import type { TagRepositoryPort } from '../../domain/ports/tag-repository.port';
+import type { TagDeleteStatus, TagRow } from '../../domain/ports/tag-repository.types';
 
 const TAG_COLUMNS = {
   tagId: tags.tagId,
@@ -24,6 +30,17 @@ const TAG_READ_COLUMNS = {
 const TAG_COLUMNS_WITH_DELETED = {
   ...TAG_COLUMNS,
   deletedAt: tags.deletedAt,
+};
+
+const rethrowTagConstraintError = (error: unknown): never => {
+  const { code, constraint } = resolvePgError(error);
+  if (code === '23505') {
+    if (constraint === 'uq_tags_name_active') {
+      throw new TagRepositoryConstraintError('name_conflict');
+    }
+    throw new TagRepositoryConstraintError('slug_conflict');
+  }
+  throw error;
 };
 
 @Injectable()
@@ -58,16 +75,6 @@ export class TagRepository implements TagRepositoryPort {
       .limit(1);
 
     return row ?? null;
-  }
-
-  async findBySlugs(slugs: string[]): Promise<TagRow[]> {
-    if (slugs.length === 0) return [];
-    const rows = await this.db
-      .select(TAG_READ_COLUMNS)
-      .from(tags)
-      .where(and(inArray(tags.slug, slugs), notDeleted(tags.deletedAt)));
-
-    return rows;
   }
 
   async findMany(params: {
@@ -111,11 +118,7 @@ export class TagRepository implements TagRepositoryPort {
 
       return row;
     } catch (error: unknown) {
-      const pg = error as { code?: string };
-      if (pg.code === '23505') {
-        throw new TagRepositoryConstraintError('slug_conflict');
-      }
-      throw error;
+      return rethrowTagConstraintError(error);
     }
   }
 
@@ -133,11 +136,7 @@ export class TagRepository implements TagRepositoryPort {
 
       return row ?? null;
     } catch (error: unknown) {
-      const pg = error as { code?: string };
-      if (pg.code === '23505') {
-        throw new TagRepositoryConstraintError('slug_conflict');
-      }
-      throw error;
+      return rethrowTagConstraintError(error);
     }
   }
 
@@ -153,7 +152,6 @@ export class TagRepository implements TagRepositoryPort {
 
   async restore(tagId: string, nowIso: string): Promise<TagRow | null> {
     try {
-      // eslint-disable-next-line local/no-soft-delete-leak
       const [row] = await this.db
         .update(tags)
         .set({ deletedAt: null, updatedAt: nowIso })
@@ -162,11 +160,7 @@ export class TagRepository implements TagRepositoryPort {
 
       return row ?? null;
     } catch (error: unknown) {
-      const pg = error as { code?: string };
-      if (pg.code === '23505') {
-        throw new TagRepositoryConstraintError('slug_conflict');
-      }
-      throw error;
+      return rethrowTagConstraintError(error);
     }
   }
 }

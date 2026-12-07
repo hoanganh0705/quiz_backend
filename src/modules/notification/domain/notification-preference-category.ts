@@ -51,6 +51,8 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationPr
     payment_action_required: 'system',
   };
 
+export const DEFAULT_RANK_IMPROVEMENT_THRESHOLD = 5;
+
 export const NOTIFICATION_CHANNEL_GATE: Record<
   NotificationChannel,
   keyof NotificationPreferencesRow

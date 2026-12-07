@@ -2,8 +2,6 @@ export type DailyChallengeStatus = 'pending' | 'completed' | 'expired';
 
 export type DailyChallengeDifficulty = 'easy' | 'medium' | 'hard';
 
-export type DailyChallengePeriod = 'daily' | 'weekly' | 'monthly';
-
 export const SKIPPED_ANSWER_SENTINEL = '__skipped__';
 
 export type DailyChallengeRow = {
@@ -51,20 +49,4 @@ export type DailyChallengeHistoryItem = {
   difficulty: DailyChallengeDifficulty | null;
   scorePercent: string | null;
   completedAt: string | null;
-};
-
-export type DailyChallengeCategoryBreakdownRow = {
-  categoryId: string;
-  categoryName: string;
-  categorySlug: string;
-  attemptCount: number;
-  averageScorePercent: number;
-};
-
-export type DailyChallengeLeaderboardEntry = {
-  userId: string;
-  username: string;
-  displayName: string | null;
-  avatarUrl: string | null;
-  scorePercent: number;
 };

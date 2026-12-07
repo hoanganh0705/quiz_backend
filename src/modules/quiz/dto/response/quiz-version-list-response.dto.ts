@@ -1,25 +1,14 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
+
+import { QuizPaginationResponseDto } from './quiz-list-response.dto';
 import { QuizVersionResponseDto } from './quiz-version-response.dto';
 
-export class QuizVersionPaginationResponseDto {
-  @ApiProperty({ description: 'Number of items returned in this page', example: 20 })
-  limit!: number;
-
-  @ApiPropertyOptional({
-    description: 'Cursor for fetching the next page. `null` when there is no next page.',
-    type: String,
-    nullable: true,
-  })
-  nextCursor!: string | null;
-
-  @ApiProperty({ description: 'Whether more items exist after this page', example: true })
-  hasNextPage!: boolean;
-}
+export { QuizPaginationResponseDto as QuizVersionPaginationResponseDto };
 
 export class QuizVersionListResponseDto {
   @ApiProperty({ description: 'Quiz version items', type: () => [QuizVersionResponseDto] })
   items!: QuizVersionResponseDto[];
 
-  @ApiProperty({ description: 'Pagination metadata', type: () => QuizVersionPaginationResponseDto })
-  pagination!: QuizVersionPaginationResponseDto;
+  @ApiProperty({ description: 'Pagination metadata', type: () => QuizPaginationResponseDto })
+  pagination!: QuizPaginationResponseDto;
 }

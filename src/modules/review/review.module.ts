@@ -4,9 +4,7 @@ import { ReviewApplicationService } from './application/review.application.servi
 import { ReviewService } from './domain/review.service';
 import { ReviewAdminService } from './domain/review-admin.service';
 import { IdempotencyService, IDEMPOTENCY_SERVICE } from './domain/idempotency.service';
-import { IdempotencyCleanupScheduler } from './domain/idempotency-cleanup.scheduler';
 import { ReviewResponseMapper } from './mappers/review-response.mapper';
-import { CursorMapper } from './mappers/review-cursor.mapper';
 import { ReviewController } from './transport/controller/review.controller';
 import { UserReviewController } from './transport/controller/user-review.controller';
 import { AdminReviewController } from './transport/controller/admin-review.controller';
@@ -38,7 +36,6 @@ import { ReviewOutboxSchedulerService } from './infrastructure/outbox/review-out
 
     // Mapper
     ReviewResponseMapper,
-    CursorMapper,
 
     // Presenter
     ReviewPresenter,
@@ -54,11 +51,9 @@ import { ReviewOutboxSchedulerService } from './infrastructure/outbox/review-out
     { provide: IDEMPOTENCY_SERVICE, useExisting: IdempotencyService },
 
     // Infrastructure
-    IdempotencyService,
     ReviewOutboxAdapter,
     ReviewOutboxProcessorService,
     ReviewOutboxSchedulerService,
-    IdempotencyCleanupScheduler,
 
     // Domain Event Bus
     ReviewDomainEventBus,
@@ -70,6 +65,6 @@ import { ReviewOutboxSchedulerService } from './infrastructure/outbox/review-out
     UserReviewController,
     AdminReviewController,
   ],
-  exports: [ReviewApplicationService, REVIEW_DOMAIN_EVENT_BUS, ReviewDomainEventBus],
+  exports: [REVIEW_DOMAIN_EVENT_BUS],
 })
 export class ReviewModule {}

@@ -292,8 +292,8 @@ describe('NotificationApplicationService.deleteNotification', () => {
 });
 
 describe('NotificationApplicationService.deleteReadNotifications', () => {
-  it('emits notification.deleted per read id and invalidates analytics cache', async () => {
-    const { service, notificationRepository, eventBus } = makeService({
+  it('emits notification.deleted per read id (analytics invalidation owned by repository)', async () => {
+    const { service, eventBus } = makeService({
       notificationRepository: {
         listReadIds: jest.fn().mockResolvedValue(['n-1', 'n-2']),
         deleteReadNotifications: jest.fn().mockResolvedValue(2),
@@ -303,8 +303,6 @@ describe('NotificationApplicationService.deleteReadNotifications', () => {
     expect(count).toBe(2);
 
     expect(eventBus.emit).toHaveBeenCalledTimes(2);
-
-    expect(notificationRepository.invalidateAnalyticsCache).toHaveBeenCalled();
   });
 
   it('emits zero events when nothing to delete', async () => {
@@ -321,8 +319,8 @@ describe('NotificationApplicationService.deleteReadNotifications', () => {
 });
 
 describe('NotificationApplicationService.deleteAllNotifications', () => {
-  it('emits notification.deleted per active id and invalidates analytics cache', async () => {
-    const { service, notificationRepository, eventBus } = makeService({
+  it('emits notification.deleted per active id (analytics invalidation owned by repository)', async () => {
+    const { service, eventBus } = makeService({
       notificationRepository: {
         listAllActiveIds: jest.fn().mockResolvedValue(['n-1', 'n-2', 'n-3']),
         deleteAllNotifications: jest.fn().mockResolvedValue(3),
@@ -332,8 +330,6 @@ describe('NotificationApplicationService.deleteAllNotifications', () => {
     expect(count).toBe(3);
 
     expect(eventBus.emit).toHaveBeenCalledTimes(3);
-
-    expect(notificationRepository.invalidateAnalyticsCache).toHaveBeenCalled();
   });
 
   it('emits zero events when nothing to delete', async () => {

@@ -40,7 +40,9 @@ export class OutboxNotifyListener implements OnModuleInit, OnModuleDestroy {
   private readonly reconnectDelaysMs = [100, 500, 1_000, 5_000, 10_000];
   private listenerClient: ListenerClient | null = null;
   private reconnectTimer: NodeJS.Timeout | null = null;
+  private reconnectAttempt = 0;
   private drainInFlight = false;
+  private stopped = false;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -55,10 +57,6 @@ export class OutboxNotifyListener implements OnModuleInit, OnModuleDestroy {
    * lifetime of the subscription) but we can share the URL.
    */
   private get connectionString(): string {
-    // The Drizzle pg driver exposes the underlying pg.Pool as
-    // `$client`. We read its `options.connectionString` rather than
-    // reaching for an env var directly so the listener *cannot*
-    // drift from the rest of the app's DB config.
     const pool = (this.db as unknown as { $client: { options: { connectionString?: string } } })
       .$client;
     const url = pool.options.connectionString;
@@ -71,50 +69,41 @@ export class OutboxNotifyListener implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    this.stopped = false;
     await this.connect();
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.stopped = true;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
     if (this.listenerClient) {
+      const client = this.listenerClient;
+      this.listenerClient = null;
       try {
-        await this.listenerClient.query(`UNLISTEN ${OUTBOX_NOTIFY_CHANNEL}`);
+        await client.query(`UNLISTEN ${OUTBOX_NOTIFY_CHANNEL}`);
       } catch (error: unknown) {
-        // best-effort: surface unexpected errors but keep teardown
-        // moving. Swallowing is intentional — UNLISTEN on an already-
-        // closed connection is the typical failure mode here.
         this.logger.debug({
           event: 'auth_outbox_notify_unlisten_failed',
           message: error instanceof Error ? error.message : 'unknown',
         });
       }
-      await this.listenerClient.end();
-      this.listenerClient = null;
+      await client.end();
     }
   }
 
-  /**
-   * Open the dedicated listener connection and `LISTEN` on the
-   * outbox channel. The connection is held for the lifetime of the
-   * process — Postgres notifies arrive without polling.
-   *
-   * The dynamic import + structural cast are intentional: `pg.Client`
-   * is resolved by `pg`'s package types as `any`-shaped in this
-   * project, and any direct field access would trip
-   * `@typescript-eslint/no-unsafe-*`. Confining the boundary to
-   * `ListenerClient` keeps the rest of the file lint-clean.
-   */
   private async connect(): Promise<void> {
+    if (this.stopped) return;
     try {
       const pgModule = (await import('pg')) as unknown as { Client: PgClientConstructor };
-      this.listenerClient = new pgModule.Client({
+      const client = new pgModule.Client({
         connectionString: this.connectionString,
       });
+      this.listenerClient = client;
 
-      this.listenerClient.on('notification', (msg: PgNotification) => {
+      client.on('notification', (msg: PgNotification) => {
         if (msg.channel !== OUTBOX_NOTIFY_CHANNEL) return;
         this.handleNotify(msg.payload).catch((err: unknown) => {
           this.logger.error({
@@ -124,21 +113,23 @@ export class OutboxNotifyListener implements OnModuleInit, OnModuleDestroy {
         });
       });
 
-      this.listenerClient.on('error', (err: PgErrorEvent) => {
+      client.on('error', (err: PgErrorEvent) => {
         this.logger.warn({
           event: 'auth_outbox_notify_listener_error',
           message: err.message,
         });
       });
 
-      this.listenerClient.on('end', () => {
+      client.on('end', () => {
+        if (this.stopped) return;
         this.logger.warn({ event: 'auth_outbox_notify_listener_disconnected' });
         this.scheduleReconnect();
       });
 
-      await this.listenerClient.connect();
-      await this.listenerClient.query(`LISTEN ${OUTBOX_NOTIFY_CHANNEL}`);
+      await client.connect();
+      await client.query(`LISTEN ${OUTBOX_NOTIFY_CHANNEL}`);
 
+      this.reconnectAttempt = 0;
       this.logger.info({ event: 'auth_outbox_notify_listener_started' });
     } catch (error: unknown) {
       this.logger.warn({
@@ -150,12 +141,17 @@ export class OutboxNotifyListener implements OnModuleInit, OnModuleDestroy {
   }
 
   private scheduleReconnect(): void {
-    if (this.reconnectTimer) return;
-    const delay = this.reconnectDelaysMs[0] ?? 1_000;
+    if (this.stopped || this.reconnectTimer) return;
+    const idx = Math.min(this.reconnectAttempt, this.reconnectDelaysMs.length - 1);
+    const delay = this.reconnectDelaysMs[idx] ?? 10_000;
+    this.reconnectAttempt += 1;
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.connect();
     }, delay);
+    if (typeof this.reconnectTimer.unref === 'function') {
+      this.reconnectTimer.unref();
+    }
   }
 
   /**

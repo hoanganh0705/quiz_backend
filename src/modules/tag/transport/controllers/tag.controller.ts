@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { Transactional } from '@/common/interceptors/transactional.interceptor';
-import { ApiTags, ApiOperation, ApiQuery } from '@nestjs/swagger';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '@/common/decorators/public.decorator';
 import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
 import { Permission } from '@/common/authorization/permissions';
@@ -24,10 +24,9 @@ import { ListTagsQueryDto } from '../../dto/request/list-tags-query.dto';
 import { UpdateTagDto } from '../../dto/request/update-tag.dto';
 import { TagRankingQueryDto } from '../../dto/request/tag-ranking-query.dto';
 import { RelatedTagsQueryDto } from '../../dto/request/related-tags-query.dto';
-import { TagSlugsQueryDto } from '../../dto/request/tag-slugs-query.dto';
 import { TagApplicationService } from '../../application/tag.application.service';
 import { TagCursorMapper } from '../../mappers/tag-cursor.mapper';
-import type { ListQuizzesQueryDto } from '@/modules/quiz/dto/request/list-quizzes-query.dto';
+import { ListTagQuizzesQueryDto } from '../../dto/request/list-tag-quizzes-query.dto';
 import type {
   CreateTagCommand,
   ListTagsQuery,
@@ -43,8 +42,6 @@ import {
   ApiRelatedTagsResponse,
   ApiRestoreTagResponse,
   ApiTagAnalyticsResponse,
-  ApiTagByIdResponse,
-  ApiTagBySlugsResponse,
   ApiTagBySlugResponse,
   ApiTagIdParam,
   ApiTagQuizzesResponse,
@@ -85,19 +82,7 @@ export class TagController {
   @Public()
   @ApiOperation({ summary: 'List quizzes in a tag' })
   @ApiTagQuizzesResponse()
-  @ApiQuery({
-    name: 'cursor',
-    required: false,
-    description: 'Opaque pagination cursor returned by the previous page',
-    schema: { type: 'string' },
-  })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    description: 'Page size (1–100). Defaults to 20.',
-    schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-  })
-  async getTagQuizzes(@Param('slug') slug: string, @Query() query: ListQuizzesQueryDto) {
+  async getTagQuizzes(@Param('slug') slug: string, @Query() query: ListTagQuizzesQueryDto) {
     const result = await this.tagApplicationService.getTagQuizzesBySlug(slug, query);
     return this.presenter.getTagQuizzes(result);
   }
@@ -152,6 +137,7 @@ export class TagController {
   }
 
   @Post(':id/restore')
+  @HttpCode(HttpStatus.OK)
   @Permissions(Permission.TAG_MANAGE)
   @ApiOperation({ summary: 'Restore a deleted tag' })
   @ApiRestoreTagResponse()

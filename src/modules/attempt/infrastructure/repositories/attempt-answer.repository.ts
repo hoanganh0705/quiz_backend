@@ -13,8 +13,14 @@ import type {
   AttemptAnswerRow,
   AttemptAnswerRepositoryPort,
 } from '../../domain/ports/attempt-answer-repository.port';
-import { AttemptNotActiveError } from '../../domain/errors/attempt-domain.errors';
-import { ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE } from '../../attempt.constants';
+import {
+  AttemptAnswerNotFoundError,
+  AttemptNotActiveError,
+} from '../../domain/errors/attempt-domain.errors';
+import {
+  ATTEMPT_ANSWER_NOT_FOUND_MESSAGE,
+  ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE,
+} from '../../attempt.constants';
 
 @Injectable()
 export class AttemptAnswerRepository implements AttemptAnswerRepositoryPort {
@@ -104,7 +110,8 @@ export class AttemptAnswerRepository implements AttemptAnswerRepositoryPort {
         .select({ attemptId: quizAttempts.attemptId, status: quizAttempts.status })
         .from(quizAttempts)
         .where(eq(quizAttempts.attemptId, params.attemptId))
-        .limit(1);
+        .limit(1)
+        .for('update');
 
       if (!locked || locked.status !== 'started') {
         throw new AttemptNotActiveError(ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE);
@@ -144,14 +151,32 @@ export class AttemptAnswerRepository implements AttemptAnswerRepositoryPort {
   }
 
   async deleteAnswer(params: { attemptId: string; questionId: string }): Promise<void> {
-    await this.db
-      .delete(quizAttemptAnswers)
-      .where(
-        and(
-          eq(quizAttemptAnswers.attemptId, params.attemptId),
-          eq(quizAttemptAnswers.questionId, params.questionId),
-        ),
-      );
+    await this.db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ attemptId: quizAttempts.attemptId, status: quizAttempts.status })
+        .from(quizAttempts)
+        .where(eq(quizAttempts.attemptId, params.attemptId))
+        .limit(1)
+        .for('update');
+
+      if (!locked || locked.status !== 'started') {
+        throw new AttemptNotActiveError(ATTEMPT_NOT_STARTED_OR_FINISHED_MESSAGE);
+      }
+
+      const deleted = await tx
+        .delete(quizAttemptAnswers)
+        .where(
+          and(
+            eq(quizAttemptAnswers.attemptId, params.attemptId),
+            eq(quizAttemptAnswers.questionId, params.questionId),
+          ),
+        )
+        .returning({ attemptAnswerId: quizAttemptAnswers.attemptAnswerId });
+
+      if (deleted.length === 0) {
+        throw new AttemptAnswerNotFoundError(ATTEMPT_ANSWER_NOT_FOUND_MESSAGE);
+      }
+    });
   }
 
   async checkAnswerOptionBelongsToQuestion(questionId: string, optionId: string): Promise<boolean> {

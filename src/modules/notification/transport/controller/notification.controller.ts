@@ -1,55 +1,54 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Patch,
-  Delete,
-  Param,
-  Query,
-  ParseUUIDPipe,
-  Body,
   BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
   HttpCode,
   HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiTags, ApiParam, ApiNotFoundResponse, ApiForbiddenResponse } from '@nestjs/swagger';
+import { ApiNotFoundResponse, ApiParam, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+
+import { NOTIFICATION_THROTTLE_VALUES } from '@/core/config/notification-throttle.config';
+
+import { CurrentUser } from '@/common/decorators/current-user.decorator';
+import { JwtGuard } from '@/common/guards/jwt.guard';
+import { Transactional } from '@/common/interceptors/transactional.interceptor';
+import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 import { ApiAuthAction, ApiAuthActionNoContent } from '@/common/swagger/swagger-decorators';
 import { ProblemDetailDto } from '@/common/swagger/swagger-schemas';
-import { Transactional } from '@/common/interceptors/transactional.interceptor';
+import { isIsoDateString } from '@/common/utils/cursor.util';
+import { isUuidV7 } from '@/common/utils/id-generator';
+
 import { NotificationApplicationService } from '@/modules/notification/application/notification-application.service';
+import { GetNotificationsQueryDto, UpdatePreferencesDto } from '@/modules/notification/dto/request';
 import {
-  NotificationResponseDto,
   NotificationPreferencesResponseDto,
+  NotificationResponseDto,
   UnreadCountResponseDto,
-  NotificationAnalyticsDto,
 } from '@/modules/notification/dto/response';
+
 import { NotificationPresenter } from '../presenters/notification.presenter';
-import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
-import { JwtGuard, type JwtPayload } from '@/common/guards/jwt.guard';
-import { UpdatePreferencesDto, GetNotificationsQueryDto } from '@/modules/notification/dto/request';
-import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
-import { Permission } from '@/common/authorization/permissions';
-import { CurrentUser } from '@/common/decorators/current-user.decorator';
-import { NOTIFICATION_THROTTLE_VALUES } from '@/core/config/notification-throttle.config';
 import {
-  NOTIFICATION_ANALYTICS_EXAMPLE,
-  NOTIFICATION_DETAIL_EXAMPLE,
+  deleteNotificationNotFoundExample,
+  markAsReadNotFoundExample,
+  markAsUnreadNotFoundExample,
+} from '../swagger/examples/errors.examples';
+import {
   NOTIFICATION_LIST_EXAMPLE,
   NOTIFICATION_PREFERENCES_EXAMPLE,
   NOTIFICATION_PREFERENCES_UPDATE_EXAMPLE,
   NOTIFICATION_UNREAD_COUNT_EXAMPLE,
 } from '../swagger/examples/notification.examples';
-import {
-  getNotificationNotFoundExample,
-  markAsReadNotFoundExample,
-  markAsReadForbiddenExample,
-  markAsUnreadNotFoundExample,
-  markAsUnreadForbiddenExample,
-  deleteNotificationNotFoundExample,
-  deleteNotificationForbiddenExample,
-} from '../swagger/examples/errors.examples';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 
 @ApiTags('notifications')
 @Controller('notifications')
@@ -81,14 +80,26 @@ export class NotificationController {
     const limit = query.limit ?? 20;
 
     if (query.cursor) {
+      let raw: unknown;
       try {
-        parsedCursor = JSON.parse(Buffer.from(query.cursor, 'base64').toString()) as {
-          createdAt: string;
-          notificationId: string;
-        };
+        raw = JSON.parse(Buffer.from(query.cursor, 'base64').toString('utf8'));
       } catch {
         throw new BadRequestException('Invalid cursor parameter');
       }
+
+      if (
+        typeof raw !== 'object' ||
+        raw === null ||
+        !isIsoDateString((raw as Record<string, unknown>).createdAt) ||
+        !isUuidV7((raw as Record<string, unknown>).notificationId)
+      ) {
+        throw new BadRequestException('Invalid cursor parameter');
+      }
+
+      parsedCursor = {
+        createdAt: (raw as { createdAt: string }).createdAt,
+        notificationId: (raw as { notificationId: string }).notificationId,
+      };
     }
 
     const result = await this.notificationService.getNotifications(
@@ -167,21 +178,12 @@ export class NotificationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNotFoundResponse({
     description:
-      'No notification exists with this `notificationId`. ' +
+      'No notification exists with this `notificationId` for the authenticated user. ' +
       '`notificationApplicationService.markAsRead` throws `NotificationNotFoundError` ' +
       'which `GlobalExceptionFilter` emits as RFC 7807 `ProblemDetailDto` with ' +
       "`extensions.code = 'NOTIFICATION_NOT_FOUND'`.",
     type: ProblemDetailDto,
     example: markAsReadNotFoundExample,
-  })
-  @ApiForbiddenResponse({
-    description:
-      'The notification exists but belongs to a different user. ' +
-      '`notificationApplicationService.markAsRead` throws `NotificationForbiddenError` ' +
-      'when `notification.userId !== user.sub`. `GlobalExceptionFilter` emits it as RFC 7807 ' +
-      "`ProblemDetailDto` with `extensions.code = 'NOTIFICATION_FORBIDDEN'`.",
-    type: ProblemDetailDto,
-    example: markAsReadForbiddenExample,
   })
   async markAsRead(
     @Param('notificationId', new ParseUUIDPipe({ version: '7' })) notificationId: string,
@@ -203,21 +205,12 @@ export class NotificationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNotFoundResponse({
     description:
-      'No notification exists with this `notificationId`. ' +
+      'No notification exists with this `notificationId` for the authenticated user. ' +
       '`notificationApplicationService.markAsUnread` throws `NotificationNotFoundError` ' +
       'which `GlobalExceptionFilter` emits as RFC 7807 `ProblemDetailDto` with ' +
       "`extensions.code = 'NOTIFICATION_NOT_FOUND'`.",
     type: ProblemDetailDto,
     example: markAsUnreadNotFoundExample,
-  })
-  @ApiForbiddenResponse({
-    description:
-      'The notification exists but belongs to a different user. ' +
-      '`notificationApplicationService.markAsUnread` throws `NotificationForbiddenError` ' +
-      'when `notification.userId !== user.sub`. `GlobalExceptionFilter` emits it as RFC 7807 ' +
-      "`ProblemDetailDto` with `extensions.code = 'NOTIFICATION_FORBIDDEN'`.",
-    type: ProblemDetailDto,
-    example: markAsUnreadForbiddenExample,
   })
   async markAsUnread(
     @Param('notificationId', new ParseUUIDPipe({ version: '7' })) notificationId: string,
@@ -230,6 +223,7 @@ export class NotificationController {
   @Transactional()
   @Throttle({ default: NOTIFICATION_THROTTLE_VALUES.markAllAsRead })
   @ApiAuthActionNoContent('All notifications marked as read')
+  @HttpCode(HttpStatus.NO_CONTENT)
   async markAllAsRead(@CurrentUser() user: JwtPayload): Promise<void> {
     await this.notificationService.markAllAsRead(user);
   }
@@ -256,21 +250,12 @@ export class NotificationController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNotFoundResponse({
     description:
-      'No notification exists with this `notificationId`. ' +
+      'No notification exists with this `notificationId` for the authenticated user. ' +
       '`notificationApplicationService.deleteNotification` throws `NotificationNotFoundError` ' +
       'which `GlobalExceptionFilter` emits as RFC 7807 `ProblemDetailDto` with ' +
       "`extensions.code = 'NOTIFICATION_NOT_FOUND'`.",
     type: ProblemDetailDto,
     example: deleteNotificationNotFoundExample,
-  })
-  @ApiForbiddenResponse({
-    description:
-      'The notification exists but belongs to a different user. ' +
-      '`notificationApplicationService.deleteNotification` throws `NotificationForbiddenError` ' +
-      'when `notification.userId !== user.sub`. `GlobalExceptionFilter` emits it as RFC 7807 ' +
-      "`ProblemDetailDto` with `extensions.code = 'NOTIFICATION_FORBIDDEN'`.",
-    type: ProblemDetailDto,
-    example: deleteNotificationForbiddenExample,
   })
   async deleteNotification(
     @Param('notificationId', new ParseUUIDPipe({ version: '7' })) notificationId: string,

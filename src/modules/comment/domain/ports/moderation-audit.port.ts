@@ -33,7 +33,6 @@ export interface ModerationAuditTx {
 
 export interface ModerationAuditPort {
   logInsideTx(tx: ModerationAuditTx, params: ModerationAuditParams): Promise<void>;
-  log(params: ModerationAuditParams): Promise<void>;
 }
 
 export const COMMENT_MODERATION_AUDIT_PORT = Symbol('COMMENT_MODERATION_AUDIT_PORT');

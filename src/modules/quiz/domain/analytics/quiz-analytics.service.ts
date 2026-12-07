@@ -65,19 +65,21 @@ export class QuizAnalyticsService implements QuizAnalyticsPort {
   async refreshQuizMetrics(quizId: string): Promise<void> {
     const nowIso = new Date().toISOString();
 
-    const [totalAttempts, uniquePlayers, averageScore, completionRate] = await Promise.all([
-      this.metricsRepository.calculateTotalAttempts(quizId),
-      this.metricsRepository.calculateUniquePlayers(quizId),
-      this.metricsRepository.calculateAverageScore(quizId),
-      this.metricsRepository.calculateCompletionRate(quizId),
-    ]);
+    const [totalAttempts, uniquePlayers, averageScore, completionRate, attemptAgg] =
+      await Promise.all([
+        this.metricsRepository.calculateTotalAttempts(quizId),
+        this.metricsRepository.calculateUniquePlayers(quizId),
+        this.metricsRepository.calculateAverageScore(quizId),
+        this.metricsRepository.calculateCompletionRate(quizId),
+        this.analyticsRepository.aggregateAttemptsByQuiz(quizId),
+      ]);
 
     await this.analyticsRepository.upsertQuizStats(quizId, {
       totalAttempts,
       totalPlayers: uniquePlayers,
       avgScorePercent: String(averageScore.toFixed(2)),
       completionRate: String(completionRate.toFixed(2)),
-      lastAttemptAt: nowIso,
+      lastAttemptAt: totalAttempts > 0 ? (attemptAgg.lastAttemptAt ?? null) : null,
       lastCalculatedAt: nowIso,
     });
 
@@ -156,92 +158,7 @@ export class QuizAnalyticsService implements QuizAnalyticsPort {
   }
 
   async recomputeQuizRatingStats(quizId: string): Promise<void> {
-    const nowIso = new Date().toISOString();
-
-    const [averageRating, ratingCount] = await Promise.all([
-      this.metricsRepository.calculateAverageRating(quizId),
-      this.metricsRepository.calculateRatingCount(quizId),
-    ]);
-
-    await this.analyticsRepository.upsertQuizStats(quizId, {
-      avgRating: String(averageRating.toFixed(2)),
-      ratingCount,
-      lastCalculatedAt: nowIso,
-    });
-
-    this.logger.info({
-      event: 'quiz_rating_stats_recomputed',
-      quizId,
-      averageRating,
-      ratingCount,
-    });
-  }
-
-  async recomputeAllQuizRatingStats(): Promise<{
-    quizzesEvaluated: number;
-    quizzesRefreshed: number;
-    errorCount: number;
-  }> {
-    const quizIds = await this.analyticsRepository.getAllActiveQuizIds();
-    let quizzesRefreshed = 0;
-    let errorCount = 0;
-
-    for (const quizId of quizIds) {
-      try {
-        await this.recomputeQuizRatingStats(quizId);
-        quizzesRefreshed += 1;
-      } catch (error) {
-        errorCount += 1;
-        this.logger.error({
-          event: 'rating_stats_recompute_quiz_failed',
-          quizId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
-
-    return { quizzesEvaluated: quizIds.length, quizzesRefreshed, errorCount };
-  }
-
-  /**
-   * Port-side entry point for `review.submitted` notifications from the Review module.
-   * Delegates to {@link refreshReviewMetrics} but isolates the failure to the port
-   * boundary so a bad payload can't tear down the listener.
-   */
-  async onReviewSubmitted(quizId: string): Promise<void> {
-    try {
-      await this.recomputeQuizRatingStats(quizId);
-      this.logger.debug({
-        event: 'analytics_review_submitted',
-        quizId,
-      });
-    } catch (error) {
-      this.logger.error({
-        event: 'analytics_review_submitted_failed',
-        quizId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  /**
-   * Port-side entry point for `review.deleted` notifications from the Review module.
-   * See {@link onReviewSubmitted} for the rationale behind the try/catch.
-   */
-  async onReviewDeleted(quizId: string): Promise<void> {
-    try {
-      await this.recomputeQuizRatingStats(quizId);
-      this.logger.debug({
-        event: 'analytics_review_deleted',
-        quizId,
-      });
-    } catch (error) {
-      this.logger.error({
-        event: 'analytics_review_deleted_failed',
-        quizId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
+    await this.refreshReviewMetrics(quizId);
   }
 
   async refreshBookmarkMetrics(quizId: string): Promise<void> {
@@ -262,20 +179,7 @@ export class QuizAnalyticsService implements QuizAnalyticsPort {
   }
 
   async recomputeBookmarkCount(quizId: string): Promise<void> {
-    const nowIso = new Date().toISOString();
-
-    const bookmarkCount = await this.metricsRepository.calculateBookmarkCount(quizId);
-
-    await this.analyticsRepository.upsertQuizStats(quizId, {
-      bookmarkCount,
-      lastCalculatedAt: nowIso,
-    });
-
-    this.logger.info({
-      event: 'bookmark_count_recomputed',
-      quizId,
-      bookmarkCount,
-    });
+    await this.refreshBookmarkMetrics(quizId);
   }
 
   async recomputeAllBookmarkCounts(): Promise<{
@@ -348,17 +252,17 @@ export class QuizAnalyticsService implements QuizAnalyticsPort {
    * additional step needed to keep the analytics tables consistent and
    * free up storage.
    */
-  async invalidateQuizMetrics(quizId: string): Promise<void> {
+  async deleteQuizMetrics(quizId: string): Promise<void> {
     try {
       await this.analyticsRepository.deleteQuizStats(quizId);
 
       this.logger.info({
-        event: 'quiz_metrics_invalidated',
+        event: 'quiz_metrics_deleted',
         quizId,
       });
     } catch (error) {
       this.logger.error({
-        event: 'quiz_metrics_invalidation_failed',
+        event: 'quiz_metrics_deletion_failed',
         quizId,
         error: error instanceof Error ? error.message : String(error),
       });

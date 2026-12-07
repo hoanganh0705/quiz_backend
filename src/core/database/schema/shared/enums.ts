@@ -104,7 +104,6 @@ export const tournamentRoundStatus = pgEnum('tournament_round_status', [
 ]);
 
 export const tournamentStatus = pgEnum('tournament_status', [
-  'upcoming',
   'registration',
   'ongoing',
   'finished',
@@ -218,6 +217,7 @@ export const coinReason = pgEnum('coin_reason', [
   'BADGE_REWARD',
   'TOURNAMENT_PLACEMENT_REWARD',
   'TIP_SENT',
+  'TIP_RECEIVED',
   'FLAIR_PURCHASED',
   'SUPPRESS_RECOMMENDED_PURCHASED',
   'ADMIN_ADJUSTMENT',

@@ -71,10 +71,20 @@ export const AuthProblemCodeMapping = {
     title: 'Unauthorized',
     typeUri: 'https://api.quiz.local/problems/auth-oauth-invalid-token',
   },
-  AUTH_OAUTH_ACCOUNT_ALREADY_EXISTS: {
+  AUTH_OAUTH_ACCOUNT_ALREADY_LINKED: {
     status: HttpStatus.CONFLICT,
     title: 'Conflict',
-    typeUri: 'https://api.quiz.local/problems/auth-oauth-account-already-exists',
+    typeUri: 'https://api.quiz.local/problems/auth-oauth-account-already-linked',
+  },
+  AUTH_OAUTH_ACCOUNT_NOT_FOUND: {
+    status: HttpStatus.NOT_FOUND,
+    title: 'NotFound',
+    typeUri: 'https://api.quiz.local/problems/auth-oauth-account-not-found',
+  },
+  AUTH_OAUTH_UNLINK_PASSWORD_REQUIRED: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/auth-oauth-unlink-password-required',
   },
   AUTH_OAUTH_LINKING_REQUIRED: {
     status: HttpStatus.CONFLICT,

@@ -80,19 +80,21 @@ const wrapOffsetPaginatedDto = <T>(
   let page: number;
   let limit: number;
   let total: number;
+  let hasMore: boolean;
 
   if ('pagination' in payload) {
     page = payload.pagination.page;
     limit = payload.pagination.limit;
     total = payload.pagination.total;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    hasMore = page < totalPages;
   } else {
     page = Math.floor(payload.offset / payload.limit) + 1;
     limit = payload.limit;
     total = payload.total;
+    hasMore = payload.offset + payload.items.length < total;
   }
 
-  const totalPages = Math.max(1, Math.ceil(total / limit));
-  const hasMore = page < totalPages;
   return {
     data: [...payload.items],
     meta: {

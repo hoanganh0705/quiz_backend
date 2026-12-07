@@ -1,15 +1,19 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 import {
-  EXTERNAL_EVENT_BUS_CONSUMER_PORT,
-  type ExternalEventBusConsumerPort,
-  type ExternalXpEarnedEvent,
-} from '@/common/events';
-import {
-  COIN_INGESTION_PORT,
-  type CoinIngestionPort,
-} from '../../domain/ports/coin-ingestion.port';
+  ReferencedEntityInvalidError,
+  ReferencedEntityNotFoundError,
+} from '@/common/database/references.types';
+import { EXTERNAL_EVENT_BUS_CONSUMER_PORT } from '@/common/events';
+
 import { COIN_REWARDS } from '../../coin.constants';
+import { CoinEventValidationError } from '../../domain/errors/coin-spend.errors';
+import { COIN_INGESTION_PORT } from '../../domain/ports/coin-ingestion.port';
+
+import type { ExternalEventBusConsumerPort, ExternalXpEarnedEvent } from '@/common/events';
+import type { CoinIngestionPort } from '../../domain/ports/coin-ingestion.port';
 
 type TournamentPlacement = 1 | 2 | 3;
 
@@ -61,7 +65,8 @@ export class TournamentCoinListenerAdapter implements OnModuleInit, OnModuleDest
         source: 'tournament',
         amount: reward,
         reason: 'TOURNAMENT_PLACEMENT_REWARD',
-        referenceId: `${event.tournamentId}:${placement}`,
+        referenceId: event.tournamentId,
+        idempotencyKey: `coin:${event.userId}:tournament:TOURNAMENT_PLACEMENT_REWARD:${event.tournamentId}:${placement}`,
         metadata: {
           tournamentId: event.tournamentId,
           rank: placement,
@@ -85,6 +90,13 @@ export class TournamentCoinListenerAdapter implements OnModuleInit, OnModuleDest
         rank: placement,
         error: error instanceof Error ? error.message : String(error),
       });
+      if (
+        !(error instanceof CoinEventValidationError) &&
+        !(error instanceof ReferencedEntityNotFoundError) &&
+        !(error instanceof ReferencedEntityInvalidError)
+      ) {
+        throw error;
+      }
     }
   }
 

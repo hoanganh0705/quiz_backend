@@ -30,7 +30,7 @@ import { BookmarkCommandService } from '@/modules/bookmark/domain/bookmark-comma
 import { BookmarkDomainEventBus } from '@/modules/bookmark/domain/events/bookmark-domain.event-bus';
 import { BookmarkAnalyticsEventHandler } from '@/modules/bookmark/domain/events/bookmark-analytics-event-handler.service';
 import { PopularityService } from '@/modules/quiz/domain/analytics/popularity.service';
-import { QuizAnalyticsRepository } from '@/modules/quiz/domain/analytics/quiz-analytics.repository';
+import { QuizAnalyticsRepository } from '@/modules/quiz/infrastructure/repositories/quiz-analytics.repository';
 import { QuizAnalyticsService } from '@/modules/quiz/domain/analytics/quiz-analytics.service';
 import { TrendingService } from '@/modules/quiz/domain/analytics/trending.service';
 import { MetricsRepository } from '@/modules/quiz/infrastructure/repositories/metrics.repository';
@@ -153,8 +153,8 @@ describe('Bulk bookmark events refresh quiz_stats (e2e)', () => {
           .delete(bookmarkCollections)
           .where(eq(bookmarkCollections.collectionId, collectionId));
       }
-      if (quizIds.length > 0) {
-        await db.delete(quizzes).where(eq(quizzes.quizId, quizIds[0]));
+      for (const quizId of quizIds) {
+        await db.delete(quizzes).where(eq(quizzes.quizId, quizId));
       }
       if (ownerUserId) {
         await db.delete(users).where(eq(users.userId, ownerUserId));

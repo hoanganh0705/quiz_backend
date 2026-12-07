@@ -62,7 +62,7 @@ export class UserActivityListenerAdapter implements OnModuleInit, OnModuleDestro
   }
 
   private subscribe(): void {
-    const eventTypes = ['achievement.awarded', 'badge.earned', 'streak.milestone'];
+    const eventTypes = ['achievement.awarded', 'streak.milestone'];
 
     for (const eventType of eventTypes) {
       const subscription = this.achievementEventBus.subscribe(

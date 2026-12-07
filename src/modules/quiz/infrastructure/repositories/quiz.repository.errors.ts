@@ -1,8 +1,11 @@
 import {
-  isPostgresUniqueViolation,
   isPostgresForeignKeyViolation,
+  isPostgresUniqueViolation,
+  resolvePgError,
 } from '@/common/utils/db-error.util';
+
 import {
+  QuizConflictError,
   QuizOperationFailedError,
   QuizSlugConflictError,
   QuizValidationError,
@@ -12,6 +15,8 @@ import {
   QUIZ_SLUG_CONFLICT_MESSAGE,
 } from '@/modules/quiz/quiz.constants';
 
+const QUIZ_SLUG_UNIQUE_CONSTRAINT = 'uq_quizzes_slug_active';
+
 /**
  * Maps raw PostgreSQL errors thrown by `createQuizWithInitialVersion`
  * into the typed domain-error hierarchy the application layer knows how
@@ -19,7 +24,11 @@ import {
  */
 export function mapQuizCreateError(error: unknown): never {
   if (isPostgresUniqueViolation(error)) {
-    throw new QuizSlugConflictError(QUIZ_SLUG_CONFLICT_MESSAGE);
+    const { constraint } = resolvePgError(error);
+    if (!constraint || constraint === QUIZ_SLUG_UNIQUE_CONSTRAINT) {
+      throw new QuizSlugConflictError(QUIZ_SLUG_CONFLICT_MESSAGE);
+    }
+    throw new QuizConflictError('Quiz resource conflict');
   }
 
   if (isPostgresForeignKeyViolation(error)) {
@@ -31,13 +40,14 @@ export function mapQuizCreateError(error: unknown): never {
 
 /**
  * Same mapping as `mapQuizCreateError`, used by `updateQuizWithLinks`.
- * Both share the slug-unicity / FK-violation classification but kept
- * separate to leave room for future divergence (e.g. an "update"
- * specific conflict class) without churn at the call-sites.
  */
 export function mapQuizUpdateError(error: unknown): never {
   if (isPostgresUniqueViolation(error)) {
-    throw new QuizSlugConflictError(QUIZ_SLUG_CONFLICT_MESSAGE);
+    const { constraint } = resolvePgError(error);
+    if (!constraint || constraint === QUIZ_SLUG_UNIQUE_CONSTRAINT) {
+      throw new QuizSlugConflictError(QUIZ_SLUG_CONFLICT_MESSAGE);
+    }
+    throw new QuizConflictError('Quiz resource conflict');
   }
 
   if (isPostgresForeignKeyViolation(error)) {

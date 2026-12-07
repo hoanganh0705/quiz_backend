@@ -2,9 +2,9 @@ import { TournamentStatsRepository } from './tournament-stats.repository';
 
 type CapturedStmt = { text: string };
 
-function makeMockDb() {
-  const statements: CapturedStmt[] = [];
+function makeMockDb(txResponses: Array<{ rows?: unknown[]; rowCount?: number }> = []) {
   const txStatements: CapturedStmt[] = [];
+  let callIndex = 0;
 
   const flatten = (v: unknown): string => {
     if (typeof v === 'string') return v;
@@ -21,22 +21,20 @@ function makeMockDb() {
     return '';
   };
 
-  const db = {
+  const tx = {
     execute: jest.fn(async (stmt: unknown) => {
-      statements.push({ text: flatten(stmt) });
-      return { rowCount: 1, rows: [] };
-    }),
-    transaction: jest.fn(async (cb: (tx: object) => Promise<unknown>) => {
-      const tx = {
-        execute: jest.fn(async (stmt: unknown) => {
-          txStatements.push({ text: flatten(stmt) });
-          return { rowCount: 1, rows: [] };
-        }),
-      };
-      await cb(tx);
+      txStatements.push({ text: flatten(stmt) });
+      const res = txResponses[callIndex++] ?? { rowCount: 1, rows: [] };
+      return { rowCount: res.rowCount ?? 1, rows: res.rows ?? [] };
     }),
   };
-  return { db: db as unknown as object, statements, txStatements };
+
+  const db = {
+    execute: tx.execute,
+    transaction: jest.fn(async (cb: (client: typeof tx) => Promise<unknown>) => cb(tx)),
+  };
+
+  return { db: db as unknown as object, txStatements };
 }
 
 function makeRepo(db: object) {
@@ -44,64 +42,38 @@ function makeRepo(db: object) {
 }
 
 describe('TournamentStatsRepository — finalizeTournament', () => {
-  it('computes round_totals once and reuses it for ranking and stats', async () => {
-    const { db, txStatements } = makeMockDb();
-    const repo = makeRepo(db);
-
-    (db.execute as jest.Mock)
-      .mockResolvedValueOnce({ rows: [{ total: 10n }] })
-      .mockResolvedValueOnce({
-        rows: [
-          { participant_id: 'p1', total_score: '100', total_time_ms: '5000' },
-          { participant_id: 'p2', total_score: '90', total_time_ms: '6000' },
-        ],
-      })
-      .mockResolvedValueOnce({
+  it('computes rankings without a redundant round_totals query and updates rank_final in batch', async () => {
+    const { db, txStatements } = makeMockDb([
+      { rows: [{ total: '2' }] },
+      {
         rows: [
           { participant_id: 'p1', user_id: 'u1', rank: 1 },
           { participant_id: 'p2', user_id: 'u2', rank: 2 },
         ],
-      })
-      .mockResolvedValueOnce({ rowCount: 1 });
+      },
+      { rowCount: 2 },
+      { rowCount: 1 },
+    ]);
+    const repo = makeRepo(db);
 
-    await repo.finalizeTournament({
+    const standings = await repo.finalizeTournament({
       tournamentId: 't1',
       nowIso: '2026-01-01T00:00:00.000Z',
     });
+
+    expect(standings).toEqual([
+      { userId: 'u1', rank: 1, totalParticipants: 2 },
+      { userId: 'u2', rank: 2, totalParticipants: 2 },
+    ]);
 
     const rankedStatements = txStatements.filter(
       (s) => s.text.includes('participant_id') && s.text.includes('ROW_NUMBER'),
     );
-    expect(rankedStatements.length).toBeGreaterThan(0);
-  });
+    expect(rankedStatements).toHaveLength(1);
 
-  it('updates tournament_participants with rank_final values', async () => {
-    const { db, txStatements } = makeMockDb();
-    const repo = makeRepo(db);
-
-    (db.execute as jest.Mock)
-      .mockResolvedValueOnce({ rows: [{ total: 2n }] })
-      .mockResolvedValueOnce({
-        rows: [
-          { participant_id: 'p1', total_score: '100', total_time_ms: '5000' },
-          { participant_id: 'p2', total_score: '90', total_time_ms: '6000' },
-        ],
-      })
-      .mockResolvedValueOnce({
-        rows: [
-          { participant_id: 'p1', user_id: 'u1', rank: 1 },
-          { participant_id: 'p2', user_id: 'u2', rank: 2 },
-        ],
-      })
-      .mockResolvedValueOnce({ rowCount: 2 });
-
-    await repo.finalizeTournament({
-      tournamentId: 't1',
-      nowIso: '2026-01-01T00:00:00.000Z',
-    });
-
-    const updateStatements = txStatements.filter((s) => s.text.includes('UPDATE'));
-    expect(updateStatements.length).toBeGreaterThan(0);
-    expect(updateStatements[0].text).toContain('rank_final');
+    const batchRankUpdates = txStatements.filter(
+      (s) => s.text.includes('UPDATE tournament_participants') && s.text.includes('rank_final'),
+    );
+    expect(batchRankUpdates).toHaveLength(1);
   });
 });

@@ -1,20 +1,26 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { quizAnswerOptions, quizQuestions } from '@/core/database/schema';
-import { isPostgresUniqueViolation } from '@/common/utils/db-error.util';
+
+import { isPostgresUniqueViolation, resolvePgError } from '@/common/utils/db-error.util';
+
 import {
-  QuizQuestionPositionConflictError,
   QuizAnswerOptionPositionConflictError,
   QuizMultipleCorrectOptionsError,
   QuizOperationFailedError,
+  QuizQuestionPositionConflictError,
+  QuizVersionImmutableError,
 } from '@/modules/quiz/domain/errors';
 import {
-  QUIZ_QUESTION_POSITION_CONFLICT_MESSAGE,
-  QUIZ_QUESTION_OPTION_POSITION_CONFLICT_MESSAGE,
   QUIZ_QUESTION_CORRECT_OPTION_MESSAGE,
+  QUIZ_QUESTION_OPTION_POSITION_CONFLICT_MESSAGE,
+  QUIZ_QUESTION_POSITION_CONFLICT_MESSAGE,
 } from '@/modules/quiz/quiz.constants';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 import type { QuizQuestionJoinRow, QuizQuestionRepositoryPort } from '@/modules/quiz/domain/ports';
 
 const QUIZ_QUESTION_JOIN_PROJECTION = {
@@ -66,29 +72,26 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
       .select(QUIZ_QUESTION_JOIN_PROJECTION)
       .from(quizQuestions)
       .leftJoin(quizAnswerOptions, eq(quizQuestions.questionId, quizAnswerOptions.questionId))
-      .where(eq(quizQuestions.quizVersionId, quizVersionId))
-      .orderBy(quizQuestions.position, quizAnswerOptions.position);
+      .where(
+        and(
+          eq(quizQuestions.quizVersionId, quizVersionId),
+          inArray(quizQuestions.position, [position, position + 1]),
+        ),
+      )
+      .orderBy(asc(quizQuestions.position), asc(quizAnswerOptions.position));
 
     if (rows.length === 0) {
       return null;
     }
 
-    const distinctQuestionIds: string[] = [];
-    for (const r of rows) {
-      if (!distinctQuestionIds.includes(r.questionId)) {
-        distinctQuestionIds.push(r.questionId);
-      }
-    }
+    const exactRows = rows.filter((r) => r.position === position);
+    const questionRows =
+      exactRows.length > 0 ? exactRows : rows.filter((r) => r.position === position + 1);
 
-    const targetQuestionId =
-      distinctQuestionIds[position] ??
-      rows.find((r) => r.position === position || r.position === position + 1)?.questionId;
-
-    if (!targetQuestionId) {
+    if (questionRows.length === 0) {
       return null;
     }
 
-    const questionRows = rows.filter((r) => r.questionId === targetQuestionId);
     const correctRow = questionRows.find((r) => r.optionIsCorrect === true);
     return correctRow ?? questionRows[0] ?? null;
   }
@@ -124,6 +127,18 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
   }): Promise<{ questionId: string }> {
     try {
       const result = await this.db.transaction(async (tx) => {
+        const lockedVersion = await tx.execute(sql`
+          SELECT status
+          FROM quiz_versions
+          WHERE quiz_version_id = ${params.quizVersionId}::uuid
+          FOR UPDATE
+        `);
+        if ((lockedVersion.rows[0] as { status?: string } | undefined)?.status !== 'draft') {
+          throw new QuizVersionImmutableError(
+            'Questions can only be modified on draft quiz versions',
+          );
+        }
+
         const [createdQuestion] = await tx
           .insert(quizQuestions)
           .values({
@@ -175,6 +190,20 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
   ): Promise<{ questionIds: string[] }> {
     try {
       const questionIds = await this.db.transaction(async (tx) => {
+        if (params.length > 0) {
+          const lockedVersion = await tx.execute(sql`
+            SELECT status
+            FROM quiz_versions
+            WHERE quiz_version_id = ${params[0].quizVersionId}::uuid
+            FOR UPDATE
+          `);
+          if ((lockedVersion.rows[0] as { status?: string } | undefined)?.status !== 'draft') {
+            throw new QuizVersionImmutableError(
+              'Questions can only be modified on draft quiz versions',
+            );
+          }
+        }
+
         const allQuestions = params.map((q) => ({
           quizVersionId: q.quizVersionId,
           position: q.position,
@@ -214,11 +243,11 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
 
   async countQuestionsByVersionId(quizVersionId: string): Promise<number> {
     const [row] = await this.db
-      .select({ count: sql<number>`count(${quizQuestions.questionId})` })
+      .select({ count: sql<number>`count(${quizQuestions.questionId})::int` })
       .from(quizQuestions)
       .where(eq(quizQuestions.quizVersionId, quizVersionId));
 
-    return row?.count ?? 0;
+    return Number(row?.count ?? 0);
   }
 
   async updateQuestionWithOptions(params: {
@@ -235,6 +264,24 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
   }): Promise<boolean> {
     try {
       return await this.db.transaction(async (tx) => {
+        const lockedVersion = await tx.execute(sql`
+          SELECT qv.status
+          FROM quiz_questions qq
+          INNER JOIN quiz_versions qv ON qv.quiz_version_id = qq.quiz_version_id
+          WHERE qq.question_id = ${params.questionId}::uuid
+          FOR UPDATE OF qv
+        `);
+
+        if (lockedVersion.rows.length === 0) {
+          return false;
+        }
+
+        if ((lockedVersion.rows[0] as { status?: string }).status !== 'draft') {
+          throw new QuizVersionImmutableError(
+            'Questions can only be modified on draft quiz versions',
+          );
+        }
+
         const [updated] = await tx
           .update(quizQuestions)
           .set({
@@ -276,6 +323,21 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
     nowIso: string;
   }): Promise<boolean> {
     return this.db.transaction(async (tx) => {
+      const lockedVersion = await tx.execute(sql`
+        SELECT status
+        FROM quiz_versions
+        WHERE quiz_version_id = ${params.quizVersionId}::uuid
+        FOR UPDATE
+      `);
+      if (lockedVersion.rows.length === 0) {
+        return false;
+      }
+      if ((lockedVersion.rows[0] as { status?: string }).status !== 'draft') {
+        throw new QuizVersionImmutableError(
+          'Questions can only be modified on draft quiz versions',
+        );
+      }
+
       const deleted = await tx
         .delete(quizQuestions)
         .where(
@@ -290,49 +352,61 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
         return false;
       }
 
-      const remaining = await tx
-        .select({ questionId: quizQuestions.questionId })
-        .from(quizQuestions)
-        .where(eq(quizQuestions.quizVersionId, params.quizVersionId))
-        .orderBy(asc(quizQuestions.position));
+      // Set-based two-pass reindex via temporary offset avoids transient unique-key collisions
+      // on `(position, quiz_version_id)` while replacing 2*(N-1) sequential UPDATEs with 2 SQL statements.
+      await tx.execute(sql`
+        WITH ranked AS (
+          SELECT
+            question_id,
+            ROW_NUMBER() OVER (ORDER BY position ASC) AS rn,
+            COUNT(*) OVER () AS total_count
+          FROM quiz_questions
+          WHERE quiz_version_id = ${params.quizVersionId}::uuid
+        )
+        UPDATE quiz_questions qq
+        SET position = (ranked.total_count + 1000 + ranked.rn)::int
+        FROM ranked
+        WHERE qq.question_id = ranked.question_id
+      `);
 
-      if (remaining.length > 0) {
-        // Two-pass reindex via temporary positive offset avoids transient unique-key collisions
-        // on `(position, quiz_version_id)` and respects `quiz_questions_position_positive`.
-        const offset = remaining.length + 1000;
-        for (let i = 0; i < remaining.length; i++) {
-          await tx
-            .update(quizQuestions)
-            .set({ position: offset + i + 1 })
-            .where(eq(quizQuestions.questionId, remaining[i].questionId));
-        }
-        for (let i = 0; i < remaining.length; i++) {
-          await tx
-            .update(quizQuestions)
-            .set({ position: i + 1, updatedAt: params.nowIso })
-            .where(eq(quizQuestions.questionId, remaining[i].questionId));
-        }
-      }
+      await tx.execute(sql`
+        WITH ranked AS (
+          SELECT
+            question_id,
+            ROW_NUMBER() OVER (ORDER BY position ASC) AS rn
+          FROM quiz_questions
+          WHERE quiz_version_id = ${params.quizVersionId}::uuid
+        )
+        UPDATE quiz_questions qq
+        SET position = ranked.rn::int,
+            updated_at = ${params.nowIso}::timestamptz
+        FROM ranked
+        WHERE qq.question_id = ranked.question_id
+      `);
 
       return true;
     });
   }
 
   private mapInsertError(error: unknown): never {
-    if (isPostgresUniqueViolation(error)) {
-      const maybePgError = error as { constraint?: string };
+    if (error instanceof QuizVersionImmutableError) {
+      throw error;
+    }
 
-      if (maybePgError.constraint === 'uq_quiz_questions_version_position') {
+    if (isPostgresUniqueViolation(error)) {
+      const { constraint } = resolvePgError(error);
+
+      if (constraint === 'uq_quiz_questions_version_position') {
         throw new QuizQuestionPositionConflictError(QUIZ_QUESTION_POSITION_CONFLICT_MESSAGE);
       }
 
-      if (maybePgError.constraint === 'uq_quiz_answer_options_question_position') {
+      if (constraint === 'uq_quiz_answer_options_question_position') {
         throw new QuizAnswerOptionPositionConflictError(
           QUIZ_QUESTION_OPTION_POSITION_CONFLICT_MESSAGE,
         );
       }
 
-      if (maybePgError.constraint === 'uq_quiz_answer_options_one_correct') {
+      if (constraint === 'uq_quiz_answer_options_one_correct') {
         throw new QuizMultipleCorrectOptionsError(QUIZ_QUESTION_CORRECT_OPTION_MESSAGE);
       }
     }

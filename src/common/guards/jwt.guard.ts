@@ -12,17 +12,14 @@ import { JwtService } from '@nestjs/jwt';
 import { jwtConfig } from '@/core/config';
 
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { isUserRole, type UserRole } from '../types/user-role.type';
+import { isUserRole } from '../types/user-role.type';
 import { SessionRevocationRegistry } from './session-revocation.registry';
 
 import type { Request } from 'express';
 import type { JwtConfig } from '@/core/config';
+import type { JwtPayload } from '../types/jwt-payload.type';
 
-export type JwtPayload = {
-  sub: string;
-  role: UserRole;
-  sessionId?: string;
-};
+export type { JwtPayload };
 
 type AuthenticatedRequest = Request & {
   user?: JwtPayload;
@@ -96,8 +93,11 @@ export class JwtGuard implements CanActivate {
     }
 
     if (
-      payload.sessionId &&
-      this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub)
+      this.sessionRevocationRegistry?.isSessionRevoked(
+        payload.sessionId ?? '',
+        payload.sub,
+        payload.iat,
+      )
     ) {
       throw new UnauthorizedException('Session has been revoked');
     }

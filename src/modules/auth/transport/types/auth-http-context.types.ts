@@ -18,13 +18,10 @@ export type AuthCookieInstructions = {
 };
 
 /**
- * Per-request context built by the auth request-context middleware
- * (see `auth-request-context.middleware.ts`) and exposed to auth
- * controller handlers. The mutators (`setRefreshToken`,
- * `clearRefreshToken`) update an internal closure state but the
- * externally observable `getCookieInstructions()` always returns a
- * fresh `Readonly<AuthCookieInstructions>` so callers cannot mutate
- * it from outside the request scope.
+ * Per-request context built by `RequestContextInterceptor` and exposed to auth
+ * controller handlers. The mutators (`setRefreshToken`, `clearRefreshToken`)
+ * update an internal closure state while `getCookieInstructions()` returns a
+ * fresh `Readonly<AuthCookieInstructions>` snapshot.
  */
 export type AuthRequestContext = {
   session: SessionRequestContext;

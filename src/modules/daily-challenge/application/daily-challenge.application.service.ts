@@ -11,14 +11,11 @@ import {
 import type { DailyChallengeResponseDto } from '../dto/response/daily-challenge-response.dto';
 import type {
   DailyChallengeAnswerResponseDto,
-  DailyChallengeCategoryBreakdownResponseDto,
   DailyChallengeHistoryResponseDto,
-  DailyChallengeLeaderboardResponseDto,
 } from '../dto/response/daily-challenge-history-response.dto';
 import type {
   DailyChallengeAnswerDto,
   DailyChallengeHistoryQueryDto,
-  DailyChallengeLeaderboardQueryDto,
 } from '../dto/request/daily-challenge-queries.dto';
 import {
   DailyChallengeConflictError,
@@ -27,7 +24,8 @@ import {
 import { computeDailyChallengeStreak } from '../domain/daily-challenge-streak.util';
 import { DailyChallengeDomainEventBus } from '../domain/events/daily-challenge-domain.event-bus';
 import { DailyChallengeCompletedEvent } from '../domain/events/daily-challenge-domain.events';
-import { createCorrelationId } from '@/common/interceptors/correlation-id';
+import { createCorrelationId, getCorrelationId } from '@/common/interceptors/correlation-id';
+import { decodeBase64JsonCursor, encodeBase64JsonCursor } from '@/common/utils/cursor.util';
 import {
   SKIPPED_ANSWER_SENTINEL,
   type DailyChallengeDifficulty,
@@ -36,10 +34,9 @@ import {
 import {
   DAILY_CHALLENGE_OUTBOX_PORT,
   type DailyChallengeOutboxPort,
-} from '../infrastructure/outbox/daily-challenge-xp-outbox.adapter';
+} from '../domain/ports/daily-challenge-outbox.port';
 
 const HISTORY_DEFAULT_LIMIT = 5;
-const LEADERBOARD_LIMIT = 50;
 
 @Injectable()
 export class DailyChallengeApplicationService {
@@ -124,43 +121,6 @@ export class DailyChallengeApplicationService {
     };
   }
 
-  async getLeaderboard(
-    query: DailyChallengeLeaderboardQueryDto,
-  ): Promise<DailyChallengeLeaderboardResponseDto> {
-    const period = query.period ?? 'daily';
-    const rows = await this.repository.getLeaderboard({ period, limit: LEADERBOARD_LIMIT });
-
-    return {
-      period,
-      entries: rows.map((row, idx) => ({
-        rank: idx + 1,
-        userId: row.userId,
-        username: row.username,
-        displayName: row.displayName,
-        avatarUrl: row.avatarUrl,
-        scorePercent: row.scorePercent,
-      })),
-    };
-  }
-
-  async getCategoryBreakdown(
-    userId: string | null,
-  ): Promise<DailyChallengeCategoryBreakdownResponseDto> {
-    if (userId === null) {
-      return { items: [] };
-    }
-    const rows = await this.repository.getCategoryBreakdown(userId);
-    return {
-      items: rows.map((row) => ({
-        categoryId: row.categoryId,
-        categoryName: row.categoryName,
-        categorySlug: row.categorySlug,
-        attemptCount: row.attemptCount,
-        averageScorePercent: Math.round(row.averageScorePercent * 100) / 100,
-      })),
-    };
-  }
-
   async submitAnswer(
     userId: string,
     payload: DailyChallengeAnswerDto,
@@ -171,11 +131,18 @@ export class DailyChallengeApplicationService {
       throw new DailyChallengeNotFoundError();
     }
 
-    return this.repository.runInTransaction(async (tx, helpers) => {
+    let completedEvent: DailyChallengeCompletedEvent | null = null;
+
+    const response = await this.repository.runInTransaction(async (tx, helpers) => {
       const attempt = await helpers.lockAttemptForUpdate({
         challengeId: row.challengeId,
         userId,
       });
+
+      if (attempt?.completedAt !== null && attempt?.completedAt !== undefined) {
+        throw new DailyChallengeConflictError('Daily challenge has already been completed.');
+      }
+
       const nextIndex = attempt?.nextQuestionIndex ?? 0;
 
       if (payload.questionIndex !== nextIndex) {
@@ -218,16 +185,14 @@ export class DailyChallengeApplicationService {
         const correctCount = this.computeCorrectCount(allQuestions, nextAnswers);
         scorePercent = finalScorePercent;
 
-        this.eventBus.emitCompleted(
-          new DailyChallengeCompletedEvent(
-            row.challengeId,
-            userId,
-            finalScorePercent,
-            correctCount,
-            totalQuestions,
-            nowIso,
-            row.rewardXp,
-          ),
+        completedEvent = new DailyChallengeCompletedEvent(
+          row.challengeId,
+          userId,
+          finalScorePercent,
+          correctCount,
+          totalQuestions,
+          nowIso,
+          row.rewardXp,
         );
 
         if (row.rewardXp > 0) {
@@ -237,7 +202,7 @@ export class DailyChallengeApplicationService {
               challengeId: row.challengeId,
               amount: row.rewardXp,
               idempotencyKey: `xp:${userId}:daily_challenge:${row.challengeId}`,
-              correlationId: createCorrelationId(),
+              correlationId: getCorrelationId() ?? createCorrelationId(),
               timestamp: nowIso,
             },
             tx,
@@ -265,6 +230,13 @@ export class DailyChallengeApplicationService {
         scorePercent: scorePercent !== null ? Number(scorePercent) : null,
       };
     });
+
+    // Emit in-process domain event only after the DB transaction commits.
+    if (completedEvent !== null) {
+      this.eventBus.emitCompleted(completedEvent);
+    }
+
+    return response;
   }
 
   private buildNextAnswers(
@@ -387,20 +359,14 @@ export class DailyChallengeApplicationService {
 }
 
 function encodeCursor(cursor: { challengeDate: string; challengeId: string }): string {
-  return Buffer.from(JSON.stringify(cursor), 'utf-8').toString('base64url');
+  return encodeBase64JsonCursor(cursor);
 }
 
 function decodeCursor(cursor: string): { challengeDate: string; challengeId: string } | null {
   try {
-    const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf-8')) as unknown;
-    if (
-      typeof parsed === 'object' &&
-      parsed !== null &&
-      typeof (parsed as Record<string, unknown>).challengeDate === 'string' &&
-      typeof (parsed as Record<string, unknown>).challengeId === 'string'
-    ) {
-      const obj = parsed as { challengeDate: string; challengeId: string };
-      return { challengeDate: obj.challengeDate, challengeId: obj.challengeId };
+    const parsed = decodeBase64JsonCursor<{ challengeDate: string; challengeId: string }>(cursor);
+    if (typeof parsed.challengeDate === 'string' && typeof parsed.challengeId === 'string') {
+      return { challengeDate: parsed.challengeDate, challengeId: parsed.challengeId };
     }
     return null;
   } catch {

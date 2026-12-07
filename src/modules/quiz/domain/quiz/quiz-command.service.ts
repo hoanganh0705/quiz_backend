@@ -1,24 +1,31 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+
+import { AuditLogService } from '@/common/audit/audit-log.service';
+import { isUuid } from '@/common/pipes/parse-uuid-or-slug.pipe';
+import { hasOwn } from '@/common/utils/object.util';
 import { buildSlug } from '@/common/utils/slug.util';
 import { normalizeNullableText } from '@/common/utils/text.util';
-import { hasOwn } from '@/common/utils/object.util';
-import { QuizQueryService } from './quiz-query.service';
+
+import { QuizNotFoundError } from '../errors';
+import { QuizCreatedEvent, QuizDeletedEvent, QuizUpdatedEvent } from '../events/quiz-domain.events';
 import { normalizeLinkIds } from '../links/quiz-link-ids';
-import { normalizeQuizSlug } from '../slug/quiz-slug';
 import { QuizPolicy } from '../policies/quiz.policy';
-import { QuizDomainEventBus } from '../events/quiz-domain.event-bus';
-import { QuizCreatedEvent, QuizUpdatedEvent, QuizDeletedEvent } from '../events/quiz-domain.events';
-import type { CreateQuizCommand, UpdateQuizCommand } from '../types';
-import {
-  QUIZ_REPOSITORY_PORT,
-  type QuizRepositoryPort,
-  type QuizTagRow,
-  type QuizWithPublishedVersionRow,
-} from '../ports/quiz-repository.port';
 import { QUIZ_DOMAIN_EVENT_BUS } from '../ports/quiz-domain-event-bus.port';
-import { AuditLogService } from '@/common/audit/audit-log.service';
+import { QUIZ_REPOSITORY_PORT } from '../ports/quiz-repository.port';
+import { normalizeQuizSlug } from '../slug/quiz-slug';
+
+import { QuizQueryService } from './quiz-query.service';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { QuizDomainEventBusPort } from '../ports/quiz-domain-event-bus.port';
+import type {
+  QuizRepositoryPort,
+  QuizTagRow,
+  QuizWithPublishedVersionRow,
+} from '../ports/quiz-repository.port';
+import type { CreateQuizCommand, UpdateQuizCommand } from '../types';
 
 /**
  * QuizCommandService — Command orchestration for the Quiz aggregate.
@@ -36,7 +43,7 @@ export class QuizCommandService {
   constructor(
     @Inject(QUIZ_REPOSITORY_PORT) private readonly quizRepository: QuizRepositoryPort,
     private readonly quizQueryService: QuizQueryService,
-    @Inject(QUIZ_DOMAIN_EVENT_BUS) private readonly eventBus: QuizDomainEventBus,
+    @Inject(QUIZ_DOMAIN_EVENT_BUS) private readonly eventBus: QuizDomainEventBusPort,
     private readonly auditLogService: AuditLogService,
     @InjectPinoLogger(QuizCommandService.name) private readonly logger: PinoLogger,
   ) {}
@@ -45,7 +52,15 @@ export class QuizCommandService {
     row: QuizWithPublishedVersionRow;
     tags: QuizTagRow[];
   }> {
-    return this.quizQueryService.getQuizById(quizId);
+    const row = await this.quizRepository.getQuizWithPublishedVersionById(quizId, {
+      usePrimary: true,
+      includeHidden: true,
+    });
+    if (!row) {
+      throw new QuizNotFoundError();
+    }
+    const tags = await this.quizRepository.getTagsForQuiz(quizId, { usePrimary: true });
+    return { row, tags };
   }
 
   async createQuiz(
@@ -144,7 +159,7 @@ export class QuizCommandService {
     const hasCategoryId = hasOwn(command, 'categoryId');
     const hasTagIds = hasOwn(command, 'tagIds');
 
-    const categoryId = hasCategoryId ? (command.categoryId ?? null) : null;
+    const categoryId = hasCategoryId ? (command.categoryId ?? null) : undefined;
     const tagIds = hasTagIds ? normalizeLinkIds(command.tagIds ?? undefined) : null;
 
     if (Object.keys(patch).length === 0 && !hasCategoryId && !hasTagIds) {
@@ -175,12 +190,22 @@ export class QuizCommandService {
   async adminUpdatePrivilegedFields(
     quizIdOrSlug: string,
     command: UpdateQuizCommand,
+    actor?: JwtPayload,
   ): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] }> {
-    const isUuid = /^[0-9a-f-]{36}$/i.test(quizIdOrSlug);
-    const quiz = isUuid
-      ? await this.quizQueryService.getActiveQuizRecordById(quizIdOrSlug)
-      : (await this.quizQueryService.getQuizBySlug(quizIdOrSlug)).row;
-    const quizId = quiz.quizId;
+    let quizId: string;
+    if (isUuid(quizIdOrSlug)) {
+      const quiz = await this.quizQueryService.getActiveQuizRecordById(quizIdOrSlug);
+      quizId = quiz.quizId;
+    } else {
+      const normalizedSlug = normalizeQuizSlug(quizIdOrSlug);
+      const row = await this.quizRepository.getQuizWithPublishedVersionBySlug(normalizedSlug, {
+        includeHidden: true,
+      });
+      if (!row) {
+        throw new QuizNotFoundError();
+      }
+      quizId = row.quizId;
+    }
 
     const patch: Partial<{
       isFeatured: boolean;
@@ -199,11 +224,11 @@ export class QuizCommandService {
     }
 
     const nowIso = new Date().toISOString();
+    const actorId = actor?.sub ?? 'admin';
 
     const result = await this.quizRepository.updateQuizWithLinks({
       quizId,
       patch,
-      categoryId: null,
       tagIds: null,
       nowIso,
     });
@@ -212,8 +237,30 @@ export class QuizCommandService {
       return this.refetchQuiz(quizId);
     }
 
-    this.logger.info({ event: 'quiz_admin_privileged_fields_updated', quizId });
-    this.eventBus.emitQuizUpdated(new QuizUpdatedEvent(quizId, 'admin', nowIso));
+    this.logger.info({ event: 'quiz_admin_privileged_fields_updated', quizId, actorId, patch });
+
+    try {
+      await this.auditLogService.record({
+        eventType: 'quiz.admin_updated',
+        domain: 'quiz',
+        action: 'quiz.admin_updated',
+        actorId,
+        metadata: {
+          quizId,
+          ...patch,
+        },
+        createdAt: nowIso,
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'quiz_admin_update_audit_write_failed',
+        quizId,
+        actorId,
+        message: error instanceof Error ? error.message : 'unknown',
+      });
+    }
+
+    this.eventBus.emitQuizUpdated(new QuizUpdatedEvent(quizId, actorId, nowIso));
 
     return result;
   }

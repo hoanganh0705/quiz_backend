@@ -1,68 +1,57 @@
-import {
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Query,
-  Res,
-  UseGuards,
-  applyDecorators,
-} from '@nestjs/common';
-import type { Response } from 'express';
-import { Throttle } from '@nestjs/throttler';
+import { applyDecorators, Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
-  ApiHeader,
   ApiOperation,
   ApiParam,
   ApiTags,
   ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
+
+import { AUTH_SECURITY_NAME } from '@/core/swagger/swagger.config';
+
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { Public } from '@/common/decorators/public.decorator';
-import { JwtGuard, type JwtPayload } from '@/common/guards/jwt.guard';
-import { ErrorResponseExamples, ProblemDetailDto } from '@/common/swagger/swagger-schemas';
-import { AUTH_SECURITY_NAME } from '@/core/swagger/swagger.config';
-import { LeaderboardService } from '../../domain/services/leaderboard.service';
-import { UserRankService } from '../../domain/services/user-rank.service';
-import {
-  LeaderboardPeriodEnum,
-  LeaderboardQueryDto,
-  LeaderboardCursorQueryDto,
-  LeaderboardDistributionQueryDto,
-  MyRankingHistoryQueryDto,
-  NearbyRanksQueryDto,
-  RankMovementQueryDto,
-  RankingPeriodEnum,
-  TopMoversQueryDto,
-  TopMoversPeriodEnum,
-  mapTopMoversPeriodEnumToDomain,
-} from '../../dto/request/leaderboard-query.dto';
-import {
-  LeaderboardResponseDto,
-  UserRankResponseDto,
-  UserRankSummaryDto,
-  NearbyRanksResponseDto,
-  PeakRanksResponseDto,
-  PublicRankingHistoryResponseDto,
-  RankMovementResponseDto,
-  LeaderboardDistributionResponseDto,
-  UserPercentileResponseDto,
-  RankingMilestoneDto,
-  TopMoverDto,
-  RankingHistoryItemDto,
-} from '../../dto/response';
-import { RankingPresenter } from '../presenters/ranking.presenter';
 import { ApiOkResource, ApiOkResourceArray } from '@/common/swagger/api-ok';
+import { ErrorResponseExamples, ProblemDetailDto } from '@/common/swagger/swagger-schemas';
+
 import { GetLeaderboardDistributionQueryHandler } from '../../application/get-leaderboard-distribution.query';
 import {
   GetMyRankingHistoryQueryHandler,
   mapRankingPeriodEnumToDomain,
 } from '../../application/get-my-ranking-history.query';
-import { GetMyPeakRanksQueryHandler } from '../../application/get-my-peak-ranks.query';
 import { GetMyPercentileQueryHandler } from '../../application/get-my-percentile.query';
 import { GetMyRankMovementQueryHandler } from '../../application/get-my-rank-movement.query';
+import { LeaderboardService } from '../../domain/services/leaderboard.service';
+import { UserRankService } from '../../domain/services/user-rank.service';
+import {
+  LeaderboardDistributionQueryDto,
+  LeaderboardPeriodEnum,
+  LeaderboardQueryDto,
+  mapTopMoversPeriodEnumToDomain,
+  MyRankingHistoryQueryDto,
+  NearbyRanksQueryDto,
+  RankingPeriodEnum,
+  RankMovementQueryDto,
+  TopMoversPeriodEnum,
+  TopMoversQueryDto,
+} from '../../dto/request/leaderboard-query.dto';
+import {
+  LeaderboardDistributionResponseDto,
+  LeaderboardResponseDto,
+  NearbyRanksResponseDto,
+  PublicRankingHistoryResponseDto,
+  RankingHistoryItemDto,
+  RankingMilestoneDto,
+  RankMovementResponseDto,
+  TopMoverDto,
+  UserPercentileResponseDto,
+  UserRankResponseDto,
+} from '../../dto/response';
+import { RankingPresenter } from '../presenters/ranking.presenter';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { GetMyRankingMilestonesQueryHandler } from '../../application/get-my-ranking-milestones.query';
 import { GetNearbyRanksQueryHandler } from '../../application/get-nearby-ranks.query';
 import { GetTopMoversQueryHandler } from '../../application/get-top-movers.query';
@@ -117,7 +106,6 @@ export class RankingController {
     private readonly userRankService: UserRankService,
     private readonly getLeaderboardDistributionQueryHandler: GetLeaderboardDistributionQueryHandler,
     private readonly getMyRankingHistoryQueryHandler: GetMyRankingHistoryQueryHandler,
-    private readonly getMyPeakRanksQueryHandler: GetMyPeakRanksQueryHandler,
     private readonly getMyPercentileQueryHandler: GetMyPercentileQueryHandler,
     private readonly getMyRankMovementQueryHandler: GetMyRankMovementQueryHandler,
     private readonly getMyRankingMilestonesQueryHandler: GetMyRankingMilestonesQueryHandler,
@@ -135,39 +123,18 @@ export class RankingController {
     summary: 'Get global leaderboard',
     description:
       'Returns the global leaderboard with optional period filter. ' +
-      'Supports offset-based pagination via `limit` (1–500, default 100) and `off set`. ' +
+      'Supports offset-based pagination via `limit` (1–500, default 100) and `offset` (0–10000). ' +
       'No 404 or 403 is possible on this endpoint. ' +
       'Note: `userPosition` is always `null` on this public variant.',
-    deprecated: true,
   })
   @ApiOkResource(LeaderboardResponseDto, { description: 'Leaderboard returned' })
   @rankingBadRequestResponse()
-  @ApiHeader({
-    name: 'Deprecation',
-    description: 'Always `true` to signal this endpoint will be removed.',
-  })
-  @ApiHeader({
-    name: 'Sunset',
-    description: 'RFC 7231 sunset date (30 days from generation).',
-  })
-  @ApiHeader({
-    name: 'Link',
-    description: 'Successor endpoint: `</leaderboard/cursor>; rel="successor-version"`.',
-  })
-  async getGlobalLeaderboard(
-    @Query() query: LeaderboardQueryDto,
-    @Res({ passthrough: true }) res: Response,
-  ) {
+  async getGlobalLeaderboard(@Query() query: LeaderboardQueryDto) {
     const result = await this.leaderboardService.getGlobalLeaderboard({
       period: query.period ?? RankingPeriodEnum.ALL_TIME,
       limit: query.limit ?? 100,
       offset: query.offset ?? 0,
     });
-    const sunset = new Date();
-    sunset.setUTCDate(sunset.getUTCDate() + 30);
-    res.setHeader('Deprecation', 'true');
-    res.setHeader('Sunset', sunset.toUTCString());
-    res.setHeader('Link', '</leaderboard/cursor>; rel="successor-version"');
     return this.presenter.getGlobalLeaderboard(result);
   }
 
@@ -238,7 +205,6 @@ export class RankingController {
   // Protected by JwtGuard. No domain errors possible (builds empty response for
   // unknown users). 401 from JwtGuard. 400 not applicable (no query params).
   @Get('me')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: "Get current user's rank",
@@ -257,7 +223,6 @@ export class RankingController {
   //
   // Protected by JwtGuard. Percentile calculation never throws.
   @Get('me/percentile')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: 'Get authenticated user percentile',
@@ -284,7 +249,6 @@ export class RankingController {
   // Protected by JwtGuard. Never throws.
   // The application returns `{ items }`; the presenter unwraps to a bare array.
   @Get('me/milestones')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: 'Get authenticated user ranking milestones',
@@ -307,7 +271,6 @@ export class RankingController {
   //
   // Protected by JwtGuard. Never throws.
   @Get('me/nearby')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: 'Get nearby leaderboard ranks for authenticated user',
@@ -331,14 +294,13 @@ export class RankingController {
   //
   // Protected by JwtGuard. 400 from date validation.
   @Get('me/movement')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: 'Get authenticated user rank movement',
     description:
       "Returns the authenticated user's ranking movement compared to the previous ranking snapshot. " +
       '`change` is computed as `previousRank - currentRank`. All fields are nullable — if the user ' +
-      'has no current rank, returns nulls and `direction: "unknown"`.',
+      'has no current rank, returns nulls and `direction: "new"`.',
   })
   @ApiOkResource(RankMovementResponseDto, { description: 'Rank movement returned' })
   @rankingBadRequestResponse()
@@ -355,7 +317,6 @@ export class RankingController {
   // Protected by JwtGuard. 400 from date validation (from/to checks).
   // The application returns `{ items }`; the presenter unwraps to a bare array.
   @Get('me/history')
-  @UseGuards(JwtGuard)
   @rankingUnauthorizedResponse()
   @ApiOperation({
     summary: "Get authenticated user's ranking history",
@@ -433,5 +394,4 @@ export class RankingController {
     });
     return this.presenter.getUserRankingHistory(result);
   }
-
 }

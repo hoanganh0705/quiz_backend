@@ -15,7 +15,10 @@ import { AttemptDomainEventBus } from './domain/events/attempt-domain.event-bus'
 import { ATTEMPT_DOMAIN_EVENT_BUS } from './domain/events/attempt-domain-event-bus.port';
 import { AttemptDomainEventBootstrapService } from './domain/events/attempt-domain-event-bootstrap.service';
 import { QuizModule } from '@/modules/quiz/quiz.module';
-import { AttemptOutboxAdapter } from './infrastructure/outbox/attempt-outbox.adapter';
+import {
+  ATTEMPT_OUTBOX_PORT,
+  AttemptOutboxAdapter,
+} from './infrastructure/outbox/attempt-outbox.adapter';
 import { AttemptXpOutboxProcessorService } from './infrastructure/outbox/attempt-xp-outbox-processor.service';
 import { AttemptXpOutboxSchedulerService } from './infrastructure/outbox/attempt-xp-outbox.scheduler';
 import { AttemptEventsCleanupScheduler } from './infrastructure/scheduler/attempt-events-cleanup.scheduler';
@@ -55,14 +58,9 @@ import { AttemptEventsCleanupScheduler } from './infrastructure/scheduler/attemp
     { provide: ATTEMPT_REPOSITORY_PORT, useExisting: AttemptRepository },
     { provide: ATTEMPT_ANSWER_REPOSITORY_PORT, useExisting: AttemptAnswerRepository },
     { provide: ATTEMPT_DOMAIN_EVENT_BUS, useExisting: AttemptDomainEventBus },
+    { provide: ATTEMPT_OUTBOX_PORT, useExisting: AttemptOutboxAdapter },
   ],
   controllers: [AttemptController, QuizHistoryController],
-  exports: [
-    AttemptApplicationService,
-    ATTEMPT_REPOSITORY_PORT,
-    ATTEMPT_ANSWER_REPOSITORY_PORT,
-    AttemptCommandService,
-    ATTEMPT_DOMAIN_EVENT_BUS,
-  ],
+  exports: [AttemptApplicationService, ATTEMPT_DOMAIN_EVENT_BUS],
 })
 export class AttemptModule {}

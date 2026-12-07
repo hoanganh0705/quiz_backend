@@ -260,7 +260,7 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
       cursorUserId: null,
     });
 
-    expect(result.entries[0].isTied).toBe(false);
+    expect(result.entries[0].isTied).toBe(true);
     expect(result.entries[1].isTied).toBe(true);
   });
 });

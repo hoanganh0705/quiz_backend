@@ -1,15 +1,17 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sessionsConfig } from '@/core/config';
-import type { SessionsConfig } from '@/core/config';
-import { securityConfig } from '@/core/config';
-import type { SecurityConfig as CoreSecurityConfig } from '@/core/config';
-import { serverConfig } from '@/core/config';
-import type { ServerConfig as CoreServerConfig } from '@/core/config';
+
+import { securityConfig, serverConfig, sessionsConfig } from '@/core/config';
+
+import type {
+  SecurityConfig as CoreSecurityConfig,
+  ServerConfig as CoreServerConfig,
+  SessionsConfig,
+} from '@/core/config';
 
 /**
  * Auth-domain wrapper around the core sessions and security typed configs.
- * Preserves the @Injectable() surface consumed by SessionService, SecurityService,
- * and AuthCookieService.
+ * Single authoritative source for session/refresh TTLs (standard vs rememberMe),
+ * active session caps, reuse grace windows, and cookie security flags.
  */
 @Injectable()
 export class SessionConfig {
@@ -26,11 +28,24 @@ export class SessionConfig {
     return this.sessions.refreshTokenCookieMaxAgeMs;
   }
 
-  get refreshSessionTtlMs(): number {
-    return Math.min(
-      this.sessions.refreshTokenCookieMaxAgeMs,
-      this.sessions.refreshExpiresInSeconds * 1_000,
-    );
+  get sessionTtlSeconds(): number {
+    return this.sessions.sessionTtlSeconds;
+  }
+
+  get rememberMeTtlSeconds(): number {
+    return this.sessions.rememberMeTtlSeconds;
+  }
+
+  get rememberMeTtlMs(): number {
+    return this.sessions.rememberMeTtlSeconds * 1_000;
+  }
+
+  getRefreshTtlSeconds(rememberMe: boolean = false): number {
+    return rememberMe ? this.sessions.rememberMeTtlSeconds : this.sessions.sessionTtlSeconds;
+  }
+
+  getRefreshTtlMs(rememberMe: boolean = false): number {
+    return this.getRefreshTtlSeconds(rememberMe) * 1_000;
   }
 
   get maxActiveSessionsPerUser(): number {

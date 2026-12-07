@@ -280,4 +280,83 @@ describe('PaymentRefundService', () => {
     );
     expect(metrics.recordRefund).toHaveBeenCalledWith('completed');
   });
+
+  it('blocks admin from retrying fulfillment on their own order and records audit entry', async () => {
+    const order = makeOrder({ userId: 'admin-1', status: 'requires_review' });
+    const fakeTx = {} as PaymentTx;
+    const repo = {
+      runInTransaction: jest.fn((fn: (tx: PaymentTx) => Promise<unknown>) => fn(fakeTx)),
+      lockOrderInTx: jest.fn().mockResolvedValue(order),
+    } as unknown as PaymentRepositoryPort;
+    const auditLog = {
+      record: jest.fn().mockResolvedValue(undefined),
+      recordWithExecutor: jest.fn(),
+    } as unknown as AuditLogService;
+    const metrics = { recordRefund: jest.fn() } as unknown as PaymentMetricsService;
+
+    const service = new PaymentRefundService(
+      repo,
+      {} as PaymentFulfillmentRegistry,
+      metrics,
+      auditLog,
+      makeLogger(),
+    );
+
+    await expect(
+      service.retryFulfillment({ orderId: 'ord-1', adminUserId: 'admin-1' }),
+    ).rejects.toThrow(PaymentRefundSelfNotAllowedError);
+    expect(auditLog.record).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'payment.fulfillment.self_refused' }),
+    );
+  });
+
+  it('cancels a processing refund and restores clawed-back coins via REFUND reason', async () => {
+    const order = makeOrder();
+    const refund = makeRefund({ status: 'processing', clawbackCoins: 1_650 });
+    const fakeTx = {} as PaymentTx;
+    const repo = {
+      runInTransaction: jest.fn((fn: (tx: PaymentTx) => Promise<unknown>) => fn(fakeTx)),
+      findRefundByIdInTx: jest.fn().mockResolvedValue(refund),
+      lockOrderInTx: jest.fn().mockResolvedValue(order),
+      updateRefundInTx: jest.fn().mockResolvedValue({ ...refund, status: 'cancelled' }),
+    } as unknown as PaymentRepositoryPort;
+    const coinRepo = {
+      applyDeltaInTx: jest.fn().mockResolvedValue({
+        wallet: { userId: order.userId, balance: 1_650, createdAt: '', updatedAt: '' },
+        appliedDelta: 1_650,
+        transactionId: 'restore-tx-1',
+        createdAt: '',
+      }),
+    };
+    const auditLog = {
+      recordWithExecutor: jest.fn().mockResolvedValue(undefined),
+    } as unknown as AuditLogService;
+    const metrics = { recordRefund: jest.fn() } as unknown as PaymentMetricsService;
+
+    const service = new PaymentRefundService(
+      repo,
+      {} as PaymentFulfillmentRegistry,
+      metrics,
+      auditLog,
+      makeLogger(),
+      coinRepo as never,
+    );
+
+    const cancelled = await service.cancelRefund({
+      refundId: 'ref-1',
+      reason: 'Bank transfer failed',
+      adminUserId: 'admin-1',
+    });
+
+    expect(cancelled.status).toBe('cancelled');
+    expect(coinRepo.applyDeltaInTx).toHaveBeenCalledWith(
+      fakeTx,
+      expect.objectContaining({
+        userId: order.userId,
+        delta: 1_650,
+        reason: 'REFUND',
+        idempotencyKey: 'payment:refund_cancel:ref-1',
+      }),
+    );
+  });
 });

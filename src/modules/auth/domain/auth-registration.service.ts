@@ -1,17 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
+import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
+import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { normalizeEmail, normalizeUsername } from './utils/normalization.utils';
+import { VerificationTokenService } from './verification-token.service';
+
+import type { RegisterResult, VerifyEmailResult } from '../types/auth-result.types';
 import type {
   RegisterCommand,
   ResendVerificationEmailCommand,
   VerifyEmailCommand,
 } from './types/auth-commands';
-import type { RegisterResult, VerifyEmailResult } from '../types/auth-result.types';
-import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
-import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
-import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
-import { normalizeEmail, normalizeUsername } from './utils/normalization.utils';
-import { InternalServerErrorException } from '@nestjs/common';
-import { VerificationTokenService } from './verification-token.service';
 
 @Injectable()
 export class AuthRegistrationService {
@@ -39,6 +41,12 @@ export class AuthRegistrationService {
       await this.userRepository.findActiveVerificationStatusByEmail(normalizedEmail);
 
     if (existingUser) {
+      // Equalize bcrypt work on existing accounts to avoid timing-based email enumeration.
+      await this.passwordProvider.verify(
+        registerCommand.password,
+        this.passwordProvider.getDummyHash(),
+      );
+
       if (!existingUser.isVerified) {
         try {
           await this.verificationTokenService.issueAndSendVerificationToken(
@@ -58,28 +66,20 @@ export class AuthRegistrationService {
         message: AuthRegistrationService.REGISTER_GENERIC_MESSAGE,
       };
     }
+
     const passwordHash = await this.passwordProvider.hash(registerCommand.password);
     const nowIso = new Date().toISOString();
 
-    let createdUser: Awaited<ReturnType<UserRepositoryPort['createUserWithPasswordHistory']>>;
-    try {
-      createdUser = await this.userRepository.createUserWithPasswordHistory({
-        email: normalizedEmail,
-        username: normalizedUsername,
-        passwordHash,
-        nowIso,
-      });
-    } catch (error) {
-      if (
-        error instanceof InternalServerErrorException &&
-        (error.message.includes('unique') ||
-          error.message.includes('duplicate') ||
-          error.message.includes('key'))
-      ) {
-        this.logger.warn({ event: 'auth_register_duplicate_constraint' });
-        return { message: AuthRegistrationService.REGISTER_GENERIC_MESSAGE };
-      }
-      throw error;
+    const createdUser = await this.userRepository.createUserWithPasswordHistory({
+      email: normalizedEmail,
+      username: normalizedUsername,
+      passwordHash,
+      nowIso,
+    });
+
+    if (!createdUser) {
+      this.logger.warn({ event: 'auth_register_duplicate_constraint' });
+      return { message: AuthRegistrationService.REGISTER_GENERIC_MESSAGE };
     }
 
     try {

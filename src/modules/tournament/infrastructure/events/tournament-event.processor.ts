@@ -73,7 +73,7 @@ export class TournamentEventProcessor implements OnModuleInit, OnModuleDestroy {
         const correlationId = job.data.correlationId ?? createCorrelationId();
         await correlationIdStorage.run({ correlationId }, async () => {
           const event = deserializeEvent(job.data);
-          await this.eventBus?.dispatchToSubscribers(event);
+          await this.eventBus?.dispatchToSubscribers(event, { rethrowOnFailure: true });
 
           this.logger.debug({
             event: 'tournament_queue_event_processed',

@@ -7,6 +7,8 @@
  * Use the QuizDomainEventBus to subscribe to these events.
  */
 export class QuizCreatedEvent {
+  readonly eventType = 'quiz.created' as const;
+
   constructor(
     public readonly quizId: string,
     public readonly creatorId: string,
@@ -16,6 +18,8 @@ export class QuizCreatedEvent {
 }
 
 export class QuizUpdatedEvent {
+  readonly eventType = 'quiz.updated' as const;
+
   constructor(
     public readonly quizId: string,
     public readonly updatedByUserId: string,
@@ -24,6 +28,8 @@ export class QuizUpdatedEvent {
 }
 
 export class QuizDeletedEvent {
+  readonly eventType = 'quiz.deleted' as const;
+
   constructor(
     public readonly quizId: string,
     public readonly deletedByUserId: string,
@@ -32,6 +38,8 @@ export class QuizDeletedEvent {
 }
 
 export class QuizVersionCreatedEvent {
+  readonly eventType = 'quiz.version.created' as const;
+
   constructor(
     public readonly quizVersionId: string,
     public readonly quizId: string,
@@ -42,6 +50,8 @@ export class QuizVersionCreatedEvent {
 }
 
 export class QuizVersionPublishedEvent {
+  readonly eventType = 'quiz.version.published' as const;
+
   constructor(
     public readonly quizVersionId: string,
     public readonly quizId: string,

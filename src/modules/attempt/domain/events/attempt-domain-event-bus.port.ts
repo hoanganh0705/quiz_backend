@@ -8,7 +8,7 @@ import type {
 
 export const ATTEMPT_DOMAIN_EVENT_BUS = Symbol('ATTEMPT_DOMAIN_EVENT_BUS');
 
-export type AttemptEventHandler = (event: unknown) => void;
+export type AttemptEventHandler = (event: unknown) => void | Promise<void>;
 
 export interface AttemptDomainEventBusPort {
   subscribe(handler: AttemptEventHandler): () => void;

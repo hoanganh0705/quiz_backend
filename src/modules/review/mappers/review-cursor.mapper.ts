@@ -5,7 +5,12 @@ import {
   isIsoDateString,
 } from '@/common/utils/cursor.util';
 import { isUuidV7Strict } from '@/common/utils/id-generator';
-import type { ReviewCursor, ReviewHelpfulCursor, ReportCursor } from '../domain/ports';
+import type {
+  ReportCursor,
+  ReviewCursor,
+  ReviewHelpfulCursor,
+  ReviewRatingCursor,
+} from '../domain/ports';
 
 export class CursorMapper {
   static parseReview(cursor: string): ReviewCursor {
@@ -52,6 +57,35 @@ export class CursorMapper {
   static serializeHelpful(payload: ReviewHelpfulCursor): string {
     return encodeBase64JsonCursor({
       helpfulCount: payload.helpfulCount,
+      reviewId: payload.reviewId,
+    });
+  }
+
+  static parseRating(cursor: string): ReviewRatingCursor {
+    const parsed = decodeBase64JsonCursor<{
+      rating?: number;
+      reviewId?: string;
+    }>(cursor);
+
+    if (
+      typeof parsed.rating !== 'number' ||
+      !Number.isInteger(parsed.rating) ||
+      parsed.rating < 1 ||
+      parsed.rating > 5 ||
+      !isUuidV7Strict(parsed.reviewId)
+    ) {
+      throw new BadRequestException('Invalid cursor');
+    }
+
+    return {
+      rating: parsed.rating,
+      reviewId: parsed.reviewId,
+    };
+  }
+
+  static serializeRating(payload: ReviewRatingCursor): string {
+    return encodeBase64JsonCursor({
+      rating: payload.rating,
       reviewId: payload.reviewId,
     });
   }

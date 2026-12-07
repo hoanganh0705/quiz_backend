@@ -1,3 +1,4 @@
+import type { JwtPayload } from '@/common/types/jwt-payload.type';
 import type { UserRole } from '@/common/types/user-role.type';
 
 export type AuthIdentity = {
@@ -7,14 +8,7 @@ export type AuthIdentity = {
   role: UserRole;
 };
 
-export type AuthIdentityLike = {
-  userId: string;
-  username: string;
-  email: string;
-  role: UserRole;
-};
-
-export function toAuthIdentity(user: AuthIdentityLike): AuthIdentity {
+export function toAuthIdentity(user: AuthIdentity): AuthIdentity {
   return {
     userId: user.userId,
     username: user.username,
@@ -29,14 +23,7 @@ export type AuthTokens = {
   refreshTokenJti: string;
 };
 
-export type AccessTokenPayload = {
-  sub: string;
-  role: UserRole;
-  iss?: string;
-  aud?: string | string[];
-  exp?: number;
-  iat?: number;
-};
+export type AccessTokenPayload = JwtPayload;
 
 export type AccessTokenClaims = {
   sub: string;
@@ -47,6 +34,7 @@ export type AccessTokenClaims = {
 export type RefreshTokenClaims = {
   sub: string;
   jti: string;
+  sessionId?: string;
 };
 
 export type RefreshTokenPayload = RefreshTokenClaims & {

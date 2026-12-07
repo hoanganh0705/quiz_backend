@@ -47,6 +47,7 @@ export type SettlementResult = {
   outcome: SettlementOutcome;
   orderId?: string;
   attemptId?: string;
+  orderType?: string;
 };
 
 @Injectable()
@@ -71,6 +72,16 @@ export class PaymentSettlementService {
   ): Promise<SettlementResult> {
     const correlationId = getCorrelationId() ?? null;
     const provider = this.resolveProvider(providerParam);
+
+    if (provider !== this.gateway.provider) {
+      this.logger.warn({
+        event: 'payment_webhook_provider_mismatch',
+        requestedProvider: provider,
+        activeProvider: this.gateway.provider,
+        correlationId,
+      });
+      throw new PaymentSignatureInvalidError(provider);
+    }
 
     let event: NormalizedWebhookEvent;
     try {
@@ -119,7 +130,7 @@ export class PaymentSettlementService {
     const result = await this.settleNormalizedEvent(event, { skipPullback: false, correlationId });
     this.metrics?.recordWebhookReceived(event.provider, result.outcome);
     if (result.outcome === 'fulfillment_failed') {
-      this.metrics?.recordFulfillmentFailed('coin_pack');
+      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'coin_pack');
     } else if (result.outcome === 'requires_review') {
       this.metrics?.recordRequiresReview('settlement_anomaly');
     }
@@ -153,7 +164,7 @@ export class PaymentSettlementService {
     const result = await this.settleNormalizedEvent(event, { skipPullback: false, correlationId });
     this.metrics?.recordWebhookReceived(event.provider, result.outcome);
     if (result.outcome === 'fulfillment_failed') {
-      this.metrics?.recordFulfillmentFailed('coin_pack');
+      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'coin_pack');
     } else if (result.outcome === 'requires_review') {
       this.metrics?.recordRequiresReview('settlement_anomaly');
     }
@@ -521,6 +532,7 @@ export class PaymentSettlementService {
           outcome: 'fulfillment_failed',
           orderId: paidOrder.orderId,
           attemptId: attempt.attemptId,
+          orderType: paidOrder.orderType,
         };
       }
     });

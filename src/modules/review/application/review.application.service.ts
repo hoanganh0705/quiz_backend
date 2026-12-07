@@ -101,10 +101,15 @@ export class ReviewApplicationService {
                   helpfulCount: lastItem.helpfulCount ?? 0,
                   reviewId: lastItem.reviewId,
                 })
-              : CursorMapper.serializeReview({
-                  createdAt: lastItem.createdAt,
-                  reviewId: lastItem.reviewId,
-                })
+              : sort === 'highest_rating' || sort === 'lowest_rating'
+                ? CursorMapper.serializeRating({
+                    rating: lastItem.rating,
+                    reviewId: lastItem.reviewId,
+                  })
+                : CursorMapper.serializeReview({
+                    createdAt: lastItem.createdAt,
+                    reviewId: lastItem.reviewId,
+                  })
             : null,
       },
     };

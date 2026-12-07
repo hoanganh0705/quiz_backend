@@ -6,17 +6,22 @@
  * recovers automatically from Redis outages without manual intervention.
  */
 
+import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
-import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { AttemptXpOutboxProcessorService } from './attempt-xp-outbox-processor.service';
+
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
+
+import { AttemptXpOutboxProcessorService } from './attempt-xp-outbox-processor.service';
 
 const OUTBOX_LOCK_KEY = 'attempt-xp:outbox:lock';
 const OUTBOX_LOCK_TTL_MS = 60_000;
 
 @Injectable()
-export class AttemptXpOutboxSchedulerService {
+export class AttemptXpOutboxSchedulerService implements OnModuleDestroy {
+  private isShuttingDown = false;
+
   constructor(
     private readonly processor: AttemptXpOutboxProcessorService,
     @Inject(CACHE_PROVIDER) private readonly cache: CacheProvider,
@@ -24,8 +29,16 @@ export class AttemptXpOutboxSchedulerService {
     private readonly logger: PinoLogger,
   ) {}
 
+  onModuleDestroy(): void {
+    this.isShuttingDown = true;
+  }
+
   @Cron('*/15 * * * * *')
   async handleOutboxTick(): Promise<void> {
+    if (this.isShuttingDown) {
+      return;
+    }
+
     const lockToken = await this.cache.acquireAdvisoryLock(OUTBOX_LOCK_KEY, OUTBOX_LOCK_TTL_MS);
     if (lockToken === null) {
       return;
@@ -42,6 +55,7 @@ export class AttemptXpOutboxSchedulerService {
     } catch (error) {
       this.logger.error({
         event: 'attempt_xp_outbox_tick_error',
+        err: error,
         message: error instanceof Error ? error.message : 'Unknown error',
       });
     } finally {

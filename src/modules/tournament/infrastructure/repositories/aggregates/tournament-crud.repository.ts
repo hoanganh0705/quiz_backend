@@ -1,23 +1,27 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, count, desc, eq, ne, or, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { and, asc, count, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+import { categories, tournamentParticipants, tournaments } from '@/core/database/schema';
+
+import { notDeleted } from '@/common/database/soft-delete.helper';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { tournaments, tournamentParticipants, categories } from '@/core/database/schema';
+import type {
+  ActiveTournamentRow,
+  CompletedTournamentRow,
+  RelatedTournamentRow,
+  TournamentCursorPayload,
+  TournamentDetailRow,
+  TournamentListFilters,
+  TournamentRow,
+  UpcomingTournamentRow,
+} from '@/modules/tournament/domain/ports';
 import type {
   TournamentDifficulty,
   TournamentStatus,
 } from '@/modules/tournament/types/tournament.types';
-import type {
-  TournamentRow,
-  TournamentDetailRow,
-  TournamentListFilters,
-  TournamentCursorPayload,
-  UpcomingTournamentRow,
-  ActiveTournamentRow,
-  CompletedTournamentRow,
-  RelatedTournamentRow,
-} from '@/modules/tournament/domain/ports';
 
 /**
  * CRUD aggregate — owns all read/write operations on the `tournaments` table
@@ -123,10 +127,9 @@ export class TournamentCrudRepository {
           sql`${tournaments.endAt} > ${nowIso}`,
           or(eq(tournaments.status, 'ongoing'), sql`${tournaments.startAt} <= ${nowIso}`),
         ) as ReturnType<typeof sql<unknown>>;
-      case 'upcoming':
       case 'registration':
         return and(
-          eq(tournaments.status, status),
+          eq(tournaments.status, 'registration'),
           sql`${tournaments.startAt} > ${nowIso}`,
           sql`${tournaments.endAt} > ${nowIso}`,
         ) as ReturnType<typeof sql<unknown>>;
@@ -200,7 +203,7 @@ export class TournamentCrudRepository {
     const offset = (params.page - 1) * params.limit;
     const conditions = and(
       notDeleted(tournaments.deletedAt),
-      eq(tournaments.status, 'upcoming'),
+      eq(tournaments.status, 'registration'),
       sql`${tournaments.startAt} > ${params.nowIso}`,
     );
 
@@ -434,7 +437,7 @@ export class TournamentCrudRepository {
         maxParticipants: params.maxParticipants,
         categoryId: params.categoryId,
         ownerUserId: params.ownerUserId,
-        status: 'upcoming',
+        status: 'registration',
         createdAt: params.nowIso,
         updatedAt: params.nowIso,
       })
@@ -469,7 +472,11 @@ export class TournamentCrudRepository {
       .update(tournaments)
       .set(set)
       .where(
-        and(eq(tournaments.tournamentId, params.tournamentId), notDeleted(tournaments.deletedAt)),
+        and(
+          eq(tournaments.tournamentId, params.tournamentId),
+          notDeleted(tournaments.deletedAt),
+          inArray(tournaments.status, ['registration', 'ongoing']),
+        ),
       )
       .returning({
         tournamentId: tournaments.tournamentId,
@@ -502,7 +509,11 @@ export class TournamentCrudRepository {
         updatedAt: params.nowIso,
       })
       .where(
-        and(eq(tournaments.tournamentId, params.tournamentId), notDeleted(tournaments.deletedAt)),
+        and(
+          eq(tournaments.tournamentId, params.tournamentId),
+          notDeleted(tournaments.deletedAt),
+          eq(tournaments.status, 'registration'),
+        ),
       )
       .returning({
         tournamentId: tournaments.tournamentId,
@@ -647,23 +658,104 @@ export class TournamentCrudRepository {
         prize: tournaments.prize,
         startAt: tournaments.startAt,
         endAt: tournaments.endAt,
+        startingSoonNotifiedAt: tournaments.startingSoonNotifiedAt,
         maxParticipants: tournaments.maxParticipants,
         categoryId: tournaments.categoryId,
+        ownerUserId: tournaments.ownerUserId,
         createdAt: tournaments.createdAt,
         updatedAt: tournaments.updatedAt,
+        deletedAt: tournaments.deletedAt,
       })
       .from(tournaments)
       .where(
         and(
           notDeleted(tournaments.deletedAt),
-          eq(tournaments.status, 'upcoming' as TournamentStatus),
+          eq(tournaments.status, 'registration' as TournamentStatus),
+          isNull(tournaments.startingSoonNotifiedAt),
           sql`${tournaments.startAt} >= ${params.windowStartIso}`,
           sql`${tournaments.startAt} <= ${params.windowEndIso}`,
         ),
       )
       .orderBy(asc(tournaments.startAt), asc(tournaments.tournamentId));
 
-    return rows as TournamentRow[];
+    return rows;
+  }
+
+  async markStartingSoonNotified(params: {
+    tournamentId: string;
+    nowIso: string;
+    tx?: unknown;
+  }): Promise<TournamentRow | null> {
+    const executor = (params.tx as DrizzleDB | undefined) ?? this.db;
+    const [row] = await executor
+      .update(tournaments)
+      .set({
+        startingSoonNotifiedAt: params.nowIso,
+        updatedAt: params.nowIso,
+      })
+      .where(
+        and(
+          eq(tournaments.tournamentId, params.tournamentId),
+          notDeleted(tournaments.deletedAt),
+          eq(tournaments.status, 'registration' as TournamentStatus),
+          isNull(tournaments.startingSoonNotifiedAt),
+        ),
+      )
+      .returning({
+        tournamentId: tournaments.tournamentId,
+        title: tournaments.title,
+        description: tournaments.description,
+        difficulty: tournaments.difficulty,
+        status: tournaments.status,
+        prize: tournaments.prize,
+        startAt: tournaments.startAt,
+        endAt: tournaments.endAt,
+        startingSoonNotifiedAt: tournaments.startingSoonNotifiedAt,
+        maxParticipants: tournaments.maxParticipants,
+        categoryId: tournaments.categoryId,
+        ownerUserId: tournaments.ownerUserId,
+        createdAt: tournaments.createdAt,
+        updatedAt: tournaments.updatedAt,
+        deletedAt: tournaments.deletedAt,
+      });
+
+    return row ?? null;
+  }
+
+  async listDueTournamentFinalizations(params: {
+    limit: number;
+    nowIso: string;
+  }): Promise<TournamentRow[]> {
+    const rows = await this.db
+      .select({
+        tournamentId: tournaments.tournamentId,
+        title: tournaments.title,
+        description: tournaments.description,
+        difficulty: tournaments.difficulty,
+        status: tournaments.status,
+        prize: tournaments.prize,
+        startAt: tournaments.startAt,
+        endAt: tournaments.endAt,
+        startingSoonNotifiedAt: tournaments.startingSoonNotifiedAt,
+        maxParticipants: tournaments.maxParticipants,
+        categoryId: tournaments.categoryId,
+        ownerUserId: tournaments.ownerUserId,
+        createdAt: tournaments.createdAt,
+        updatedAt: tournaments.updatedAt,
+        deletedAt: tournaments.deletedAt,
+      })
+      .from(tournaments)
+      .where(
+        and(
+          notDeleted(tournaments.deletedAt),
+          eq(tournaments.status, 'ongoing' as TournamentStatus),
+          sql`${tournaments.endAt} <= ${params.nowIso}`,
+        ),
+      )
+      .orderBy(asc(tournaments.endAt), asc(tournaments.tournamentId))
+      .limit(params.limit);
+
+    return rows;
   }
 
   async listTournamentsStartingPlay(params: { nowIso: string }): Promise<TournamentRow[]> {

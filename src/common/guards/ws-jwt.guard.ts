@@ -34,8 +34,14 @@ export class WsJwtGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const client: AuthenticatedSocket = context.switchToWs().getClient();
     if (client.user?.sub && isUserRole(client.user.role)) {
+      if (this.isTokenExpired(client.user)) {
+        client.user = undefined;
+        client.disconnect(true);
+        throw new WsException('WebSocket authentication token has expired');
+      }
       if (this.isSessionRevoked(client.user)) {
         client.user = undefined;
+        client.disconnect(true);
         throw new WsException('Session has been revoked');
       }
       return true;
@@ -72,7 +78,7 @@ export class WsJwtGuard implements CanActivate {
   async resolveConnectionUser(client: Socket): Promise<JwtPayload | null> {
     const authClient = client as AuthenticatedSocket;
     if (authClient.user?.sub) {
-      if (this.isSessionRevoked(authClient.user)) {
+      if (this.isTokenExpired(authClient.user) || this.isSessionRevoked(authClient.user)) {
         authClient.user = undefined;
         return null;
       }
@@ -113,10 +119,17 @@ export class WsJwtGuard implements CanActivate {
     }
   }
 
+  private isTokenExpired(payload: JwtPayload): boolean {
+    return typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now();
+  }
+
   private isSessionRevoked(payload: JwtPayload): boolean {
     return Boolean(
-      payload.sessionId &&
-      this.sessionRevocationRegistry?.isSessionRevoked(payload.sessionId, payload.sub),
+      this.sessionRevocationRegistry?.isSessionRevoked(
+        payload.sessionId ?? '',
+        payload.sub,
+        payload.iat,
+      ),
     );
   }
 

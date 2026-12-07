@@ -1,38 +1,14 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
-import { notDeleted } from '@/common/database/soft-delete.helper';
+
+import { sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
+
 import type { DrizzleDB } from '@/core/database/database.module';
-import { quizAttempts, quizStats, quizTags, quizVersions, quizzes } from '@/core/database/schema';
-import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import type {
   QuizRecommendationRepositoryPort,
   ScoredQuizRow,
 } from '../../domain/analytics/ports/quiz-recommendation.repository-port';
-
-const QUIZ_COLUMNS = quizzes as unknown as {
-  quizId: AnyPgColumn;
-  creatorId: AnyPgColumn;
-  title: AnyPgColumn;
-  description: AnyPgColumn;
-  slug: AnyPgColumn;
-  requirements: AnyPgColumn;
-  imageUrl: AnyPgColumn;
-  categoryId: AnyPgColumn;
-  isFeatured: AnyPgColumn;
-  isHidden: AnyPgColumn;
-  isVerified: AnyPgColumn;
-  publishedVersionId: AnyPgColumn;
-  createdAt: AnyPgColumn;
-  updatedAt: AnyPgColumn;
-  deletedAt: AnyPgColumn;
-};
-
-const QUIZ_VERSION_COLUMNS = quizVersions as unknown as {
-  quizVersionId: AnyPgColumn;
-  quizId: AnyPgColumn;
-  status: AnyPgColumn;
-};
 
 @Injectable()
 export class QuizRecommendationRepository implements QuizRecommendationRepositoryPort {
@@ -47,115 +23,92 @@ export class QuizRecommendationRepository implements QuizRecommendationRepositor
     const WEIGHT_POPULARITY = 10;
     const WEIGHT_TRENDING = 10;
 
-    const candidateQuizzes = await this.db
-      .select({
-        quizId: QUIZ_COLUMNS.quizId,
-        creatorId: QUIZ_COLUMNS.creatorId,
-        title: QUIZ_COLUMNS.title,
-        description: QUIZ_COLUMNS.description,
-        slug: QUIZ_COLUMNS.slug,
-        requirements: QUIZ_COLUMNS.requirements,
-        imageUrl: QUIZ_COLUMNS.imageUrl,
-        categoryId: QUIZ_COLUMNS.categoryId,
-        isFeatured: QUIZ_COLUMNS.isFeatured,
-        isHidden: QUIZ_COLUMNS.isHidden,
-        isVerified: QUIZ_COLUMNS.isVerified,
-        publishedVersionId: QUIZ_COLUMNS.publishedVersionId,
-        createdAt: QUIZ_COLUMNS.createdAt,
-        updatedAt: QUIZ_COLUMNS.updatedAt,
-        publishedVersionQuizVersionId: QUIZ_VERSION_COLUMNS.quizVersionId,
-        publishedVersionVersionNumber: sql`null`,
-        publishedVersionStatus: QUIZ_VERSION_COLUMNS.status,
-        publishedVersionDifficulty: sql`null`,
-        publishedVersionDurationMs: sql`null`,
-        publishedVersionPassingScorePercent: sql`null`,
-        publishedVersionRewardXp: sql`null`,
-        publishedVersionCreatedByUserId: sql`null`,
-        publishedVersionCreatedAt: sql`null`,
-        publishedVersionPublishedAt: sql`null`,
-        publishedVersionArchivedAt: sql`null`,
-        publishedVersionUpdatedAt: sql`null`,
-        categoryMatchCount: sql<number>`COALESCE((
-          select 1
-          from ${quizAttempts} attempt_user
-          inner join ${quizVersions} qv_user on qv_user.quiz_version_id = attempt_user.quiz_version_id
-          where qv_user.quiz_id = ${QUIZ_COLUMNS.quizId}
-            and attempt_user.user_id = ${params.userId}
-            and exists (
-              select 1 from ${quizzes} q_user
-              inner join ${quizzes} q_match on q_match.category_id = q_user.category_id
-              where q_user.quiz_id = qv_user.quiz_id
-                and q_match.quiz_id = ${QUIZ_COLUMNS.quizId}
-            )
-        ), 0)`,
-        tagMatchCount: sql<number>`COALESCE((
-          select count(distinct qt_matching.tag_id)
-          from ${quizTags} qt_matching
-          inner join ${quizTags} qt_user on qt_matching.tag_id = qt_user.tag_id
-          inner join ${quizAttempts} attempt_user on
-            exists (
-              select 1 from ${quizVersions} qv_excl
-              where qv_excl.quiz_id = qt_user.quiz_id
-                and qv_excl.quiz_version_id = attempt_user.quiz_version_id
-            )
-          where qt_matching.quiz_id = ${QUIZ_COLUMNS.quizId}
-            and attempt_user.user_id = ${params.userId}
-        ), 0)`,
-        popularityScore: sql<number>`coalesce(${quizStats.popularityScore}::numeric, 0)`,
-        trendingScore: sql<number>`coalesce(${quizStats.trendingScore}::numeric, 0)`,
-        recommendationScore: sql<number>`(
-          ${WEIGHT_CATEGORY} * COALESCE((
-            select 1
-            from ${quizAttempts} attempt_user
-            inner join ${quizVersions} qv_user on qv_user.quiz_version_id = attempt_user.quiz_version_id
-            where qv_user.quiz_id = ${QUIZ_COLUMNS.quizId}
-              and attempt_user.user_id = ${params.userId}
-              and exists (
-                select 1 from ${quizzes} q_user
-                inner join ${quizzes} q_match on q_match.category_id = q_user.category_id
-                where q_user.quiz_id = qv_user.quiz_id
-                  and q_match.quiz_id = ${QUIZ_COLUMNS.quizId}
-              )
-          ), 0)
-          + ${WEIGHT_TAG} * COALESCE((
-            select count(distinct qt_matching.tag_id)
-            from ${quizTags} qt_matching
-            inner join ${quizTags} qt_user on qt_matching.tag_id = qt_user.tag_id
-            inner join ${quizAttempts} attempt_user on
-              exists (
-                select 1 from ${quizVersions} qv_excl
-                where qv_excl.quiz_id = qt_user.quiz_id
-                  and qv_excl.quiz_version_id = attempt_user.quiz_version_id
-              )
-            where qt_matching.quiz_id = ${QUIZ_COLUMNS.quizId}
-              and attempt_user.user_id = ${params.userId}
-          ), 0)
-          + ${WEIGHT_POPULARITY} * coalesce(${quizStats.popularityScore}::numeric, 0)
-          + ${WEIGHT_TRENDING} * coalesce(${quizStats.trendingScore}::numeric, 0)
-        ) AS recommendation_score`,
-      })
-      .from(quizzes)
-      .innerJoin(
-        quizVersions,
-        eq(QUIZ_COLUMNS.publishedVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
+    const result = await this.db.execute(sql`
+      WITH user_attempted_quizzes AS (
+        SELECT DISTINCT qv.quiz_id
+        FROM quiz_attempts qa
+        INNER JOIN quiz_versions qv ON qv.quiz_version_id = qa.quiz_version_id
+        WHERE qa.user_id = ${params.userId}
+      ),
+      user_completed_quizzes AS (
+        SELECT DISTINCT qv.quiz_id
+        FROM quiz_attempts qa
+        INNER JOIN quiz_versions qv ON qv.quiz_version_id = qa.quiz_version_id
+        WHERE qa.user_id = ${params.userId}
+          AND qa.status = 'completed'
+      ),
+      user_categories AS (
+        SELECT DISTINCT q.category_id
+        FROM user_attempted_quizzes uaq
+        INNER JOIN quizzes q ON q.quiz_id = uaq.quiz_id
+        WHERE q.category_id IS NOT NULL
+      ),
+      user_tags AS (
+        SELECT DISTINCT qt.tag_id
+        FROM user_attempted_quizzes uaq
+        INNER JOIN quiz_tags qt ON qt.quiz_id = uaq.quiz_id
+      ),
+      candidate_tag_matches AS (
+        SELECT qt.quiz_id, COUNT(DISTINCT qt.tag_id)::int AS tag_match_count
+        FROM quiz_tags qt
+        INNER JOIN user_tags ut ON ut.tag_id = qt.tag_id
+        GROUP BY qt.quiz_id
+      ),
+      scored AS (
+        SELECT
+          q.quiz_id AS "quizId",
+          q.creator_id AS "creatorId",
+          q.title,
+          q.description,
+          q.slug,
+          q.requirements,
+          q.image_url AS "imageUrl",
+          q.category_id AS "categoryId",
+          q.is_featured AS "isFeatured",
+          q.is_hidden AS "isHidden",
+          q.is_verified AS "isVerified",
+          q.published_version_id AS "publishedVersionId",
+          q.created_at AS "createdAt",
+          q.updated_at AS "updatedAt",
+          qv.quiz_version_id AS "publishedVersionQuizVersionId",
+          qv.version_number AS "publishedVersionVersionNumber",
+          qv.status AS "publishedVersionStatus",
+          qv.difficulty AS "publishedVersionDifficulty",
+          qv.duration_ms AS "publishedVersionDurationMs",
+          qv.passing_score_percent AS "publishedVersionPassingScorePercent",
+          qv.reward_xp AS "publishedVersionRewardXp",
+          qv.created_by_user_id AS "publishedVersionCreatedByUserId",
+          qv.created_at AS "publishedVersionCreatedAt",
+          qv.published_at AS "publishedVersionPublishedAt",
+          qv.archived_at AS "publishedVersionArchivedAt",
+          qv.updated_at AS "publishedVersionUpdatedAt",
+          CASE WHEN uc.category_id IS NOT NULL THEN 1 ELSE 0 END AS "categoryMatchCount",
+          COALESCE(ctm.tag_match_count, 0) AS "tagMatchCount",
+          COALESCE(qs.popularity_score::numeric, 0)::float8 AS "popularityScore",
+          COALESCE(qs.trending_score::numeric, 0)::float8 AS "trendingScore",
+          (
+            ${WEIGHT_CATEGORY} * (CASE WHEN uc.category_id IS NOT NULL THEN 1 ELSE 0 END)
+            + ${WEIGHT_TAG} * COALESCE(ctm.tag_match_count, 0)
+            + ${WEIGHT_POPULARITY} * COALESCE(qs.popularity_score::numeric, 0)
+            + ${WEIGHT_TRENDING} * COALESCE(qs.trending_score::numeric, 0)
+          )::float8 AS "recommendationScore"
+        FROM quizzes q
+        INNER JOIN quiz_versions qv ON q.published_version_id = qv.quiz_version_id
+        LEFT JOIN quiz_stats qs ON q.quiz_id = qs.quiz_id
+        LEFT JOIN user_categories uc ON q.category_id = uc.category_id
+        LEFT JOIN candidate_tag_matches ctm ON q.quiz_id = ctm.quiz_id
+        WHERE q.deleted_at IS NULL
+          AND q.is_hidden = false
+          AND NOT EXISTS (
+            SELECT 1 FROM user_completed_quizzes ucq WHERE ucq.quiz_id = q.quiz_id
+          )
       )
-      .leftJoin(quizStats, eq(QUIZ_COLUMNS.quizId, quizStats.quizId))
-      .where(
-        and(
-          notDeleted(QUIZ_COLUMNS.deletedAt),
-          eq(QUIZ_COLUMNS.isHidden, false),
-          sql`${QUIZ_COLUMNS.quizId} NOT IN (
-            select distinct qv_rec.quiz_id
-            from ${quizVersions} qv_rec
-            inner join ${quizAttempts} att_rec on att_rec.quiz_version_id = qv_rec.quiz_version_id
-            where att_rec.user_id = ${params.userId}
-              and att_rec.status = 'completed'
-          )`,
-        ),
-      )
-      .orderBy(desc(sql`recommendation_score`))
-      .limit(params.limit);
+      SELECT *
+      FROM scored
+      ORDER BY "recommendationScore" DESC, "createdAt" DESC, "quizId" DESC
+      LIMIT ${params.limit}
+    `);
 
-    return candidateQuizzes as unknown as ScoredQuizRow[];
+    return result.rows;
   }
 }

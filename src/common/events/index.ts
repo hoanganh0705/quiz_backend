@@ -37,14 +37,3 @@ export {
   type SharedTournamentDomainEvent,
   type SharedTournamentEventBusPort,
 } from './tournament-shared-events';
-
-export {
-  SHARED_ACHIEVEMENT_EVENT_BUS,
-  type SharedBadgeEarnedEvent,
-  type SharedBadgeRevokedEvent,
-  type SharedBadgeRestoredEvent,
-  type SharedAchievementAwardedEvent,
-  type SharedStreakMilestoneEvent,
-  type SharedAchievementDomainEvent,
-  type SharedAchievementEventBusPort,
-} from './achievement-shared-events';

@@ -7,11 +7,28 @@ export type SessionRecord = {
   deviceBrowser: string | null;
   deviceOs: string | null;
   deviceType: string;
+  rememberMe: boolean;
   lastUsedAt: string;
   revokedAt: string | null;
   expiresAt: string;
   createdAt?: string;
 };
+
+export type RevokedSessionRef = {
+  sessionId: string;
+  jti: string;
+  refreshTokenHash: string;
+};
+
+export type CreateSessionWithActiveLimitResult = {
+  sessionId: string;
+  evictedSessions: RevokedSessionRef[];
+};
+
+export type RotateSessionResult =
+  | { rotated: true }
+  | { rotated: false; reason: 'revoked_or_expired' }
+  | { rotated: false; reason: 'already_rotated'; currentSession: SessionRecord };
 
 export interface SessionRepositoryPort {
   createSessionWithActiveLimit(
@@ -23,12 +40,13 @@ export interface SessionRepositoryPort {
       deviceBrowser: string | null;
       deviceOs: string | null;
       deviceType: string;
+      rememberMe: boolean;
       expiresAt: string;
     },
     nowIso: string,
     maxActiveSessionsPerUser: number,
     explicitSessionId?: string,
-  ): Promise<string>;
+  ): Promise<CreateSessionWithActiveLimitResult>;
 
   getSessionByJtiAndUserId(
     jti: string,
@@ -47,14 +65,18 @@ export interface SessionRepositoryPort {
   ): Promise<SessionRecord | null>;
 
   /**
-   * Atomically rotates a session's refresh token and refreshes lastUsedAt, within a
-   * pg_advisory_xact_lock scoped to the sessionId. This prevents two concurrent
-   * refresh requests for the same session from racing — without the lock, the second
-   * request overwrites the first's token hash, making the first token invalid.
+   * Atomically verifies session state and rotates a session's refresh token
+   * inside a `pg_advisory_xact_lock` scoped to `sessionId`.
+   *
+   * Checks `revoked_at IS NULL`, `expires_at > nowIso`, and `jti === expectedSessionJti`
+   * under the lock so concurrent refresh requests or concurrent revocations cannot
+   * silently overwrite or resurrect a session.
    */
   rotateSessionWithLock(
     sessionId: string,
     data: {
+      expectedSessionJti: string;
+      nowIso: string;
       jti: string;
       refreshTokenHash: string;
       ipAddress: string | null;
@@ -64,33 +86,30 @@ export interface SessionRepositoryPort {
       expiresAt: string;
       lastUsedAt: string;
     },
-  ): Promise<void>;
+  ): Promise<RotateSessionResult>;
 
-  revokeSessionsByUserId(
-    userId: string,
-    nowIso: string,
-  ): Promise<Array<{ sessionId: string; jti: string; refreshTokenHash: string }>>;
+  revokeSessionsByUserId(userId: string, nowIso: string): Promise<RevokedSessionRef[]>;
 
   revokeOtherSessionsByUserId(
     userId: string,
     sessionId: string,
     nowIso: string,
-  ): Promise<Array<{ sessionId: string; jti: string; refreshTokenHash: string }>>;
+  ): Promise<RevokedSessionRef[]>;
 
   revokeSessionById(
     sessionId: string,
     nowIso: string,
-  ): Promise<{ sessionId: string; jti: string; refreshTokenHash: string; userId: string } | null>;
+  ): Promise<(RevokedSessionRef & { userId: string }) | null>;
 
   revokeSessionByJti(
     jti: string,
     nowIso: string,
-  ): Promise<{ sessionId: string; jti: string; refreshTokenHash: string; userId: string } | null>;
+  ): Promise<(RevokedSessionRef & { userId: string }) | null>;
 
   revokeSessionByRefreshTokenHash(
     refreshTokenHash: string,
     nowIso: string,
-  ): Promise<{ sessionId: string; jti: string; refreshTokenHash: string; userId: string } | null>;
+  ): Promise<(RevokedSessionRef & { userId: string }) | null>;
 
   countActiveSessionsByUserId(userId: string, nowIso: string): Promise<number>;
 }

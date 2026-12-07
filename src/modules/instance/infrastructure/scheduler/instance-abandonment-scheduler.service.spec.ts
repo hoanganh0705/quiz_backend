@@ -164,7 +164,9 @@ describe('InstanceAbandonmentSchedulerService — 5-minute TTL and abandonment e
 
   it('disconnects ghost players when instanceAppService reports 0 active sockets', async () => {
     const repo = {
-      findAbandonedInstances: jest.fn().mockResolvedValue([{ instanceId: 'inst-ghost', version: 1 }]),
+      findAbandonedInstances: jest
+        .fn()
+        .mockResolvedValue([{ instanceId: 'inst-ghost', version: 1 }]),
       disconnectPlayersByInstance: jest.fn().mockResolvedValue(undefined),
     } as unknown as QuizInstanceRepositoryPort;
     const instanceService = {
@@ -201,7 +203,7 @@ describe('InstanceAbandonmentSchedulerService — 5-minute TTL and abandonment e
     });
   });
 
-  it('runs handleAbandonedInstances on onModuleInit', async () => {
+  it('skips handleAbandonedInstances after onModuleDestroy shutdown signal', async () => {
     const repo = {
       findAbandonedInstances: jest.fn().mockResolvedValue([]),
     } as unknown as QuizInstanceRepositoryPort;
@@ -221,8 +223,9 @@ describe('InstanceAbandonmentSchedulerService — 5-minute TTL and abandonment e
       logger as any,
     );
 
-    await svc.onModuleInit();
+    svc.onModuleDestroy();
+    await svc.handleAbandonedInstances();
 
-    expect(repo.findAbandonedInstances).toHaveBeenCalled();
+    expect(repo.findAbandonedInstances).not.toHaveBeenCalled();
   });
 });

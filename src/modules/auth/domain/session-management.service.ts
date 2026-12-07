@@ -47,19 +47,13 @@ export class SessionManagementService {
     await this.sessionService.revokeSessionById(targetSessionId);
 
     this.logger.info({
-      event: 'auth_security_session_revoked',
+      event: 'auth_session_revoked',
       eventType: 'session_revoked',
       userId,
       sessionId: targetSessionId,
+      isCurrentSession: targetSessionId === currentSessionId,
       timestamp: new Date().toISOString(),
       revokedByIp: ipAddress,
-    });
-
-    this.logger.info({
-      event: 'auth_session_revoked',
-      userId,
-      sessionId: targetSessionId,
-      isCurrentSession: targetSessionId === currentSessionId,
     });
   }
 
@@ -74,7 +68,7 @@ export class SessionManagementService {
     );
 
     this.logger.info({
-      event: 'auth_security_all_other_sessions_revoked',
+      event: 'auth_other_sessions_revoked',
       eventType: 'all_other_sessions_revoked',
       userId,
       currentSessionId,
@@ -83,17 +77,6 @@ export class SessionManagementService {
       ipAddress,
     });
 
-    this.logger.info({
-      event: 'auth_other_sessions_revoked',
-      userId,
-      currentSessionId,
-      revokedSessionCount: revokedCount,
-    });
-
     return revokedCount;
-  }
-
-  async getActiveSessionCount(userId: string): Promise<number> {
-    return this.sessionService.countActiveSessionsByUserId(userId);
   }
 }

@@ -1,11 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { CategoryDomainService } from '../domain/category.service';
-import { CategoryResponseMapper, RankedCategoryResponseMapper } from '../mappers';
+import {
+  CategoryResponseMapper,
+  FollowedCategoryResponseMapper,
+  RankedCategoryResponseMapper,
+} from '../mappers';
 import { CategoryCursorMapper } from '../mappers/category-cursor.mapper';
 import { FollowedCategoryCursorMapper } from '../mappers/followed-category-cursor.mapper';
-import { CategoryAnalyticsResponseMapper } from '@/modules/quiz/mappers';
-import { QuizApplicationService } from '@/modules/quiz/application/quiz.application.service';
+import { QUIZ_LISTING_PORT } from '@/modules/quiz/application/ports/quiz-listing.port';
 import { QUIZ_ANALYTICS_PORT } from '@/modules/quiz/domain/analytics';
+import { CategoryAnalyticsResponseMapper } from '../mappers/category-analytics-response.mapper';
+import type { QuizListingPort } from '@/modules/quiz/application/ports/quiz-listing.port';
 import type { QuizAnalyticsPort } from '@/modules/quiz/domain/analytics';
 import type { PaginatedResult } from '@/common/responses/paginated-result';
 import type { CursorPagination } from '@/common/responses/pagination';
@@ -22,11 +27,10 @@ import type {
 } from '../domain/types/category-commands';
 import type { ListCategoryQuizzesQueryDto } from '../dto/request/list-category-quizzes-query.dto';
 import type { QuizListItemDto } from '@/modules/quiz/dto/response/quiz-list-item.dto';
-import type { FollowedCategoryRow } from '../domain/ports';
 import { CategoryAnalyticsNotFoundError } from '../domain/errors/category-domain.errors';
 
 const cursorResultFromQuizDto = (
-  payload: Awaited<ReturnType<QuizApplicationService['listQuizzes']>>,
+  payload: Awaited<ReturnType<QuizListingPort['listQuizzes']>>,
 ): PaginatedResult<QuizListItemDto> => {
   const pagination: CursorPagination = {
     kind: 'cursor',
@@ -41,20 +45,21 @@ const cursorResultFromQuizDto = (
 export class CategoryQueryService {
   constructor(
     private readonly categoryDomainService: CategoryDomainService,
-    private readonly quizApplicationService: QuizApplicationService,
+    @Inject(QUIZ_LISTING_PORT)
+    private readonly quizApplicationService: QuizListingPort,
     @Inject(QUIZ_ANALYTICS_PORT)
     private readonly quizAnalyticsService: QuizAnalyticsPort,
   ) {}
 
   async listCategories(query: ListCategoriesQuery): Promise<PaginatedResult<CategoryResponseDto>> {
-    const { items, limit, hasNextPage, nextCursor } =
+    const { items, limit, hasNextPage, nextCursor, sort } =
       await this.categoryDomainService.listCategories(query);
 
     const pagination: CursorPagination = {
       kind: 'cursor',
       limit,
       hasNextPage,
-      nextCursor: nextCursor ? CategoryCursorMapper.serialize(nextCursor) : null,
+      nextCursor: nextCursor ? CategoryCursorMapper.serialize(nextCursor, sort) : null,
     };
     return paginated<CategoryResponseDto>(
       items.map((item) => CategoryResponseMapper.toResponse(item)),
@@ -107,7 +112,10 @@ export class CategoryQueryService {
       hasNextPage,
       nextCursor: nextCursor ? FollowedCategoryCursorMapper.serialize(nextCursor) : null,
     };
-    return paginated<FollowedCategoryItemDto>(items.map(toFollowedCategoryItem), pagination);
+    return paginated<FollowedCategoryItemDto>(
+      items.map((item) => FollowedCategoryResponseMapper.toItem(item)),
+      pagination,
+    );
   }
 
   async getPopularCategories(query: CategoryRankingQuery): Promise<RankedCategoryResponseDto[]> {
@@ -131,12 +139,3 @@ export class CategoryQueryService {
     return CategoryAnalyticsResponseMapper.toResponse(analytics);
   }
 }
-
-const toFollowedCategoryItem = (item: FollowedCategoryRow): FollowedCategoryItemDto => ({
-  categoryId: item.categoryId,
-  name: item.name,
-  slug: item.slug,
-  imageUrl: item.imageUrl,
-  description: item.description,
-  followedAt: item.followedAt,
-});

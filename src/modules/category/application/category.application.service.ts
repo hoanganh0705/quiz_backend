@@ -41,13 +41,11 @@ export class CategoryApplicationService {
     return CategoryResponseMapper.toResponse(row);
   }
 
-  async followCategory(userId: string, categoryId: string): Promise<MessageResponseDto> {
+  async followCategory(userId: string, categoryId: string): Promise<void> {
     await this.categoryDomainService.followCategory(userId, categoryId);
-    return { message: 'Category followed successfully' };
   }
 
-  async unfollowCategory(userId: string, categoryId: string): Promise<MessageResponseDto> {
+  async unfollowCategory(userId: string, categoryId: string): Promise<void> {
     await this.categoryDomainService.unfollowCategory(userId, categoryId);
-    return { message: 'Category unfollowed successfully' };
   }
 }

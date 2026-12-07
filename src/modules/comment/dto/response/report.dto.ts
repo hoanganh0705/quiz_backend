@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger';
 
-const REPORT_STATUS_VALUES = ['open', 'reviewed', 'dismissed', 'actioned'] as const;
+import { REPORT_STATUS, type ReportStatus } from '../../domain/types';
 
 /**
  * Wire-shape projection of a comment report. Returned by
@@ -38,10 +38,10 @@ export class ReportDto {
 
   @ApiProperty({
     description: 'Report lifecycle status',
-    enum: REPORT_STATUS_VALUES,
+    enum: REPORT_STATUS,
     example: 'open',
   })
-  status!: (typeof REPORT_STATUS_VALUES)[number];
+  status!: ReportStatus;
 
   @ApiProperty({
     description: 'Moderator who reviewed the report, if any',

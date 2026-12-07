@@ -12,48 +12,7 @@ export class BlockRepository implements BlockRepositoryPort {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
   async blockUser(blockerId: string, blockedId: string, reason?: string): Promise<BlockedUser> {
-    const result = await this.db.execute(sql<{
-      blockId: string;
-      blockerId: string;
-      blockedId: string;
-      reason: string | null;
-      createdAt: string;
-      deletedAt: string | null;
-    }>`
-      INSERT INTO blocked_users (blocker_id, blocked_id, reason, created_at)
-      VALUES (
-        ${blockerId}::uuid,
-        ${blockedId}::uuid,
-        ${reason ?? null},
-        NOW()
-      )
-      ON CONFLICT (blocker_id, blocked_id) WHERE deleted_at IS NULL
-      DO UPDATE SET reason = COALESCE(EXCLUDED.reason, blocked_users.reason)
-      RETURNING
-        block_id      AS "blockId",
-        blocker_id    AS "blockerId",
-        blocked_id    AS "blockedId",
-        reason,
-        created_at    AS "createdAt",
-        deleted_at    AS "deletedAt"
-    `);
-
-    const row = result.rows[0] as
-      | {
-          blockId: string;
-          blockerId: string;
-          blockedId: string;
-          reason: string | null;
-          createdAt: string;
-          deletedAt: string | null;
-        }
-      | undefined;
-
-    if (!row) {
-      throw new Error('blockUser: UPSERT returned no row');
-    }
-
-    return row;
+    return this.blockUserInTx(this.db, blockerId, blockedId, reason);
   }
 
   async blockUserInTx(
@@ -169,5 +128,16 @@ export class BlockRepository implements BlockRepositoryPort {
       .orderBy(desc(blockedUsers.createdAt));
 
     return rows;
+  }
+
+  async getBlockedPeerIds(userId: string): Promise<string[]> {
+    const result = await this.db.execute<{ peer_id: string }>(sql`
+      SELECT DISTINCT
+        CASE WHEN blocker_id = ${userId}::uuid THEN blocked_id ELSE blocker_id END AS peer_id
+      FROM blocked_users
+      WHERE deleted_at IS NULL
+        AND (blocker_id = ${userId}::uuid OR blocked_id = ${userId}::uuid)
+    `);
+    return result.rows.map((r) => r.peer_id);
   }
 }

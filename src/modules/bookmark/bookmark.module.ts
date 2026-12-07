@@ -53,11 +53,6 @@ import { BookmarkAnalyticsEventHandler } from './domain/events/bookmark-analytic
     BookmarkPresenter,
   ],
   controllers: [BookmarkController],
-  exports: [
-    BookmarkApplicationService,
-    BOOKMARK_REPOSITORY_PORT,
-    BOOKMARK_COLLECTION_REPOSITORY_PORT,
-    BOOKMARK_DOMAIN_EVENT_BUS,
-  ],
+  exports: [BOOKMARK_DOMAIN_EVENT_BUS],
 })
 export class BookmarkModule {}

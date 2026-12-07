@@ -1,4 +1,5 @@
 import type { AuthIdentity } from '../../types/auth-context.types';
+import type { RevokedSessionRef } from './session-repository.port';
 
 export interface UserRepositoryPort {
   /**
@@ -43,19 +44,12 @@ export interface UserRepositoryPort {
     passwordHash: string;
   } | null>;
 
-  createUser(
-    email: string,
-    username: string,
-    passwordHash: string,
-  ): Promise<{
-    userId: string;
-    username: string;
-    email: string;
-    role: AuthIdentity['role'];
-    createdAt: string;
-    isVerified: boolean;
-  }>;
-
+  /**
+   * Atomically creates a user and records their initial password hash in
+   * `password_history`. Returns `null` when a unique constraint violation
+   * (duplicate email or username) occurs so registration can respond with
+   * a generic anti-enumeration acknowledgement.
+   */
   createUserWithPasswordHistory(params: {
     email: string;
     username: string;
@@ -68,7 +62,7 @@ export interface UserRepositoryPort {
     role: AuthIdentity['role'];
     createdAt: string;
     isVerified: boolean;
-  }>;
+  } | null>;
 
   setEmailVerificationToken(userId: string, tokenHash: string, expiresAtIso: string): Promise<void>;
 
@@ -96,83 +90,55 @@ export interface UserRepositoryPort {
 
   /**
    * Returns the most recent `count` password hashes for the given user,
-   * ordered newest-first. Used by ChangePasswordService to enforce the
-   * password reuse policy before accepting a new password.
+   * ordered newest-first. Used by ChangePasswordService and PasswordResetService
+   * to enforce the password reuse policy before accepting a new password.
    */
   getRecentPasswordHashes(userId: string, count: number): Promise<string[]>;
 
   createPasswordResetToken(userId: string, tokenHash: string, expiresAt: string): Promise<void>;
 
-  /**
-   * Lightweight pre-check used by `PasswordResetService.resetPassword` BEFORE
-   * invoking `consumePasswordResetTokenAndResetPassword`.
-   *
-   * The pre-check is an idempotency guard: if the token has already been
-   * consumed, we can fail fast without spending a bcrypt round on the new
-   * password. The repository then re-validates the token inside the
-   * transaction, so this call is purely an optimisation — both queries
-   * always run for the non-replay path. Keep the WHERE clause in sync with
-   * `consumePasswordResetTokenAndResetPassword`'s lock-time re-check.
-   */
   findActivePasswordResetTokenByHash(
     tokenHash: string,
     nowIso: string,
   ): Promise<{ userId: string; passwordResetTokenId: string } | null>;
 
-  revokeAllActivePasswordResetTokensForUser(userId: string, nowIso: string): Promise<void>;
-
   /**
-   * Atomically consumes a password-reset token, updates the user's password hash,
-   * and revokes all active sessions. If the token is invalid, expired, or already
-   * consumed, throws InvalidTokenError. All three operations succeed or rollback
-   * together — no partial state is possible.
+   * Atomically consumes a password-reset token, archives the new password hash
+   * into `password_history`, updates the user's password hash, revokes all active
+   * sessions, and schedules the outbox event.
    *
-   * An outbox event for `password_reset_completed` is persisted in the same
-   * transaction so it cannot be lost if the process crashes after commit.
-   *
-   * @throws {InvalidTokenError} token not found, expired, already used, or user deleted
+   * Returns `revokedSessions` so the domain layer can immediately broadcast
+   * invalidations over `SessionInvalidationBus` after commit.
    */
   consumePasswordResetTokenAndResetPassword(params: {
     tokenHash: string;
     passwordHash: string;
     nowIso: string;
+    maxHistorySize?: number;
     eventPayload?: Record<string, unknown>;
-  }): Promise<{ userId: string }>;
+  }): Promise<{ userId: string; revokedSessions: RevokedSessionRef[] }>;
 
   /**
-   * Atomically soft-deletes a user and revokes all their active sessions.
-   * Both operations succeed or rollback together.
+   * Atomically soft-deletes a user, revokes all their active sessions, and
+   * schedules the `account_deleted` outbox event.
    *
-   * An outbox event for `account_deleted` is persisted in the same transaction
-   * so it cannot be lost if the process crashes after commit.
-   *
-   * @throws {DeletionFailedError} user not found or already deleted
+   * Returns `revokedSessions` so the domain layer can immediately broadcast
+   * invalidations over `SessionInvalidationBus` after commit.
    */
   deleteAccountAndRevokeSessions(params: {
     userId: string;
     nowIso: string;
     eventPayload?: Record<string, unknown>;
-  }): Promise<void>;
+  }): Promise<{ revokedSessions: RevokedSessionRef[] }>;
 
   /**
-   * Atomically updates a user's password hash, archives the previous hash to
-   * password history (pruning old entries), and revokes all sessions except
-   * the current one. All four operations succeed or rollback together.
+   * Atomically updates a user's password hash, archives the new hash to
+   * password history (pruning oldest entries beyond `maxHistorySize`),
+   * revokes all sessions except `currentSessionId`, and schedules the
+   * `password_changed` outbox event.
    *
-   * The repository holds a pg_advisory_xact_lock(hashtext(userId)) for the
-   * duration of the transaction, serializing this flow against any concurrent
-   * change-password, reset-password, or account-deletion for the same user.
-   *
-   * An outbox event for `password_changed` is persisted in the same transaction
-   * so it cannot be lost if the process crashes after commit.
-   *
-   * @param previousPasswordHash - the user's current password hash to archive
-   *   before updating. Pass null to skip history archival (e.g., accounts
-   *   created before history was enabled).
-   * @param maxHistorySize - how many historical hashes to retain per user;
-   *   the adapter prunes oldest entries when the cap is exceeded.
-   *
-   * @throws {UserNotFoundError} user not found or already deleted
+   * Returns `revokedSessions` so the domain layer can immediately broadcast
+   * invalidations over `SessionInvalidationBus` after commit.
    */
   changePasswordAndRevokeOtherSessions(params: {
     userId: string;
@@ -182,6 +148,7 @@ export interface UserRepositoryPort {
     previousPasswordHash: string | null;
     maxHistorySize: number;
     eventPayload?: Record<string, unknown>;
-  }): Promise<void>;
+  }): Promise<{ revokedSessions: RevokedSessionRef[] }>;
 }
+
 export const AUTH_USER_REPOSITORY_PORT = Symbol('AUTH_USER_REPOSITORY_PORT');

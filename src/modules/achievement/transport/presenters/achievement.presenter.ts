@@ -1,18 +1,18 @@
 import { Injectable } from '@nestjs/common';
+
 import { ApiResponse } from '@/common/responses/api-response';
+
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
-import { OffsetPagination } from '@/common/responses/pagination';
-import type { BadgeDetailsResponseDto } from '../../dto/response/badge-details-response.dto';
-import type { BadgeProgressResponseDto } from '../../dto/response/badge-progress-response.dto';
-import type { AchievementHistoryItemResponseDto } from '../../dto/response/achievement-history-item-response.dto';
-import type { UserBadgeAnalyticsResponseDto } from '../../dto/response/user-badge-analytics-response.dto';
-import type { BadgeCatalogItemResponseDto } from '../../dto/response/badge-catalog-item-response.dto';
-import type { MyBadgeItemDto } from '../../dto/response/my-badges-response.dto';
-import type { PublicAchievementProfileResponseDto } from '../../dto/response/public-achievement-profile-response.dto';
+import type { OffsetPagination } from '@/common/responses/pagination';
 import type {
   AdminAchievementHistoryItemDto,
   ReevaluateUserResponseDto,
 } from '../../dto/response/achievement-admin-response.dto';
+import type { AchievementHistoryItemResponseDto } from '../../dto/response/achievement-history-item-response.dto';
+import type { BadgeCatalogItemResponseDto } from '../../dto/response/badge-catalog-item-response.dto';
+import type { BadgeDetailsResponseDto } from '../../dto/response/badge-details-response.dto';
+import type { MyBadgeItemDto } from '../../dto/response/my-badges-response.dto';
+import type { PublicAchievementProfileResponseDto } from '../../dto/response/public-achievement-profile-response.dto';
 
 export interface PaginatedAchievementItems<T> {
   items: T[];
@@ -45,8 +45,6 @@ export class AchievementPresenter {
   readonly getBadgeDetails = AchievementPresenter.ok<BadgeDetailsResponseDto>;
   readonly getPublicAchievementProfile =
     AchievementPresenter.ok<PublicAchievementProfileResponseDto>;
-  readonly getMyBadgeProgress = AchievementPresenter.ok<BadgeProgressResponseDto>;
-  readonly getMyBadgeAnalytics = AchievementPresenter.ok<UserBadgeAnalyticsResponseDto>;
   readonly reevaluateUser = AchievementPresenter.ok<ReevaluateUserResponseDto>;
 
   readonly getBadgeCatalog = (payload: PaginatedAchievementItems<BadgeCatalogItemResponseDto>) =>
@@ -57,7 +55,7 @@ export class AchievementPresenter {
 
   readonly getMyAchievementHistory = (
     payload: PaginatedAchievementItems<AchievementHistoryItemResponseDto>,
-  ) => AchievementPresenter.offsetPaginate(payload, 50);
+  ) => AchievementPresenter.offsetPaginate(payload, 20);
 
   readonly getUserHistory = (payload: PaginatedAchievementItems<AdminAchievementHistoryItemDto>) =>
     AchievementPresenter.offsetPaginate(payload, 50);

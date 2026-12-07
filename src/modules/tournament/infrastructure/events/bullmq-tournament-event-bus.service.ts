@@ -58,8 +58,12 @@ export class BullmqTournamentEventBusService
     }
   }
 
-  async dispatchToSubscribers(event: TournamentDomainEvent): Promise<void> {
-    for (const handler of this.subscribeInProcHandlers) {
+  async dispatchToSubscribers(
+    event: TournamentDomainEvent,
+    options?: { rethrowOnFailure?: boolean },
+  ): Promise<void> {
+    let firstError: unknown;
+    for (const handler of [...this.subscribeInProcHandlers]) {
       try {
         await handler(event);
       } catch (error) {
@@ -68,7 +72,17 @@ export class BullmqTournamentEventBusService
           eventType: event.eventType,
           error: error instanceof Error ? error.message : 'Unknown error',
         });
+        if (options?.rethrowOnFailure && firstError === undefined) {
+          firstError = error;
+        }
       }
+    }
+    if (firstError !== undefined) {
+      throw firstError instanceof Error
+        ? firstError
+        : new Error(
+            typeof firstError === 'string' ? firstError : 'Tournament event handler failed',
+          );
     }
   }
 }

@@ -77,6 +77,14 @@ export class OAuthIdentityResolver {
     return claims;
   }
 
+  async enforceIpRateLimit(context: SessionRequestContext): Promise<void> {
+    return this.securityService.enforceLoginIpRateLimit(context);
+  }
+
+  async enforceUserRateLimit(userId: string): Promise<void> {
+    return this.securityService.enforceLoginUserRateLimit(userId);
+  }
+
   async enforceRateLimit(context: SessionRequestContext, userId?: string): Promise<void> {
     return this.securityService.enforceLoginRateLimit(context, userId);
   }

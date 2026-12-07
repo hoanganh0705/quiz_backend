@@ -1,6 +1,7 @@
-import type { Request, Response } from 'express';
-import { UserController } from './user.controller';
 import { UserProfilePrivateError } from '@/modules/user/domain/errors';
+
+import { UserController } from './user.controller';
+
 import type { UserLookupResponseDto } from '../../dto/response/user-lookup.dto';
 
 describe('UserController.getUserByUsername — privacy + throttle', () => {
@@ -37,7 +38,7 @@ describe('UserController.getUserByUsername — privacy + throttle', () => {
   it('returns a presenter envelope for an existing user', async () => {
     const { controller, userApplicationService, presenter } = buildController();
     const row: UserLookupResponseDto = {
-      id: '0190f8e8-c1d3-7d8e-b123-456789abcdef',
+      userId: '0190f8e8-c1d3-7d8e-b123-456789abcdef',
       username: 'alice',
       displayName: 'Alice',
       avatarUrl: null,

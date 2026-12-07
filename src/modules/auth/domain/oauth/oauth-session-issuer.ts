@@ -1,45 +1,49 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
+
+import { SessionConfig } from '../../config/session.config';
+import { toAuthIdentity } from '../../types/auth-context.types';
+import { TOKEN_PROVIDER, type TokenProvider } from '../ports/token.provider';
+import { SessionService } from '../session.service';
+
+import type { UserRole } from '@/common/types/user-role.type';
 import type { SessionRequestContext } from '../../types/auth-context.types';
 import type { LoginResult } from '../../types/auth-result.types';
-import { toAuthIdentity } from '../../types/auth-context.types';
-import { SessionService } from '../session.service';
-import { SecurityService } from '../security.service';
-import { TOKEN_PROVIDER, type TokenProvider } from '../ports/token.provider';
 import type { OAuthProvider } from './oauth.types';
-import { ID_GENERATOR, type IdGeneratorPort } from '@/common/utils/id-generator';
 
 /**
  * OAuthSessionIssuer
  *
  * Responsible ONLY for:
- * - Rate-limit enforcement for the session phase
  * - Token issuance
  * - Session creation
  *
- * Does NOT handle events — caller (OAuthLoginService) publishes events after this returns.
+ * Rate-limit enforcement is owned by OAuthLoginService / OAuthIdentityResolver
+ * so counters are never incremented multiple times per request.
  */
 @Injectable()
 export class OAuthSessionIssuer {
   constructor(
     private readonly sessionService: SessionService,
-    private readonly securityService: SecurityService,
+    private readonly sessionConfig: SessionConfig,
     @Inject(TOKEN_PROVIDER) private readonly tokenService: TokenProvider,
     @Inject(ID_GENERATOR) private readonly idGenerator: IdGeneratorPort,
     @InjectPinoLogger(OAuthSessionIssuer.name) private readonly logger: PinoLogger,
   ) {}
 
   async issue(
-    user: { userId: string; username: string; email: string; role: 'admin' | 'moderator' | 'user' },
+    user: { userId: string; username: string; email: string; role: UserRole },
     context: SessionRequestContext,
     provider: OAuthProvider,
   ): Promise<LoginResult> {
-    await this.securityService.enforceLoginRateLimit(context, user.userId);
-
     const identity = toAuthIdentity(user);
 
     const sessionId = this.idGenerator.generate();
-    const tokens = await this.tokenService.issueTokens(identity, sessionId);
+    const refreshTtlSeconds = this.sessionConfig.getRefreshTtlSeconds(false);
+    const tokens = await this.tokenService.issueTokens(identity, sessionId, refreshTtlSeconds);
 
     await this.sessionService.createSession(
       identity.userId,
@@ -47,6 +51,7 @@ export class OAuthSessionIssuer {
       tokens.refreshTokenJti,
       context,
       sessionId,
+      false,
     );
 
     this.logger.info({

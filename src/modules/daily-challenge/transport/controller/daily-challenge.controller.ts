@@ -9,13 +9,10 @@ import { DailyChallengePresenter } from '../presenters/daily-challenge.presenter
 import {
   DailyChallengeAnswerQueryDto,
   DailyChallengeHistoryQueryDto,
-  DailyChallengeLeaderboardQueryDto,
 } from '../../dto/request/daily-challenge-queries.dto';
 import {
   ApiDailyChallengeAnswer,
-  ApiDailyChallengeCategoryBreakdown,
   ApiDailyChallengeHistory,
-  ApiDailyChallengeLeaderboard,
   ApiDailyChallengeToday,
 } from '../swagger/daily-challenge-swagger-decorators';
 

@@ -1,5 +1,6 @@
-import type { CacheProvider } from '@/common/ports/cache.provider';
 import { CategoryRankingCache } from './category-ranking-cache.service';
+
+import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { RankedCategoryRow } from '../../domain/ports';
 
 class InMemoryCache {
@@ -24,6 +25,13 @@ class InMemoryCache {
   async set(key: string, value: string, ttlMs: number): Promise<void> {
     this.store.set(key, value);
     this.ttlByKey.set(key, this.now + ttlMs);
+  }
+
+  async incrementCounterWithInitialTtlSeconds(key: string, ttlSeconds: number): Promise<number> {
+    const current = Number((await this.get(key)) ?? '0') || 0;
+    const next = current + 1;
+    await this.set(key, String(next), ttlSeconds * 1000);
+    return next;
   }
 
   async getOrSetWithStampedeProtection<T>(
@@ -94,24 +102,40 @@ describe('CategoryRankingCache', () => {
   });
 
   describe('getOrSetPopular', () => {
-    it('caches and returns popular categories', async () => {
+    it('caches and returns popular categories keyed by limit', async () => {
       cache.setNow(0);
 
       const fetcher = jest.fn().mockResolvedValue(popularData);
-      const result = await service.getOrSetPopular(fetcher);
+      const result = await service.getOrSetPopular(10, fetcher);
 
       expect(result).toStrictEqual(popularData);
       expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(cache.store.has('category:ranking:popular:10:v0')).toBe(true);
     });
 
-    it('returns cached result on subsequent calls', async () => {
+    it('separates cached entries for different limits', async () => {
+      cache.setNow(0);
+
+      const fetcher10 = jest.fn().mockResolvedValue(popularData);
+      const fetcher20 = jest.fn().mockResolvedValue([...popularData, ...trendingData]);
+
+      const r10 = await service.getOrSetPopular(10, fetcher10);
+      const r20 = await service.getOrSetPopular(20, fetcher20);
+
+      expect(fetcher10).toHaveBeenCalledTimes(1);
+      expect(fetcher20).toHaveBeenCalledTimes(1);
+      expect(r10).toHaveLength(1);
+      expect(r20).toHaveLength(2);
+    });
+
+    it('returns cached result on subsequent calls with the same limit', async () => {
       cache.setNow(0);
 
       const fetcher = jest.fn().mockResolvedValue(popularData);
-      await service.getOrSetPopular(fetcher);
+      await service.getOrSetPopular(10, fetcher);
 
       const secondFetcher = jest.fn();
-      const cached = await service.getOrSetPopular(secondFetcher);
+      const cached = await service.getOrSetPopular(10, secondFetcher);
 
       expect(secondFetcher).not.toHaveBeenCalled();
       expect(cached).toStrictEqual(popularData);
@@ -120,7 +144,7 @@ describe('CategoryRankingCache', () => {
     it('expires after TTL', async () => {
       cache.setNow(0);
 
-      await service.getOrSetPopular(async () => popularData);
+      await service.getOrSetPopular(10, async () => popularData);
       cache.setNow(11 * 60 * 1000);
 
       const fetcher = jest.fn().mockResolvedValue([
@@ -137,7 +161,7 @@ describe('CategoryRankingCache', () => {
           totalAttempts: '0',
         },
       ] satisfies RankedCategoryRow[]);
-      const result = await service.getOrSetPopular(fetcher);
+      const result = await service.getOrSetPopular(10, fetcher);
 
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(result).not.toBe(popularData);
@@ -149,102 +173,45 @@ describe('CategoryRankingCache', () => {
       cache.setNow(0);
 
       const fetcher = jest.fn().mockResolvedValue(trendingData);
-      const result = await service.getOrSetTrending(fetcher);
+      const result = await service.getOrSetTrending(10, fetcher);
 
       expect(result).toStrictEqual(trendingData);
       expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(cache.store.has('category:ranking:trending:10:v0')).toBe(true);
     });
 
     it('returns cached result on subsequent calls', async () => {
       cache.setNow(0);
 
       const fetcher = jest.fn().mockResolvedValue(trendingData);
-      await service.getOrSetTrending(fetcher);
+      await service.getOrSetTrending(10, fetcher);
 
       const secondFetcher = jest.fn();
-      const cached = await service.getOrSetTrending(secondFetcher);
+      const cached = await service.getOrSetTrending(10, secondFetcher);
 
       expect(secondFetcher).not.toHaveBeenCalled();
       expect(cached).toStrictEqual(trendingData);
     });
   });
 
-  describe('invalidatePopular', () => {
-    it('clears popular cache', async () => {
-      cache.setNow(0);
-      await service.getOrSetPopular(async () => popularData);
-
-      await service.invalidatePopular();
-
-      const fetcher = jest.fn().mockResolvedValue([
-        {
-          categoryId: 'c9',
-          name: 'Fresh',
-          slug: 'fresh',
-          description: null,
-          imageUrl: null,
-          createdAt: '2024-01-01T00:00:00.000Z',
-          updatedAt: '2024-01-01T00:00:00.000Z',
-          rank: 1,
-          totalScore: '0',
-          totalAttempts: '0',
-        },
-      ] satisfies RankedCategoryRow[]);
-      const result = await service.getOrSetPopular(fetcher);
-
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(result).not.toBe(popularData);
-    });
-  });
-
-  describe('invalidateTrending', () => {
-    it('clears trending cache', async () => {
-      cache.setNow(0);
-      await service.getOrSetTrending(async () => trendingData);
-
-      await service.invalidateTrending();
-
-      const fetcher = jest.fn().mockResolvedValue([
-        {
-          categoryId: 'c9',
-          name: 'Fresh',
-          slug: 'fresh',
-          description: null,
-          imageUrl: null,
-          createdAt: '2024-01-01T00:00:00.000Z',
-          updatedAt: '2024-01-01T00:00:00.000Z',
-          rank: 1,
-          totalScore: '0',
-          totalAttempts: '0',
-        },
-      ] satisfies RankedCategoryRow[]);
-      const result = await service.getOrSetTrending(fetcher);
-
-      expect(fetcher).toHaveBeenCalledTimes(1);
-      expect(result).not.toBe(trendingData);
-    });
-  });
-
   describe('invalidateAll', () => {
-    it('clears both popular and trending caches', async () => {
+    it('bumps version so both popular and trending caches refetch across all limits', async () => {
       cache.setNow(0);
-      await service.getOrSetPopular(async () => popularData);
-      await service.getOrSetTrending(async () => trendingData);
+      await service.getOrSetPopular(10, async () => popularData);
+      await service.getOrSetTrending(20, async () => trendingData);
 
       await service.invalidateAll();
 
-      const popularFetcher = jest
-        .fn()
-        .mockResolvedValue([{ categoryId: 'c9', name: 'New Popular' }]);
-      const trendingFetcher = jest
-        .fn()
-        .mockResolvedValue([{ categoryId: 'c9', name: 'New Trending' }]);
+      const popularFetcher = jest.fn().mockResolvedValue(popularData);
+      const trendingFetcher = jest.fn().mockResolvedValue(trendingData);
 
-      await service.getOrSetPopular(popularFetcher);
-      await service.getOrSetTrending(trendingFetcher);
+      await service.getOrSetPopular(10, popularFetcher);
+      await service.getOrSetTrending(20, trendingFetcher);
 
       expect(popularFetcher).toHaveBeenCalledTimes(1);
       expect(trendingFetcher).toHaveBeenCalledTimes(1);
+      expect(cache.store.has('category:ranking:popular:10:v1')).toBe(true);
+      expect(cache.store.has('category:ranking:trending:20:v1')).toBe(true);
     });
   });
 });

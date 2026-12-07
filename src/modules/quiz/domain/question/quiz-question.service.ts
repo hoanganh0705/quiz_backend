@@ -1,23 +1,34 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
+
 import { normalizeNullableText } from '@/common/utils/text.util';
+
 import { QUIZ_QUESTION_CORRECT_OPTION_MESSAGE } from '../../quiz.constants';
 import {
-  QUIZ_QUESTION_REPOSITORY_PORT,
-  QUIZ_VERSION_REPOSITORY_PORT,
-  type QuizQuestionRepositoryPort,
-  type QuizQuestionJoinRow,
-  type QuizVersionRepositoryPort,
+  QuizAnswerOptionPositionConflictError,
+  QuizConflictError,
+  QuizMultipleCorrectOptionsError,
+  QuizNotFoundError,
+  QuizQuestionPositionConflictError,
+  QuizValidationError,
+  QuizVersionImmutableError,
+} from '../errors';
+import { QuizVersionPolicy } from '../policies/quiz-version.policy';
+import { QuizPolicy } from '../policies/quiz.policy';
+import { QUIZ_QUESTION_REPOSITORY_PORT, QUIZ_VERSION_REPOSITORY_PORT } from '../ports';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type {
+  QuizQuestionJoinRow,
+  QuizQuestionRepositoryPort,
+  QuizVersionRepositoryPort,
 } from '../ports';
 import type {
   CreateQuizQuestionCommand,
   CreateQuizQuestionsCommand,
   UpdateQuizQuestionCommand,
 } from '../types/quiz-question.commands';
-import { QuizValidationError, QuizNotFoundError, QuizConflictError } from '../errors';
-import { QuizPolicy } from '../policies/quiz.policy';
-import { QuizVersionPolicy } from '../policies/quiz-version.policy';
 
 @Injectable()
 export class QuizQuestionService {
@@ -198,7 +209,7 @@ export class QuizQuestionService {
         if (rows.length === 0) {
           throw new QuizNotFoundError('Quiz question not found after insert');
         }
-        createdQuestions.push(rows[0]);
+        createdQuestions.push(...rows);
         rowResults.push({
           index: i,
           status: 201,
@@ -211,13 +222,23 @@ export class QuizQuestionService {
         const message = err instanceof Error ? err.message : 'Unknown error';
         let status = 422;
         if (err instanceof QuizValidationError) {
-          code = 'QUIZ_VALIDATION_FAILED';
+          code = err.code;
           status = 422;
-        } else if (err instanceof QuizConflictError) {
-          code = 'QUIZ_QUESTION_POSITION_CONFLICT';
+        } else if (err instanceof QuizMultipleCorrectOptionsError) {
+          code = err.code;
+          status = 400;
+        } else if (err instanceof QuizVersionImmutableError) {
+          code = err.code;
+          status = 400;
+        } else if (
+          err instanceof QuizQuestionPositionConflictError ||
+          err instanceof QuizAnswerOptionPositionConflictError ||
+          err instanceof QuizConflictError
+        ) {
+          code = err.code;
           status = 409;
         } else if (err instanceof QuizNotFoundError) {
-          code = 'QUIZ_NOT_FOUND';
+          code = err.code;
           status = 404;
         }
         this.logger.warn({
@@ -238,11 +259,13 @@ export class QuizQuestionService {
       }
     }
 
+    const succeededCount = rowResults.filter((r) => r.status === 201).length;
+
     this.logger.info({
       event: 'quiz_questions_batch_created',
       total: command.questions.length,
-      succeeded: createdQuestions.length,
-      failed: command.questions.length - createdQuestions.length,
+      succeeded: succeededCount,
+      failed: command.questions.length - succeededCount,
       quizVersionId,
       userId: user.sub,
     });

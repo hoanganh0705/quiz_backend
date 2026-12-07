@@ -7,6 +7,7 @@ import {
   TransactionalContext,
   TRANSACTIONAL_CONTEXT,
 } from '@/common/interceptors/transactional-context';
+import { DEFAULT_RANK_IMPROVEMENT_THRESHOLD } from '../../domain/notification-preference-category';
 import { NotificationPreferencesRepositoryPort } from '../../domain/ports';
 import type { NotificationPreferencesRow } from '../../domain/types';
 
@@ -68,7 +69,8 @@ export class NotificationPreferencesRepository implements NotificationPreference
       commentEnabled: prefs.commentEnabled ?? true,
       summaryEnabled: prefs.summaryEnabled ?? true,
       marketingEnabled: prefs.marketingEnabled ?? false,
-      rankImprovementThreshold: prefs.rankImprovementThreshold ?? 5,
+      rankImprovementThreshold:
+        prefs.rankImprovementThreshold ?? DEFAULT_RANK_IMPROVEMENT_THRESHOLD,
       quietHoursStart: prefs.quietHoursStart ?? null,
       quietHoursEnd: prefs.quietHoursEnd ?? null,
     };
@@ -88,8 +90,14 @@ export class NotificationPreferencesRepository implements NotificationPreference
       marketingEnabled: prefs.marketingEnabled ?? sql`${notificationPreferences.marketingEnabled}`,
       rankImprovementThreshold:
         prefs.rankImprovementThreshold ?? sql`${notificationPreferences.rankImprovementThreshold}`,
-      quietHoursStart: prefs.quietHoursStart ?? sql`${notificationPreferences.quietHoursStart}`,
-      quietHoursEnd: prefs.quietHoursEnd ?? sql`${notificationPreferences.quietHoursEnd}`,
+      quietHoursStart:
+        prefs.quietHoursStart !== undefined
+          ? prefs.quietHoursStart
+          : sql`${notificationPreferences.quietHoursStart}`,
+      quietHoursEnd:
+        prefs.quietHoursEnd !== undefined
+          ? prefs.quietHoursEnd
+          : sql`${notificationPreferences.quietHoursEnd}`,
       updatedAt: nowIso,
     };
 

@@ -34,45 +34,27 @@ import {
   CreateTournamentDto,
   ListTournamentsQueryDto,
   GetTournamentParticipantsQueryDto,
-  GetTournamentWinnersQueryDto,
-  GetRelatedTournamentsQueryDto,
   UpdateTournamentDto,
   GetTournamentLeaderboardQueryDto,
   CreateTournamentRoundDto,
-  GetUpcomingTournamentsQueryDto,
-  GetActiveTournamentsQueryDto,
-  GetCompletedTournamentsQueryDto,
 } from '../../dto/request';
 import {
   TournamentResponseDto,
   TournamentDetailResponseDto,
   TournamentLeaderboardEntryDto,
-  TournamentWinnerDto,
   TournamentParticipantListItemDto,
-  RelatedTournamentItemDto,
   TournamentStatsResponseDto,
-  MyTournamentStandingResponseDto,
   RegisterTournamentResponseDto,
   StartTournamentAttemptResponseDto,
-  UnregisterTournamentResponseDto,
   WithdrawTournamentResponseDto,
-  CancelTournamentResponseDto,
   SoftDeleteTournamentResponseDto,
   TournamentRoundResponseDto,
-  UpcomingTournamentItemDto,
-  ActiveTournamentItemDto,
-  CompletedTournamentItemDto,
 } from '../../dto/response';
 import { TournamentPresenter } from '../presenters/tournament.presenter';
 import { TOURNAMENT_THROTTLE } from './throttle.constants';
 import { AUTH_SECURITY_NAME } from '@/core/swagger/swagger.config';
 import { ProblemDetailDto, ErrorResponseExamples } from '@/common/swagger/swagger-schemas';
-import {
-  ApiOkResource,
-  ApiCreatedResource,
-  ApiOkResourceList,
-  ApiOkResourceArray,
-} from '@/common/swagger/api-ok';
+import { ApiOkResource, ApiCreatedResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 import {
   ApiTournamentIdParam,
   ApiTournamentRoundIdParam,
@@ -80,28 +62,19 @@ import {
 import {
   TOURNAMENT_DETAIL_EXAMPLE,
   TOURNAMENT_LIST_EXAMPLE,
-  UPCOMING_TOURNAMENTS_EXAMPLE,
-  ACTIVE_TOURNAMENTS_EXAMPLE,
-  COMPLETED_TOURNAMENTS_EXAMPLE,
-  RELATED_TOURNAMENTS_EXAMPLE,
   TOURNAMENT_LEADERBOARD_EXAMPLE,
-  TOURNAMENT_WINNERS_EXAMPLE,
   TOURNAMENT_STATS_EXAMPLE,
-  MY_STANDING_EXAMPLE,
   PARTICIPANTS_EXAMPLE,
   REGISTER_SUCCESS_EXAMPLE,
   START_ATTEMPT_SUCCESS_EXAMPLE,
-  UNREGISTER_SUCCESS_EXAMPLE,
   WITHDRAW_SUCCESS_EXAMPLE,
   CREATE_TOURNAMENT_EXAMPLE,
   UPDATE_TOURNAMENT_SUCCESS_EXAMPLE,
-  CANCEL_TOURNAMENT_SUCCESS_EXAMPLE,
   SOFT_DELETE_TOURNAMENT_SUCCESS_EXAMPLE,
   CREATE_ROUND_SUCCESS_EXAMPLE,
 } from '../swagger/examples';
 import {
   tournamentEmptyUpdateExample,
-  tournamentTerminalStateExample,
   tournamentCapacityReductionExample,
 } from '../swagger/examples/errors.examples';
 
@@ -185,8 +158,8 @@ export class TournamentController {
   @ApiOperation({
     summary: 'Create tournament round',
     description:
-      'Creates a new round for the given tournament. Requires the `TOURNAMENT_CREATE` permission. ' +
-      'Rounds can only be added to tournaments that are in `upcoming` or `registration` status. ' +
+      'Creates a new round for the given tournament. Requires the `TOURNAMENT_CREATE` permission and tournament ownership (or admin role). ' +
+      'Rounds can only be added to tournaments that are in `registration` status. ' +
       'If provided, `startAt` must be >= the tournament startAt, and `endAt` must be <= the tournament endAt.',
   })
   @tournamentUnauthorizedResponse()
@@ -207,9 +180,10 @@ export class TournamentController {
   createTournamentRound(
     @Param('id', new ParseUUIDPipe({ version: '7' })) tournamentId: string,
     @Body() payload: CreateTournamentRoundDto,
+    @CurrentUser() user: JwtPayload,
   ) {
     return this.tournamentApplicationService
-      .createTournamentRound(tournamentId, payload)
+      .createTournamentRound(tournamentId, payload, user)
       .then((result) => this.presenter.createTournamentRound(result));
   }
 
@@ -344,14 +318,10 @@ export class TournamentController {
   })
   @tournamentNotFoundResponse()
   @tournamentForbiddenResponse('Caller is not the tournament owner and lacks `TOURNAMENT_EDIT_ANY`')
-  @tournamentConflictResponse(
-    'Attempted mutation violates a lifecycle rule (capacity reduction in registration; updating a tournament ' +
-      "in the 'finished' or 'cancelled' status; updating anything other than `prize` while in 'ongoing').",
-  )
   @ApiConflictResponse({
     description:
-      'Capacity reduction rejected — `maxParticipants` cannot be lowered once the tournament has entered ' +
-      'the registration phase, because the change would silently evict already-registered users.',
+      'Attempted mutation violates a lifecycle rule (capacity reduction in registration; updating a tournament ' +
+      "in the 'finished' or 'cancelled' status; updating anything other than `prize` while in 'ongoing').",
     type: ProblemDetailDto,
     example: tournamentCapacityReductionExample,
   })
@@ -375,7 +345,7 @@ export class TournamentController {
       'Soft-deletes a tournament by setting `deleted_at = now()`. The row remains ' +
       'in the database for audit, but every read endpoint filters `deleted_at IS NULL` so the row is ' +
       'invisible to clients. The two precondition checks: (1) the caller must own the tournament or hold ' +
-      '`TOURNAMENT_EDIT_ANY`; (2) the tournament must be in `upcoming` or `registration`.',
+      '`TOURNAMENT_EDIT_ANY`; (2) the tournament must be in `registration`.',
   })
   @tournamentUnauthorizedResponse()
   @ApiTournamentIdParam()
@@ -526,6 +496,7 @@ export class TournamentController {
   //   - TournamentParticipantStateError (409)        — user already withdrawn
   // 400 can also be a path-validation failure (ParseUUIDPipe) — RFC 7807 ProblemDetail.
   @Post(':id/withdraw')
+  @HttpCode(HttpStatus.OK)
   @Permissions(Permission.TOURNAMENT_REGISTER)
   @Throttle({ default: TOURNAMENT_THROTTLE.withdrawFromTournament })
   @ApiOperation({

@@ -1,24 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { sql } from 'drizzle-orm';
+
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { outboxEvents } from '@/core/database/schema';
-import {
-  type DailyChallengeXpOutboxPayload as ValidatedDailyChallengeXpOutboxPayload,
-  parseDailyChallengeXpOutboxPayload,
-} from '@/common/outbox/payload-schema';
 
-export type DailyChallengeXpOutboxPayload = ValidatedDailyChallengeXpOutboxPayload;
+import { parseDailyChallengeXpOutboxPayload } from '@/common/outbox/payload-schema';
 
-export const DAILY_CHALLENGE_OUTBOX_PORT = Symbol('DAILY_CHALLENGE_OUTBOX_PORT');
+import { DAILY_CHALLENGE_OUTBOX_PORT } from '../../domain/ports/daily-challenge-outbox.port';
 
-export interface DailyChallengeOutboxPort {
-  scheduleXpOutbox(
-    payload: DailyChallengeXpOutboxPayload,
-    tx: unknown,
-    nowIso: string,
-  ): Promise<void>;
-}
+import type { DrizzleDB } from '@/core/database/database.module';
+import type {
+  DailyChallengeOutboxPort,
+  DailyChallengeXpOutboxPayload,
+} from '../../domain/ports/daily-challenge-outbox.port';
+
+export { DAILY_CHALLENGE_OUTBOX_PORT };
+export type { DailyChallengeOutboxPort, DailyChallengeXpOutboxPayload };
 
 @Injectable()
 export class DailyChallengeOutboxAdapter implements DailyChallengeOutboxPort {

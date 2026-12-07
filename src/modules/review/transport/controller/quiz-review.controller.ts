@@ -16,8 +16,6 @@ import { Throttle } from '@nestjs/throttler';
 import { Public } from '@/common/decorators/public.decorator';
 import { CurrentUser, OptionalCurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiAuth } from '@/common/swagger/swagger-decorators';
-import { Permissions } from '@/common/authorization/decorators/permissions.decorator';
-import { Permission } from '@/common/authorization/permissions';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { ReviewApplicationService } from '../../application/review.application.service';
 import { CreateReviewDto, UpdateReviewDto, ListReviewsQueryDto } from '../../dto/request';
@@ -25,10 +23,8 @@ import { ReviewPresenter } from '../presenters/review.presenter';
 import { CursorMapper } from '../../mappers/review-cursor.mapper';
 import {
   ApiCreateReviewResponses,
-  ApiCreatorQuizReviewAnalyticsResponses,
   ApiDeleteReviewResponses,
   ApiListReviewsResponses,
-  ApiQuizReviewStatsResponses,
   ApiUpdateReviewResponses,
 } from '../swagger/review-swagger-decorators';
 import { REVIEW_THROTTLE } from './throttle.constants';
@@ -73,7 +69,9 @@ export class QuizReviewController {
     const cursor = query.cursor
       ? query.sort === 'helpful'
         ? CursorMapper.parseHelpful(query.cursor)
-        : CursorMapper.parseReview(query.cursor)
+        : query.sort === 'highest_rating' || query.sort === 'lowest_rating'
+          ? CursorMapper.parseRating(query.cursor)
+          : CursorMapper.parseReview(query.cursor)
       : null;
     const result = viewer?.sub
       ? await this.reviewApplicationService.listReviews(

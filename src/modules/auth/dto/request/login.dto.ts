@@ -1,33 +1,33 @@
-import { IsBoolean, IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+import { IsBoolean, IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+
+import { EMAIL_MAX_LENGTH, NEW_PASSWORD_MAX } from './new-password.dto';
 
 export class LoginDto {
   @ApiProperty({
     description: 'Registered email address',
     example: 'alice@example.com',
     format: 'email',
+    maxLength: EMAIL_MAX_LENGTH,
   })
   @IsEmail()
+  @MaxLength(EMAIL_MAX_LENGTH)
   email!: string;
 
-  // Login intentionally allows a 6-character minimum, while register/reset/
-  // change require the new shared `NEW_PASSWORD_MIN = 8` policy. The lower
-  // bound here is the "minimum we'll accept a bcrypt compare for" — bcrypt
-  // itself silently truncates input above 72 bytes, so users with passwords
-  // from the pre-NEW_PASSWORD_MIN era (or third-party imports) can still
-  // log in as long as their stored hash is the one we compare against. The
-  // class-validator floor of 6 prevents the body parser from accepting
-  // empty / trivial strings; we deliberately do NOT enforce 8+ on login.
+  // Login intentionally allows a 6-character minimum for legacy accounts while
+  // matching NEW_PASSWORD_MAX (128) so users with valid 101–128 char passwords
+  // registered under RegisterDto/ResetPasswordDto/ChangePasswordDto can sign in.
   @ApiProperty({
     description: 'Account password',
     minLength: 6,
-    maxLength: 100,
+    maxLength: NEW_PASSWORD_MAX,
     example: 'Str0ng!Pass',
     writeOnly: true,
   })
   @IsString()
   @MinLength(6)
-  @MaxLength(100)
+  @MaxLength(NEW_PASSWORD_MAX)
   password!: string;
 
   @ApiPropertyOptional({

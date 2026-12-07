@@ -1,8 +1,11 @@
-import { Transform } from 'class-transformer';
-import { IsOptional, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+
+import { Transform } from 'class-transformer';
+import { IsString, Matches, MaxLength, MinLength, ValidateIf } from 'class-validator';
+
 import { DEFAULT_SLUG_PATTERN } from '@/common/utils/slug.util';
 import { trimString, trimStringToLowerCase } from '@/common/utils/text.util';
+
 import { TAG_SLUG_INVALID_MESSAGE } from '../../tag.constants';
 
 export class CreateTagDto {
@@ -16,12 +19,11 @@ export class CreateTagDto {
   @ApiPropertyOptional({
     description: 'URL-friendly slug (auto-generated from name if omitted)',
     type: String,
-    nullable: true,
     maxLength: 120,
     pattern: DEFAULT_SLUG_PATTERN.source,
     example: 'javascript',
   })
-  @IsOptional()
+  @ValidateIf((_, value: unknown) => value !== undefined)
   @Transform(({ value }: { value: unknown }) => trimStringToLowerCase(value))
   @IsString()
   @MaxLength(120)

@@ -300,7 +300,7 @@ export const CREATE_TOURNAMENT_EXAMPLE = {
     title: 'Weekly Trivia Challenge',
     description: 'Test your knowledge across various topics every week.',
     difficulty: 'medium',
-    status: 'upcoming',
+    status: 'registration',
     prize: '500 XP and exclusive badge',
     startAt: '2026-07-20T10:00:00.000Z',
     endAt: '2026-07-20T12:00:00.000Z',

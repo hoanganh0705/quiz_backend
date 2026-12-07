@@ -28,7 +28,6 @@ export class CategoryPresenter {
   readonly listCategories = (payload: PaginatedResult<CategoryResponseDto>) =>
     ApiResponse.page(payload.items, payload.pagination);
 
-  readonly getCategoryById = CategoryPresenter.ok<CategoryResponseDto>;
   readonly getCategoryBySlug = CategoryPresenter.ok<CategoryResponseDto>;
   readonly getRelatedCategories = (payload: CategoryResponseDto[]) => ApiResponse.ok(payload);
   readonly getCategoryQuizzesBySlug = (payload: PaginatedResult<QuizListItemDto>) =>
@@ -45,6 +44,4 @@ export class CategoryPresenter {
   readonly updateCategory = CategoryPresenter.ok<CategoryResponseDto>;
   readonly restoreCategory = CategoryPresenter.ok<CategoryResponseDto>;
   readonly deleteCategory = CategoryPresenter.ok<MessageResponseDto>;
-  readonly followCategory = CategoryPresenter.ok<MessageResponseDto>;
-  readonly unfollowCategory = CategoryPresenter.ok<MessageResponseDto>;
 }

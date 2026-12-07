@@ -1,12 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { BadgeType } from '../types/achievement.types';
-import type { RankAchievementParams } from '../types/achievement.types';
-import { ACHIEVEMENT_REPOSITORY_PORT } from '../../infrastructure/repositories/achievement.repository';
-import type { AchievementRepositoryPort } from '../../infrastructure/repositories/achievement.repository';
-import { RuleEngineService } from './rule-engine.service';
-import { AchievementDomainEventBus } from '../events/achievement-domain.event-bus';
+
 import { BADGE_THRESHOLDS } from '../constants/achievement.constants';
+import { BadgeSlug } from '../types/achievement.types';
+import { ACHIEVEMENT_REPOSITORY_PORT } from '../../infrastructure/repositories/achievement.repository';
+
+import { RuleEngineService } from './rule-engine.service';
+
+import type { AchievementRepositoryPort } from '../../infrastructure/repositories/achievement.repository';
+import type { RankAchievementParams } from '../types/achievement.types';
 
 @Injectable()
 export class RankAchievementService {
@@ -14,7 +17,6 @@ export class RankAchievementService {
     @Inject(ACHIEVEMENT_REPOSITORY_PORT)
     private readonly achievementRepository: AchievementRepositoryPort,
     private readonly ruleEngineService: RuleEngineService,
-    private readonly achievementDomainEventBus: AchievementDomainEventBus,
     @InjectPinoLogger(RankAchievementService.name)
     private readonly logger: PinoLogger,
   ) {}
@@ -51,26 +53,20 @@ export class RankAchievementService {
     const eligible: string[] = [];
 
     if (params.currentRank === BADGE_THRESHOLDS.RANK.RANK_1) {
-      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeType.RANK_1))) {
-        eligible.push(BadgeType.RANK_1);
+      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeSlug.RANK_1))) {
+        eligible.push(BadgeSlug.RANK_1);
       }
     }
 
     if (params.currentRank <= BADGE_THRESHOLDS.RANK.TOP_10) {
-      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeType.TOP_10))) {
-        eligible.push(BadgeType.TOP_10);
+      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeSlug.TOP_10))) {
+        eligible.push(BadgeSlug.TOP_10);
       }
     }
 
     if (params.currentRank <= BADGE_THRESHOLDS.RANK.TOP_100) {
-      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeType.TOP_100))) {
-        eligible.push(BadgeType.TOP_100);
-      }
-    }
-
-    if (params.currentRank <= BADGE_THRESHOLDS.RANK.TOP_1000) {
-      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeType.TOP_1000))) {
-        eligible.push(BadgeType.TOP_1000);
+      if (!(await this.ruleEngineService.hasBadge(params.userId, BadgeSlug.TOP_100))) {
+        eligible.push(BadgeSlug.TOP_100);
       }
     }
 
@@ -88,21 +84,9 @@ export class RankAchievementService {
     await this.achievementRepository.awardBadge({
       userId,
       badgeId: badge.badgeId,
+      badgeVersion: badge.version,
       earnedAt: new Date(),
       metadata,
-    });
-
-    this.achievementDomainEventBus.emitAchievementAwarded({
-      userId,
-      badgeId: badge.badgeId,
-      badge,
-      metadata,
-    });
-
-    this.achievementDomainEventBus.emitBadgeEarned({
-      userId,
-      badgeSlug: badge.slug,
-      badgeName: badge.name,
     });
 
     this.logger.info({

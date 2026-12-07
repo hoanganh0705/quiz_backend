@@ -1,22 +1,26 @@
+import { UseFilters, UseGuards } from '@nestjs/common';
 import {
-  WebSocketGateway,
-  WebSocketServer,
-  OnGatewayInit,
+  ConnectedSocket,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
   SubscribeMessage,
-  ConnectedSocket,
+  WebSocketGateway,
+  WebSocketServer,
 } from '@nestjs/websockets';
-import { Server, Socket } from 'socket.io';
-import { UseFilters, UseGuards } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { WsJwtGuard, type AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
-import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
-import { WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
+import { Server, Socket } from 'socket.io';
+
 import { WsCurrentUser } from '@/common/decorators/ws-current-user.decorator';
-import type { JwtPayload } from '@/common/guards/jwt.guard';
-import { WsExceptionFilter } from '@/modules/instance/transport/filters/ws-exception.filter';
+import { WsThrottlePublic } from '@/common/decorators/ws-throttle.decorator';
+import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
+import { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
+import { WsThrottlerGuard } from '@/common/guards/ws-throttler.guard';
 import { resolveWsCorsOrigins } from '@/common/utils/ws-cors.util';
+
+import type { JwtPayload } from '@/common/guards/jwt.guard';
+import type { AuthenticatedSocket } from '@/common/guards/ws-jwt.guard';
 import type { CoinDomainEvent } from '../../domain/events/coin-domain.events';
 
 const NAMESPACE = '/coins';
@@ -171,54 +175,36 @@ export class CoinGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         return WIRE_EVENT_BALANCE_CHANGED;
       case 'coin.transaction_recorded':
         return WIRE_EVENT_TRANSACTION_RECORDED;
-      case 'coin.refunded':
-        return 'coin:refunded';
     }
   }
 
   private serializeEvent(event: CoinDomainEvent): Record<string, unknown> {
     if (event.eventType === 'coin.balance_changed') {
-      const balanceChanged = event;
+      const iso = this.toIso(event.timestamp);
       return {
-        eventType: balanceChanged.eventType,
-        userId: balanceChanged.userId,
-        delta: balanceChanged.delta,
-        newBalance: balanceChanged.newBalance,
-        reason: balanceChanged.reason,
-        referenceType: balanceChanged.referenceType,
-        referenceId: balanceChanged.referenceId,
-        timestamp: this.toIso(balanceChanged.timestamp),
+        eventType: event.eventType,
+        userId: event.userId,
+        delta: event.delta,
+        newBalance: event.newBalance,
+        reason: event.reason,
+        referenceType: event.referenceType,
+        referenceId: event.referenceId,
+        timestamp: iso,
       };
     }
 
-    if (event.eventType === 'coin.refunded') {
-      const refunded = event;
-      return {
-        eventType: refunded.eventType,
-        refundId: refunded.refundId,
-        userId: refunded.userId,
-        originalTransactionId: refunded.originalTransactionId,
-        originalReason: refunded.originalReason,
-        refundAmount: refunded.refundAmount,
-        balanceAfter: refunded.balanceAfter,
-        refundReason: refunded.refundReason,
-        referenceType: refunded.referenceType,
-        referenceId: refunded.referenceId,
-        timestamp: this.toIso(refunded.timestamp),
-      };
-    }
-
-    const transactionRecorded = event;
+    const iso = this.toIso(event.timestamp);
     return {
-      eventType: transactionRecorded.eventType,
-      transactionId: transactionRecorded.transactionId,
-      userId: transactionRecorded.userId,
-      reason: transactionRecorded.reason,
-      amount: transactionRecorded.amount,
-      balanceAfter: transactionRecorded.balanceAfter,
-      referenceType: transactionRecorded.referenceType,
-      referenceId: transactionRecorded.referenceId,
-      timestamp: this.toIso(transactionRecorded.timestamp),
+      eventType: event.eventType,
+      transactionId: event.transactionId,
+      userId: event.userId,
+      reason: event.reason,
+      amount: event.amount,
+      balanceAfter: event.balanceAfter,
+      referenceType: event.referenceType,
+      referenceId: event.referenceId,
+      createdAt: iso,
+      timestamp: iso,
     };
   }
 

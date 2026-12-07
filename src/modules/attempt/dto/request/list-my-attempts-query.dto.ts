@@ -1,6 +1,6 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
 import { ATTEMPT_STATUSES, type AttemptStatus } from '../../types/attempt.types';
 import {
   ATTEMPT_LIST_SORT_FIELDS,
@@ -42,7 +42,7 @@ export class ListMyAttemptsQueryDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsIn(ATTEMPT_STATUSES)
   status?: AttemptStatus;
 
   @ApiPropertyOptional({
@@ -85,7 +85,7 @@ export class ListMyAttemptsQueryDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsISO8601()
   fromDate?: string;
 
   @ApiPropertyOptional({
@@ -95,7 +95,7 @@ export class ListMyAttemptsQueryDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsISO8601()
   toDate?: string;
 
   @ApiPropertyOptional({
@@ -107,6 +107,6 @@ export class ListMyAttemptsQueryDto {
     nullable: true,
   })
   @IsOptional()
-  @IsString()
+  @IsIn(ATTEMPT_LIST_SORT_FIELDS)
   sortBy?: AttemptListSortField;
 }

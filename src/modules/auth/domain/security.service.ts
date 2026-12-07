@@ -1,19 +1,29 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
+import { AUTH_RATE_LIMIT_BUCKETS } from '@/core/config/auth-throttle.config';
+import { MetricsRegistry } from '@/core/observability/metrics.registry';
+
+import { CircuitOpenError } from '@/common/resilience/circuit-breaker';
+
 import { SessionConfig } from '../config/session.config';
 import { TokenConfig } from '../config/token.config';
-import type { SessionRequestContext, RefreshTokenPayload } from '../types/auth-context.types';
+
+import { RateLimitExceededError, TokenReuseDetectedError } from './errors';
 import { CACHE_PROVIDER, type CacheProvider } from './ports/cache.provider';
 import { SessionService } from './session.service';
-import { type SessionRecord } from './ports/session-repository.port';
-import { RateLimitExceededError, TokenReuseDetectedError } from './errors';
-import { CircuitOpenError } from '@/common/resilience/circuit-breaker';
-import { MetricsRegistry } from '@/core/observability/metrics.registry';
+
+import type { RefreshTokenPayload, SessionRequestContext } from '../types/auth-context.types';
+import type { SessionRecord } from './ports/session-repository.port';
 
 type RateLimitBucket = 'login_ip' | 'login_user' | 'refresh_ip' | 'refresh_user';
 
 const FAIL_OPEN_BUCKETS: ReadonlySet<RateLimitBucket> = new Set(['login_ip', 'refresh_ip']);
 const FAIL_CLOSED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set(['login_user', 'refresh_user']);
+
+const isComparableDeviceType = (value: string | null | undefined): boolean =>
+  typeof value === 'string' && value.length > 0 && value !== 'unknown';
 
 @Injectable()
 export class SecurityService {
@@ -31,18 +41,7 @@ export class SecurityService {
   ) {}
 
   private getRateLimitConfig(bucket: RateLimitBucket): { limit: number; windowMs: number } {
-    switch (bucket) {
-      case 'login_ip':
-        return { limit: 10, windowMs: 60_000 };
-      case 'login_user':
-        return { limit: 8, windowMs: 60_000 };
-      case 'refresh_ip':
-        return { limit: 30, windowMs: 60_000 };
-      case 'refresh_user':
-        return { limit: 20, windowMs: 60_000 };
-      default:
-        return { limit: 10, windowMs: 60_000 };
-    }
+    return AUTH_RATE_LIMIT_BUCKETS[bucket];
   }
 
   // Global ThrottlerGuard provides coarse, application-wide IP throttling; this Redis layer enforces auth-specific limits.
@@ -89,17 +88,23 @@ export class SecurityService {
     }
   }
 
-  async enforceLoginRateLimit(context: SessionRequestContext, userId?: string): Promise<void> {
-    // First gate by IP, then (when known) by user identity to resist distributed attempts.
+  async enforceLoginIpRateLimit(context: SessionRequestContext): Promise<void> {
     await this.enforceRateLimit('login_ip', context.ipAddress ?? 'unknown');
+  }
+
+  async enforceLoginUserRateLimit(userId: string): Promise<void> {
+    await this.enforceRateLimit('login_user', userId);
+  }
+
+  async enforceLoginRateLimit(context: SessionRequestContext, userId?: string): Promise<void> {
+    await this.enforceLoginIpRateLimit(context);
 
     if (userId) {
-      await this.enforceRateLimit('login_user', userId);
+      await this.enforceLoginUserRateLimit(userId);
     }
   }
 
   async enforceRefreshRateLimit(context: SessionRequestContext, userId: string): Promise<void> {
-    // Refresh flow is user-authenticated, so always enforce both IP and user buckets.
     await this.enforceRateLimit('refresh_ip', context.ipAddress ?? 'unknown');
     await this.enforceRateLimit('refresh_user', userId);
   }
@@ -120,7 +125,6 @@ export class SecurityService {
         message: error instanceof Error ? error.message : 'Unknown redis error',
       });
 
-      // Fail closed (no enqueue) so we don't spam the email provider during Redis incidents.
       return false;
     }
   }
@@ -147,10 +151,8 @@ export class SecurityService {
       typeof session.deviceBrowser === 'string' && session.deviceBrowser.length > 0;
     const hasContextBrowser =
       typeof context.deviceBrowser === 'string' && context.deviceBrowser.length > 0;
-    const hasSessionDeviceType =
-      typeof session.deviceType === 'string' && session.deviceType.length > 0;
-    const hasContextDeviceType =
-      typeof context.deviceType === 'string' && context.deviceType.length > 0;
+    const hasSessionDeviceType = isComparableDeviceType(session.deviceType);
+    const hasContextDeviceType = isComparableDeviceType(context.deviceType);
 
     const canCompareBrowser = hasSessionBrowser && hasContextBrowser;
     const canCompareDeviceType = hasSessionDeviceType && hasContextDeviceType;
@@ -187,8 +189,8 @@ export class SecurityService {
     const hasRequestIp = !!context.ipAddress;
     const hasSessionDeviceBrowser = !!session.deviceBrowser;
     const hasRequestDeviceBrowser = !!context.deviceBrowser;
-    const hasSessionDeviceType = !!session.deviceType;
-    const hasRequestDeviceType = !!context.deviceType;
+    const hasSessionDeviceType = isComparableDeviceType(session.deviceType);
+    const hasRequestDeviceType = isComparableDeviceType(context.deviceType);
 
     const canCompareIp = hasSessionIp && hasRequestIp;
     const ipChanged = canCompareIp && session.ipAddress !== context.ipAddress;
@@ -215,8 +217,6 @@ export class SecurityService {
     });
 
     return {
-      // We intentionally do not reject on IP changes alone because IP churn is common (mobile networks,
-      // corporate NATs, ISP rebalancing). In strict mode we only reject on device mismatch.
       shouldReject: this.sessionConfig.enforceDeviceBinding && deviceMismatch,
     };
   }
@@ -236,17 +236,19 @@ export class SecurityService {
     const parsedNowMs = Date.parse(nowIso);
     const nowUnixSeconds = Number.isFinite(parsedNowMs) ? Math.floor(parsedNowMs / 1000) : null;
 
+    const maxRefreshSeconds = Math.max(
+      this.tokenConfig.refresh.expiresInSeconds,
+      this.sessionConfig.rememberMeTtlSeconds ?? this.tokenConfig.refresh.expiresInSeconds,
+    );
+
     const remainingLifetimeSeconds =
       typeof payload.exp === 'number' &&
       Number.isFinite(payload.exp) &&
       typeof nowUnixSeconds === 'number'
         ? Math.max(1, payload.exp - nowUnixSeconds)
-        : this.tokenConfig.refresh.expiresInSeconds;
+        : maxRefreshSeconds;
 
-    const reuseCounterTtlSeconds = Math.min(
-      remainingLifetimeSeconds,
-      this.tokenConfig.refresh.expiresInSeconds,
-    );
+    const reuseCounterTtlSeconds = Math.min(remainingLifetimeSeconds, maxRefreshSeconds);
 
     const nextReuseCount = await this.cacheProvider.incrementCounterWithInitialTtlSeconds(
       reuseCounterKey,

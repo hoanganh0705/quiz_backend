@@ -44,8 +44,19 @@ export class TagAnalyticsNotFoundError extends TagDomainError {
 }
 
 /**
+ * Thrown by `TagDomainService` when a unique-name constraint is violated
+ * on insert/update/restore. 409 Conflict.
+ */
+export class TagNameConflictError extends TagDomainError {
+  readonly code = 'TAG_NAME_CONFLICT';
+  constructor(message = 'A tag with this name already exists') {
+    super(message);
+  }
+}
+
+/**
  * Thrown by `TagDomainService` when a unique-slug constraint is violated
- * on insert/update. 409 Conflict.
+ * on insert/update/restore. 409 Conflict.
  */
 export class TagSlugConflictError extends TagDomainError {
   readonly code = 'TAG_SLUG_CONFLICT';

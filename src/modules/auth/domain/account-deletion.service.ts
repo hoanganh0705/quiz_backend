@@ -1,8 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+
+import { DeletionFailedError, InvalidCredentialsError } from './errors';
 import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
-import { InvalidCredentialsError, DeletionFailedError } from './errors';
+import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { SessionService } from './session.service';
+
 import type { AccountDeletionResult } from '../types/auth-result.types';
 
 const ACCOUNT_DELETION_SUCCESS_MESSAGE =
@@ -15,6 +19,7 @@ export class AccountDeletionService {
     private readonly userRepository: UserRepositoryPort,
     @Inject(PASSWORD_PROVIDER)
     private readonly passwordProvider: PasswordProvider,
+    private readonly sessionService: SessionService,
     @InjectPinoLogger(AccountDeletionService.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -36,18 +41,21 @@ export class AccountDeletionService {
 
     const nowIso = new Date().toISOString();
 
+    let revokedSessions: Awaited<
+      ReturnType<UserRepositoryPort['deleteAccountAndRevokeSessions']>
+    >['revokedSessions'];
+
     try {
-      // The repository atomically: soft-deletes the user, revokes all sessions,
-      // and writes the account_deleted outbox event — all in one transaction.
-      await this.userRepository.deleteAccountAndRevokeSessions({
+      const result = await this.userRepository.deleteAccountAndRevokeSessions({
         userId,
         nowIso,
         eventPayload: { eventType: 'account_deleted', userId, timestamp: nowIso, ipAddress },
       });
+      revokedSessions = result.revokedSessions;
     } catch (error) {
       if (error instanceof DeletionFailedError) {
         this.logger.warn({ event: 'auth_account_deletion_failed', userId });
-        throw new InvalidCredentialsError();
+        throw error;
       }
       this.logger.error({
         event: 'auth_account_deletion_atomic_operation_failed',
@@ -56,6 +64,12 @@ export class AccountDeletionService {
       });
       throw error;
     }
+
+    await this.sessionService.notifyAllUserSessionsRevoked(
+      userId,
+      revokedSessions,
+      'account_deleted',
+    );
 
     this.logger.info({ event: 'auth_account_deleted', userId });
 

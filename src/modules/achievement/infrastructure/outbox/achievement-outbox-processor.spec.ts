@@ -83,7 +83,20 @@ describe('AchievementOutboxProcessorService (DLQ monitor)', () => {
 describe('AchievementOutboxProcessorService — idempotency conflict', () => {
   it('marks processed without retrying when dispatch throws a unique-violation error', async () => {
     const db = makeDbHandleForConflict([
-      { eventId: 'e-conflict', attemptCount: 2, eventType: 'achievement.awarded' },
+      {
+        eventId: 'e-conflict',
+        attemptCount: 2,
+        eventType: 'achievement.awarded',
+        payload: {
+          eventType: 'achievement.awarded',
+          userId: 'user-1',
+          badgeId: 'badge-1',
+          badgeSlug: 'rank-1',
+          badgeName: 'Champion',
+          badgeCategory: 'ranking',
+          timestamp: '2026-01-01T00:00:00.000Z',
+        },
+      },
     ]);
     const processor = new AchievementOutboxProcessorService(
       db,

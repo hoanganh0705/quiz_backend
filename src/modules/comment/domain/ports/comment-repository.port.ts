@@ -89,7 +89,7 @@ export interface CommentRepositoryPort {
    */
   listMyComments(params: ListMyCommentsParams): Promise<MyCommentView[]>;
 
-  editComment(params: EditCommentParams): Promise<CommentView>;
+  editComment(params: EditCommentParams, tx?: Db): Promise<CommentView>;
   softDeleteComment(
     params: { commentId: string; authorId: string },
     tx?: Db,
@@ -111,7 +111,7 @@ export interface CommentRepositoryPort {
     downvotesCount: number;
   }>;
   incrementRepliesCount(commentId: string, delta: number, tx: Db): Promise<void>;
-  countReplies(parentCommentId: string): Promise<number>;
+  countReplies(parentCommentId: string, tx?: Db): Promise<number>;
 
   // ─── Votes ───────────────────────────────────────────────────────────────
   upsertVote(
@@ -159,8 +159,6 @@ export interface CommentRepositoryPort {
    * presenter output. Returns `null` if the comment no longer exists.
    */
   getAuthorForComment(commentId: string, tx?: Db): Promise<AuthorView | null>;
-  getUsername(userId: string): Promise<string | null>;
-  getUsernamesForUsers(userIds: string[]): Promise<Map<string, string>>;
   /**
    * Run `fn` inside a database transaction. The `tx` passed to `fn`
    * is the same opaque `Db` shape that write methods accept.

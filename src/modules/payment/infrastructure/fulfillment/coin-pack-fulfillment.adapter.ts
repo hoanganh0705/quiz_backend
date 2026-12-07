@@ -1,15 +1,15 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { sql } from 'drizzle-orm';
+
 import { COIN_ECONOMY_LIMITS } from '@/modules/coins/coin.constants';
-import {
-  COIN_REPOSITORY_PORT,
-  type CoinRepositoryPort,
-  type CoinTx,
-} from '@/modules/coins/domain/ports/coin-repository.port';
+import { COIN_REPOSITORY_PORT } from '@/modules/coins/domain/ports/coin-repository.port';
+
 import {
   PaymentRefundInsufficientCoinsError,
   PaymentWalletCapExceededError,
 } from '../../domain/errors/payment-domain.errors';
+import { resolveTotalCoinsFromGrantConfig } from '../../domain/services/grant-config.util';
+
+import type { CoinRepositoryPort, CoinTx } from '@/modules/coins/domain/ports/coin-repository.port';
 import type {
   ClawbackResult,
   FulfillmentResult,
@@ -22,15 +22,7 @@ import type {
   PaymentRefundRow,
 } from '../../domain/types/payment.types';
 
-export function resolveTotalCoinsFromGrantConfig(grantConfig: Record<string, unknown>): number {
-  const coinAmount = Number(grantConfig.coinAmount ?? 0);
-  const bonusCoins = Number(grantConfig.bonusCoins ?? 0);
-  const total = coinAmount + bonusCoins;
-  if (!Number.isInteger(total) || total <= 0) {
-    throw new Error(`Invalid coin_pack grantConfig: expected positive integer coins, got ${total}`);
-  }
-  return total;
-}
+export { resolveTotalCoinsFromGrantConfig };
 
 @Injectable()
 export class CoinPackFulfillmentAdapter implements PaymentFulfillmentHandler {
@@ -62,14 +54,10 @@ export class CoinPackFulfillmentAdapter implements PaymentFulfillmentHandler {
 
     // Lock the wallet row (if it exists) inside the settlement SAVEPOINT and
     // reject rather than silently clamping purchased coins at WALLET_BALANCE_MAX.
-    const walletResult = (await tx.execute(sql<{ balance: number | string }>`
-      SELECT balance
-      FROM user_wallets
-      WHERE user_id = ${order.userId}::uuid
-      FOR UPDATE
-    `)) as { rows: Array<{ balance: number | string }> };
-
-    const currentBalance = Number(walletResult.rows[0]?.balance ?? 0);
+    const currentBalance = await this.coinRepository.getWalletBalanceForUpdateInTx(
+      tx,
+      order.userId,
+    );
     if (currentBalance + totalCoins > COIN_ECONOMY_LIMITS.WALLET_BALANCE_MAX) {
       throw new PaymentWalletCapExceededError(
         currentBalance,

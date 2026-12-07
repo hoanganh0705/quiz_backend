@@ -1,18 +1,28 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+
+import { IsIn, IsNotEmpty, IsString } from 'class-validator';
+
+import { USER_ROLES } from '@/common/types/user-role.type';
+
+import type { UserRole } from '@/common/types/user-role.type';
 
 export class AdminUserRoleGrantDto {
-  @ApiProperty({ description: 'Role or permission identifier (e.g. "admin", "moderator", or permission key)', example: 'moderator' })
+  @ApiProperty({
+    description: 'System role to grant',
+    enum: USER_ROLES,
+    example: 'moderator',
+  })
   @IsString()
   @IsNotEmpty()
-  role!: string;
+  @IsIn(USER_ROLES)
+  role!: UserRole;
 }
 
 export class AdminUserRoleResponseDto {
   @ApiProperty({ description: 'Target user UUID', format: 'uuid' })
   readonly userId!: string;
 
-  @ApiProperty({ description: 'Assigned role or permission' })
+  @ApiProperty({ description: 'Assigned role', enum: USER_ROLES })
   readonly role!: string;
 
   @ApiProperty({ description: 'Timestamp when role was assigned (ISO 8601)' })
@@ -20,7 +30,7 @@ export class AdminUserRoleResponseDto {
 }
 
 export class AdminUserRoleItemDto {
-  @ApiProperty({ description: 'Role name or permission identifier' })
+  @ApiProperty({ description: 'Role name', enum: USER_ROLES })
   readonly role!: string;
 
   @ApiProperty({ description: 'Timestamp when role was assigned (ISO 8601)' })

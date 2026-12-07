@@ -34,17 +34,6 @@ export type AttemptDetailRow = AttemptRow & {
   rewardXp: number;
 };
 
-export type AttemptAnalyticsRow = {
-  attemptId: string;
-  quizVersionId: string;
-  scorePercent: string | null;
-  correctCount: number | null;
-  totalQuestions: number;
-  timeTakenMs: number | null;
-  percentileRank: number;
-  finishedAt: string | null;
-};
-
 export type AttemptListRow = {
   attemptId: string;
   userId: string;
@@ -129,30 +118,31 @@ export interface AttemptRepositoryPort {
    */
   completeAttemptAndSideEffects(params: {
     attemptId: string;
-    scorePercent: string;
-    correctCount: number;
-    timeTakenMs: number;
-    xpEarned: number;
+    quizVersionId: string;
+    startedAt: string;
+    passingScorePercent: number;
+    rewardXp: number;
     nowIso: string;
     quizId: string;
     userId: string;
     /**
-     * When present, the same DB transaction also inserts an
+     * When the attempt earns XP > 0, the same DB transaction also inserts an
      * `outbox_events` row for `attempt.xp_to_publish`, so the XP dispatch to
-     * the ranking module is durable across Redis outages. The repo
-     * propagates the supplied `idempotencyKey` verbatim.
+     * the ranking module is durable across Redis outages.
      */
     xpOutbox?: {
       idempotencyKey: string;
       correlationId?: string;
     };
-  }): Promise<{ completed: AttemptRow; preCompletionCount: number }>;
-
-  /**
-   * Returns analytics for a single completed attempt, including a percentile rank
-   * computed against all other completed attempts for the same quiz version.
-   */
-  getAttemptAnalytics(attemptId: string): Promise<AttemptAnalyticsRow | null>;
+  }): Promise<{
+    completed: AttemptRow;
+    preCompletionCount: number;
+    totalQuestions: number;
+    correctCount: number;
+    scorePercent: string;
+    timeTakenMs: number;
+    xpEarned: number;
+  }>;
 
   /**
    * Returns aggregated attempt statistics for a user.
@@ -160,12 +150,6 @@ export interface AttemptRepositoryPort {
    * All aggregation logic lives in the repository query.
    */
   getUserAttemptStats(userId: string): Promise<UserAttemptStatsRow>;
-
-  /**
-   * Returns the number of completed attempts for a user.
-   * Used to determine quiz milestone achievements.
-   */
-  countCompletedAttempts(userId: string): Promise<number>;
 }
 
 export const ATTEMPT_REPOSITORY_PORT = Symbol('ATTEMPT_REPOSITORY_PORT');

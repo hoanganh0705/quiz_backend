@@ -131,6 +131,12 @@ export class RankingSchedulerService {
     try {
       const startTime = Date.now();
 
+      if (this.periodResetService.isResetDue(RankingPeriod.DAILY)) {
+        this.logger.info({ event: 'ranking_scheduler_daily_reset_start' });
+        await this.periodResetService.performDailyReset();
+        this.logger.info({ event: 'ranking_scheduler_daily_reset_complete' });
+      }
+
       if (this.periodResetService.isResetDue(RankingPeriod.WEEKLY)) {
         this.logger.info({ event: 'ranking_scheduler_weekly_reset_start' });
         await this.periodResetService.performWeeklyReset();
@@ -190,12 +196,14 @@ export class RankingSchedulerService {
     try {
       const snapshotTime = new Date();
 
-      await Promise.all([
-        this.capturePeriodSnapshot(RankingPeriod.ALL_TIME, snapshotTime),
-        this.capturePeriodSnapshot(RankingPeriod.WEEKLY, snapshotTime),
-        this.capturePeriodSnapshot(RankingPeriod.MONTHLY, snapshotTime),
-        this.capturePeriodSnapshot(RankingPeriod.DAILY, snapshotTime),
-      ]);
+      for (const period of [
+        RankingPeriod.ALL_TIME,
+        RankingPeriod.WEEKLY,
+        RankingPeriod.MONTHLY,
+        RankingPeriod.DAILY,
+      ]) {
+        await this.capturePeriodSnapshot(period, snapshotTime);
+      }
 
       this.logger.info({
         event: 'ranking_scheduler_snapshots_completed',
@@ -304,17 +312,15 @@ export class RankingSchedulerService {
         break;
       }
 
-      await Promise.all(
-        page.map((entry) =>
-          this.rankingRepository.createRankHistory({
-            userId: entry.userId,
-            period,
-            snapshotDate,
-            rank: entry.rank,
-            xp: entry.xp,
-            recordedAt: snapshotTime,
-          }),
-        ),
+      await this.rankingRepository.createRankHistoryBatch(
+        page.map((entry) => ({
+          userId: entry.userId,
+          period,
+          snapshotDate,
+          rank: entry.rank,
+          xp: entry.xp,
+          recordedAt: snapshotTime,
+        })),
       );
 
       totalCaptured += page.length;

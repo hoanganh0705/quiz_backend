@@ -15,14 +15,13 @@ import {
   type QuizAnalyticsRepositoryPort,
 } from '../analytics/ports';
 import type { CreatorAnalytics } from '../analytics/types';
-import type { QuizRecordRow } from '../ports/quiz-repository.port';
+import type { QuizCursor, QuizRecordRow } from '../ports/quiz-repository.port';
 import type { QuizTagRow } from '../ports/quiz-repository.port';
 import type { QuizQuestionJoinRow } from '../ports/quiz-question-repository.port';
 import type { ListQuizzesQuery } from '../types/list-quizzes.query';
 import { QuizNotFoundError } from '../errors';
 import { normalizeQuizSlug } from '../slug/quiz-slug';
 import { isUuid } from '@/common/pipes/parse-uuid-or-slug.pipe';
-import type { QuizDifficulty } from '../../types/quiz.types';
 import type { QuizWithPublishedVersionRow } from '../ports';
 import type { ScoredQuizRow } from '../analytics/ports/quiz-recommendation.repository-port';
 import {
@@ -72,10 +71,11 @@ export class QuizQueryService {
     rows: QuizWithPublishedVersionRow[],
     limit: number,
   ): ListQuizzesResult {
-    return applyCursorPagination<
-      QuizWithPublishedVersionRow,
-      { createdAt: string; quizId: string }
-    >(rows, limit, (row) => ({ createdAt: row.createdAt, quizId: row.quizId }));
+    return applyCursorPagination<QuizWithPublishedVersionRow, QuizCursor>(rows, limit, (row) => ({
+      createdAt: row.createdAt,
+      quizId: row.quizId,
+      ...(row.sortValue !== undefined ? { sortValue: row.sortValue } : {}),
+    }));
   }
 
   async getActiveQuizRecordById(quizId: string): Promise<QuizRecordRow> {
@@ -199,7 +199,7 @@ export class QuizQueryService {
       filters: query.filters
         ? {
             ...query.filters,
-            difficulty: query.filters.difficulty as QuizDifficulty | undefined,
+            difficulty: query.filters.difficulty,
           }
         : undefined,
     });
@@ -215,7 +215,7 @@ export class QuizQueryService {
       filters: query.filters
         ? {
             ...query.filters,
-            difficulty: query.filters.difficulty as QuizDifficulty | undefined,
+            difficulty: query.filters.difficulty,
           }
         : undefined,
     });
@@ -231,7 +231,7 @@ export class QuizQueryService {
       filters: query.filters
         ? {
             ...query.filters,
-            difficulty: query.filters.difficulty as QuizDifficulty | undefined,
+            difficulty: query.filters.difficulty,
           }
         : undefined,
     });
@@ -247,7 +247,7 @@ export class QuizQueryService {
       filters: query.filters
         ? {
             ...query.filters,
-            difficulty: query.filters.difficulty as QuizDifficulty | undefined,
+            difficulty: query.filters.difficulty,
           }
         : undefined,
     });

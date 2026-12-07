@@ -4,7 +4,10 @@ import type { PaymentAttemptStatus } from '../types/payment.types';
 export const ALLOWED_ATTEMPT_TRANSITIONS: Readonly<
   Record<PaymentAttemptStatus, readonly PaymentAttemptStatus[]>
 > = Object.freeze({
-  initiated: ['pending', 'failed', 'expired'],
+  // An attempt stuck in `initiated` (process crash after PayOS created the link
+  // but before local finalization) must still be settleable via webhook or orphan
+  // recovery when the customer completed payment.
+  initiated: ['pending', 'succeeded', 'amount_mismatch', 'failed', 'expired'],
   pending: ['succeeded', 'amount_mismatch', 'cancelled', 'expired', 'failed'],
   // Late bank transfers arriving after local expiry/cancellation must never
   // be silently dropped; they transition to `late_succeeded` or `amount_mismatch`

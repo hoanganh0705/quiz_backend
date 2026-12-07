@@ -1,6 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import { NotificationChannelService } from '../../infrastructure/adapters/notification-channel.service';
+import {
+  NOTIFICATION_CHANNEL_SERVICE,
+  type NotificationSenderPort,
+} from '../ports/notification-ports';
 
 export type AuthSecurityNotificationType =
   | 'password_changed'
@@ -57,7 +60,8 @@ export interface OAuthUnlinkedParams {
 @Injectable()
 export class AuthSecurityNotificationService {
   constructor(
-    private readonly channelService: NotificationChannelService,
+    @Inject(NOTIFICATION_CHANNEL_SERVICE)
+    private readonly channelService: NotificationSenderPort,
     @InjectPinoLogger(AuthSecurityNotificationService.name)
     private readonly logger: PinoLogger,
   ) {}

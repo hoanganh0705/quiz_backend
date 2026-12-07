@@ -89,13 +89,6 @@ import { UserModule } from '@/modules/user/user.module';
     CommentWebSocketListener,
   ],
   controllers: [ReportController, CommentController, QuizCommentController],
-  exports: [
-    CommentApplicationService,
-    COMMENT_DOMAIN_EVENT_BUS,
-    CommentDomainEventBus,
-    CommentModeratorAuditService,
-    QUIZ_EXISTENCE_PORT,
-    USER_EXISTENCE_PORT,
-  ],
+  exports: [COMMENT_DOMAIN_EVENT_BUS],
 })
 export class CommentModule {}

@@ -138,7 +138,7 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
     return rows[0];
   }
 
-  async getFriendRequest(friendshipId: string): Promise<Friendship> {
+  async getFriendRequest(friendshipId: string): Promise<Friendship | null> {
     // eslint-disable-next-line local/no-soft-delete-leak
     const [friendship] = await this.db
       .select()
@@ -405,6 +405,28 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
     return result.rows.length;
   }
 
+  async cancelAllRelationshipsInTx(
+    tx: FriendshipExecutor,
+    userId: string,
+    targetId: string,
+  ): Promise<number> {
+    const now = new Date().toISOString();
+    const result = await tx.execute<{ friendshipId: string }>(sql`
+      UPDATE friendships
+      SET deleted_at = ${now}::timestamptz,
+          updated_at = ${now}::timestamptz
+      WHERE status IN ('accepted', 'pending')
+        AND deleted_at IS NULL
+        AND (
+          (requester_id = ${userId}::uuid AND addressee_id = ${targetId}::uuid)
+          OR (requester_id = ${targetId}::uuid AND addressee_id = ${userId}::uuid)
+        )
+      RETURNING friendship_id AS "friendshipId"
+    `);
+
+    return result.rows.length;
+  }
+
   async findAcceptedFriendship(userId: string, friendId: string): Promise<Friendship | null> {
     const [row] = await this.db
       .select()
@@ -423,6 +445,27 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
       .limit(1);
 
     return row ?? null;
+  }
+
+  async getAcceptedFriendIdsAmong(
+    userId: string,
+    candidateIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (candidateIds.length === 0) {
+      return new Set();
+    }
+    const result = await this.db.execute<{ friend_id: string }>(sql`
+      SELECT
+        CASE WHEN requester_id = ${userId}::uuid THEN addressee_id ELSE requester_id END AS friend_id
+      FROM friendships
+      WHERE status = 'accepted'
+        AND deleted_at IS NULL
+        AND (
+          (requester_id = ${userId}::uuid AND addressee_id = ANY(${candidateIds}::uuid[]))
+          OR (addressee_id = ${userId}::uuid AND requester_id = ANY(${candidateIds}::uuid[]))
+        )
+    `);
+    return new Set(result.rows.map((r) => r.friend_id));
   }
 
   async getMutualFriends(

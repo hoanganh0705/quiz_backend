@@ -1,8 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, gte, ilike, lte, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import type { DrizzleDB } from '@/core/database/database.module';
 import { authAuditLogs } from '@/core/database/schema';
+
+import { escapeLikePattern } from '@/common/utils/sql.util';
+
+import type { DrizzleDB } from '@/core/database/database.module';
 import type { AdminAuditSearchQueryDto } from '../dto/admin-audit-search-query.dto';
 import type { AdminAuditRowDto } from '../dto/admin-audit-row.dto';
 
@@ -145,7 +148,7 @@ export class AdminAuditSearchService {
 const buildConditions = (query: AdminAuditSearchQueryDto) => {
   const conditions: Array<ReturnType<typeof eq>> = [];
   if (query.eventType) {
-    conditions.push(ilike(authAuditLogs.eventType, `%${query.eventType}%`));
+    conditions.push(ilike(authAuditLogs.eventType, `%${escapeLikePattern(query.eventType)}%`));
   }
   if (query.userId) {
     conditions.push(eq(authAuditLogs.userId, query.userId));

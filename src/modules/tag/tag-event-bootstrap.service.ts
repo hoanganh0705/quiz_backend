@@ -1,10 +1,9 @@
 import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  TAG_DOMAIN_EVENT_BUS,
-  type TagDomainEventBusPort,
-} from './domain/events/tag-domain-event-bus.port';
+import { TAG_DOMAIN_EVENT_BUS } from './domain/ports';
+
 import type { TagDomainEvent } from './domain/events/tag-domain.events';
+import type { TagDomainEventBusPort } from './domain/ports';
 
 /**
  * Wires TagDomainEventBus events to observability sinks.

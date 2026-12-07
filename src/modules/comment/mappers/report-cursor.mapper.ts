@@ -1,35 +1,13 @@
-import { BadRequestException } from '@nestjs/common';
-import {
-  decodeBase64JsonCursor,
-  encodeBase64JsonCursor,
-  isIsoDateString,
-  isStringMatchingPattern,
-} from '@/common/utils/cursor.util';
-import { isUuidV7Strict } from '@/common/utils/id-generator';
+import { parseCommentCursor, serializeCommentCursor } from './comment-cursor.mapper';
 
-const UUID_V7_STRICT_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+import type { ReportCursor } from '../domain/types';
 
-export interface ReportCursor {
-  readonly createdAt: string;
-  readonly id: string;
+export type { ReportCursor };
+
+export function parseReportCursor(raw: string): ReportCursor {
+  return parseCommentCursor(raw);
 }
 
 export function serializeReportCursor(cursor: ReportCursor | null): string | null {
-  if (cursor === null) return null;
-  return encodeBase64JsonCursor({ createdAt: cursor.createdAt, id: cursor.id });
-}
-
-export function parseReportCursor(cursor: string): ReportCursor {
-  const parsed = decodeBase64JsonCursor<Partial<ReportCursor>>(cursor);
-
-  if (
-    !isIsoDateString(parsed.createdAt) ||
-    !isUuidV7Strict(parsed.id) ||
-    !isStringMatchingPattern(parsed.id, UUID_V7_STRICT_PATTERN)
-  ) {
-    throw new BadRequestException('Invalid cursor');
-  }
-
-  return { createdAt: parsed.createdAt, id: parsed.id };
+  return serializeCommentCursor(cursor);
 }
