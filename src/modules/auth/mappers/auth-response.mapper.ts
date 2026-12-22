@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 
 import { AccountSecurityDto } from '../dto/response/account-security.dto';
 import { ChangePasswordResponseDto } from '../dto/response/change-password-response.dto';
-import { CheckEmailResponseDto } from '../dto/response/check-email-response.dto';
 import { CheckUsernameResponseDto } from '../dto/response/check-username-response.dto';
 import { CurrentUserResponseDto } from '../dto/response/current-user-response.dto';
 import { DeleteAccountResponseDto } from '../dto/response/delete-account-response.dto';
@@ -112,12 +111,6 @@ export class AuthResponseMapper {
   toVerifyPasswordResponse(result: CredentialVerificationResult): VerifyPasswordResponseDto {
     const dto = new VerifyPasswordResponseDto();
     dto.valid = result.valid;
-    return dto;
-  }
-
-  toCheckEmailResponse(result: AvailabilityResult): CheckEmailResponseDto {
-    const dto = new CheckEmailResponseDto();
-    dto.available = result.available;
     return dto;
   }
 

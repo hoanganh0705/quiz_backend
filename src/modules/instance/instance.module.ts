@@ -6,6 +6,7 @@ import { WsExceptionFilter } from '@/common/filters/ws-exception.filter';
 
 import { AttemptModule } from '@/modules/attempt/attempt.module';
 import { QuizModule } from '@/modules/quiz/quiz.module';
+import { VipModule } from '@/modules/vip/vip.module';
 
 import { InstanceApplicationService } from './application/instance.application.service';
 import { InstanceAttemptEventBootstrapService } from './domain/events/instance-attempt-event-bootstrap.service';
@@ -23,7 +24,7 @@ import { InstanceGateway } from './transport/gateway/instance.gateway';
 import { InstancePresenter } from './transport/presenters/instance.presenter';
 
 @Module({
-  imports: [DatabaseModule, AttemptModule, QuizModule],
+  imports: [DatabaseModule, AttemptModule, QuizModule, VipModule],
   providers: [
     // Domain
     InstanceService,

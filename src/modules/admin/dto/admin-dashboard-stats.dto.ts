@@ -25,12 +25,6 @@ export class AdminDashboardStatsDto {
   })
   readonly averageScore!: number;
 
-  @ApiProperty({
-    description: 'Tournaments currently open for registration or ongoing.',
-    example: 4,
-  })
-  readonly openTournaments!: number;
-
   @ApiProperty({ description: 'Audit events recorded in the last 24 hours.', example: 67 })
   readonly auditEventsLast24Hours!: number;
 

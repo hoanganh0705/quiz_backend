@@ -5,6 +5,7 @@ export type HydratedQuizQuestion = {
   quizVersionId: string;
   position: number;
   questionText: string;
+  explanation: string | null;
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -13,6 +14,7 @@ export type HydratedQuizQuestion = {
     position: number;
     value: string;
     isCorrect: boolean;
+    explanation: string | null;
     createdAt: string;
   }>;
 };
@@ -29,6 +31,7 @@ export function hydrateQuestions(rows: QuizQuestionJoinRow[]): HydratedQuizQuest
         quizVersionId: row.quizVersionId,
         position: row.position,
         questionText: row.questionText,
+        explanation: row.explanation ?? null,
         imageUrl: row.imageUrl,
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
@@ -49,6 +52,7 @@ export function hydrateQuestions(rows: QuizQuestionJoinRow[]): HydratedQuizQuest
         position: row.optionPosition,
         value: row.optionValue,
         isCorrect: row.optionIsCorrect,
+        explanation: row.optionExplanation ?? null,
         createdAt: row.optionCreatedAt,
       });
     }

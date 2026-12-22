@@ -12,9 +12,6 @@ export class UserActivityItemDto {
     enum: [
       'attempt_completed',
       'achievement_awarded',
-      'tournament_joined',
-      'tournament_completed',
-      'tournament_won',
       'rank_improved',
       'rank_milestone',
       'streak_milestone',

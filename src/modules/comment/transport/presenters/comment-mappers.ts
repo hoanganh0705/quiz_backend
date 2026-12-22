@@ -23,6 +23,7 @@ export function toAuthorDto(author: AuthorView): AuthorDto {
     username: author.username,
     displayName: author.displayName,
     avatarUrl: author.avatarUrl,
+    isVip: Boolean(author.isVip),
   };
 }
 

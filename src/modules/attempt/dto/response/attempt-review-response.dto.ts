@@ -25,6 +25,14 @@ export class AttemptReviewAnswerOptionDto {
 
   @ApiProperty({ description: 'Whether this is the correct answer', example: true })
   isCorrect!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Optional explanation for why this answer option is correct or incorrect',
+    type: String,
+    nullable: true,
+    example: 'console.log outputs text to the developer console.',
+  })
+  explanation!: string | null;
 }
 
 /**
@@ -102,8 +110,7 @@ export class AttemptReviewQuestionDto {
   answerOptions!: AttemptReviewAnswerOptionDto[];
 
   @ApiPropertyOptional({
-    description:
-      'Optional explanation/rationale for the correct answer (reserved for future use; null today)',
+    description: 'Optional overall explanation/rationale for the question',
     type: String,
     nullable: true,
     example: null,

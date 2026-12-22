@@ -1,5 +1,3 @@
-import type { BookmarkCollectionAnalytics } from '../types/bookmark-collection-analytics';
-
 export type RecentBookmarkCursor = {
   bookmarkedAt: string;
   bookmarkId: string;
@@ -124,8 +122,6 @@ export interface BookmarkRepositoryPort {
     nowIso: string;
   }): Promise<BookmarkedQuizRow>;
 
-  getCollectionAnalytics(collectionId: string): Promise<BookmarkCollectionAnalytics | null>;
-
   getUserBookmarkStats(userId: string): Promise<UserBookmarkStatsRow>;
 }
 
@@ -134,11 +130,6 @@ export type UserBookmarkStatsRow = {
   totalBookmarks: number;
   favoriteCategory: {
     categoryId: string;
-    name: string;
-    slug: string;
-  } | null;
-  favoriteTag: {
-    tagId: string;
     name: string;
     slug: string;
   } | null;

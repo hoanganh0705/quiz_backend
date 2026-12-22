@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
+
 import type { PaymentFulfillmentHandler } from '../../domain/ports/payment-fulfillment.port';
 import type { PaymentProductType } from '../../domain/types/payment.types';
-import { CoinPackFulfillmentAdapter } from './coin-pack-fulfillment.adapter';
 
 @Injectable()
 export class PaymentFulfillmentRegistry {
-  private readonly handlers: PaymentFulfillmentHandler[];
+  private readonly handlers: PaymentFulfillmentHandler[] = [];
 
-  constructor(coinPackHandler: CoinPackFulfillmentAdapter) {
-    this.handlers = [coinPackHandler];
+  register(handler: PaymentFulfillmentHandler): void {
+    this.handlers.push(handler);
   }
 
   getHandler(productType: PaymentProductType): PaymentFulfillmentHandler {

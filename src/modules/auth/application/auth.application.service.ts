@@ -24,7 +24,6 @@ import type {
 } from '../domain/types/auth-commands';
 import type { AccountSecurityDto } from '../dto/response/account-security.dto';
 import type { ChangePasswordResponseDto } from '../dto/response/change-password-response.dto';
-import type { CheckEmailResponseDto } from '../dto/response/check-email-response.dto';
 import type { CheckUsernameResponseDto } from '../dto/response/check-username-response.dto';
 import type { CurrentUserResponseDto } from '../dto/response/current-user-response.dto';
 import type { DeleteAccountResponseDto } from '../dto/response/delete-account-response.dto';
@@ -230,11 +229,6 @@ export class AuthApplicationService {
   async getCurrentUser(userId: string): Promise<CurrentUserResponseDto> {
     const result = await this.accountSecurityService.getCurrentUser(userId);
     return this.authResponseMapper.toCurrentUserResponse(result);
-  }
-
-  async checkEmailAvailability(email: string): Promise<CheckEmailResponseDto> {
-    const result = await this.registrationAvailabilityService.checkEmailAvailability(email);
-    return this.authResponseMapper.toCheckEmailResponse(result);
   }
 
   async checkUsernameAvailability(username: string): Promise<CheckUsernameResponseDto> {

@@ -32,11 +32,6 @@ export const PaymentProblemCodeMapping = {
     title: 'Conflict',
     typeUri: 'https://api.quiz.local/problems/payment-order-not-cancellable',
   },
-  PAYMENT_WALLET_CAP_EXCEEDED: {
-    status: HttpStatus.CONFLICT,
-    title: 'Conflict',
-    typeUri: 'https://api.quiz.local/problems/payment-wallet-cap-exceeded',
-  },
   PAYMENT_TOO_MANY_PENDING_ORDERS: {
     status: HttpStatus.CONFLICT,
     title: 'Conflict',
@@ -81,11 +76,6 @@ export const PaymentProblemCodeMapping = {
     status: HttpStatus.UNPROCESSABLE_ENTITY,
     title: 'UnprocessableEntity',
     typeUri: 'https://api.quiz.local/problems/payment-refund-amount-exceeded',
-  },
-  PAYMENT_REFUND_INSUFFICIENT_COINS: {
-    status: HttpStatus.CONFLICT,
-    title: 'Conflict',
-    typeUri: 'https://api.quiz.local/problems/payment-refund-insufficient-coins',
   },
   PAYMENT_REFUND_SELF_NOT_ALLOWED: {
     status: HttpStatus.FORBIDDEN,

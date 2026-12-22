@@ -98,26 +98,21 @@ export class PeriodResetRepository {
         };
       }
       case RankingPeriod.ALL_TIME:
-      default: {
-        const xpColumn = userRanking.allTimeXp;
-        return {
-          xpColumn,
-          lastResetColumn: userRanking.lastDailyResetAt,
-          set: (resetAtIso) => ({
-            allTimeXp: 0,
-            allTimeRank: null,
-            updatedAt: resetAtIso,
-          }),
-        };
-      }
+      default:
+        throw new Error(`Period "${String(period)}" cannot be reset`);
     }
   }
 
-  async resetPeriod(period: RankingPeriod, resetAt: Date): Promise<number> {
+  async resetPeriod(
+    period: RankingPeriod,
+    resetAt: Date,
+    options?: { force?: boolean },
+  ): Promise<number> {
     if (period === RankingPeriod.ALL_TIME) {
-      return 0;
+      throw new Error('All-time rankings cannot be reset');
     }
 
+    const force = options?.force === true;
     const periodLockId =
       period === RankingPeriod.DAILY ? 1 : period === RankingPeriod.WEEKLY ? 2 : 3;
     const xpColumn = getXpColumn(period);
@@ -138,6 +133,10 @@ export class PeriodResetRepository {
         sql`SELECT pg_advisory_xact_lock(hashtext('ranking_period_reset'), ${periodLockId})`,
       );
 
+      const historyResetGuard = force
+        ? sql``
+        : sql`AND (ur.${sql.raw(lastResetColName)} IS NULL OR ur.${sql.raw(lastResetColName)} < ${periodStartIso}::timestamptz)`;
+
       await tx.execute(sql`
         INSERT INTO rank_history (user_id, period, snapshot_date, rank, xp, recorded_at)
         SELECT
@@ -151,23 +150,25 @@ export class PeriodResetRepository {
         INNER JOIN users u ON u.user_id = ur.user_id
         WHERE ur.${sql.raw(xpColumn)} > 0
           AND ur.${sql.raw(rankColumn)} IS NOT NULL
-          AND (ur.${sql.raw(lastResetColName)} IS NULL OR ur.${sql.raw(lastResetColName)} < ${periodStartIso}::timestamptz)
+          ${historyResetGuard}
           AND u.deleted_at IS NULL
         ON CONFLICT (user_id, period, snapshot_date) DO NOTHING
       `);
 
-      const resetResult = (await tx
-        .update(userRanking)
-        .set(resetFields.set(resetAtIso))
-        .where(
-          and(
+      const updateWhere = force
+        ? gt(resetFields.xpColumn, 0)
+        : and(
             gt(resetFields.xpColumn, 0),
             or(
               isNull(resetFields.lastResetColumn),
               lt(resetFields.lastResetColumn, periodStartIso),
             ),
-          ),
-        )) as unknown as {
+          );
+
+      const resetResult = (await tx
+        .update(userRanking)
+        .set(resetFields.set(resetAtIso))
+        .where(updateWhere)) as unknown as {
         rowCount?: number | null;
       };
 

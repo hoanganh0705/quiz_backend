@@ -14,7 +14,6 @@ import {
   NOTIFICATION_DOMAIN_EVENT_BUS,
   SOCIAL_NOTIFICATION_PORT,
   ACHIEVEMENT_NOTIFICATION_PORT,
-  TOURNAMENT_NOTIFICATION_PORT,
   INSTANCE_NOTIFICATION_PORT,
   RANK_NOTIFICATION_PORT,
   AUTH_SECURITY_NOTIFICATION_PORT,
@@ -22,7 +21,6 @@ import {
 import { NotificationChannelService } from './infrastructure/adapters';
 import { RankNotificationService } from './domain/services/rank-notification.service';
 import {
-  TournamentNotificationService,
   InstanceNotificationService,
   ReviewNotificationService,
   UserNotificationService,
@@ -89,11 +87,6 @@ import { ReviewModule } from '@/modules/review/review.module';
       provide: RANK_NOTIFICATION_PORT,
       useExisting: RankNotificationService,
     },
-    TournamentNotificationService,
-    {
-      provide: TOURNAMENT_NOTIFICATION_PORT,
-      useExisting: TournamentNotificationService,
-    },
     InstanceNotificationService,
     {
       provide: INSTANCE_NOTIFICATION_PORT,
@@ -134,7 +127,6 @@ import { ReviewModule } from '@/modules/review/review.module';
     NotificationChannelService,
     NotificationOutboxAdapter,
     RANK_NOTIFICATION_PORT,
-    TOURNAMENT_NOTIFICATION_PORT,
     INSTANCE_NOTIFICATION_PORT,
     SOCIAL_NOTIFICATION_PORT,
     ACHIEVEMENT_NOTIFICATION_PORT,

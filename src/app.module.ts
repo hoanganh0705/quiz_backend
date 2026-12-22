@@ -18,12 +18,10 @@ import { TransactionalInterceptor } from './common/interceptors/transactional.in
 import { ObservabilityModule } from './core/observability/observability.module';
 import { HttpTracingInterceptor } from './core/observability/http-tracing.interceptor';
 import { CategoryModule } from './modules/category/category.module';
-import { TagModule } from './modules/tag/tag.module';
 import { QuizModule } from './modules/quiz/quiz.module';
 import { AttemptModule } from './modules/attempt/attempt.module';
 import { BookmarkModule } from './modules/bookmark/bookmark.module';
 import { ReviewModule } from './modules/review/review.module';
-import { TournamentModule } from './modules/tournament/tournament.module';
 import { InstanceModule } from './modules/instance/instance.module';
 import { RankingModule } from './modules/ranking/ranking.module';
 import { AchievementModule } from './modules/achievement/achievement.module';
@@ -32,8 +30,8 @@ import { CommentModule } from './modules/comment/comment.module';
 import { DailyChallengeModule } from './modules/daily-challenge/daily-challenge.module';
 import { HomeModule } from './modules/home/home.module';
 import { SupportModule } from './modules/support/support.module';
-import { CoinModule } from './modules/coins/coin.module';
 import { PaymentModule } from './modules/payment/payment.module';
+import { VipModule } from './modules/vip/vip.module';
 import { UploadModule } from './modules/upload/upload.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { StorageModule } from './core/storage';
@@ -54,7 +52,6 @@ import {
   googleOAuthConfig,
   swaggerConfig,
   r2Config,
-  coinAdminConfig,
   paymentConfig,
   retryQueueConfig,
   supportConfig,
@@ -91,8 +88,7 @@ import { CoreLoggerModule } from './core/logger/logger.module';
         googleOAuthConfig,
         swaggerConfig,
         r2Config,
-        coinAdminConfig,
-        paymentConfig,
+              paymentConfig,
         retryQueueConfig,
         supportConfig,
       ],
@@ -122,12 +118,10 @@ import { CoreLoggerModule } from './core/logger/logger.module';
     AuthModule,
     CommonModule,
     CategoryModule,
-    TagModule,
     QuizModule,
     AttemptModule,
     BookmarkModule,
     ReviewModule,
-    TournamentModule,
     InstanceModule,
     RankingModule,
     AchievementModule,
@@ -142,7 +136,7 @@ import { CoreLoggerModule } from './core/logger/logger.module';
     SupportModule,
     ObservabilityModule,
     AdminModule,
-    CoinModule,
+    VipModule,
     PaymentModule,
   ],
   providers: [

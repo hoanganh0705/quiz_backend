@@ -4,9 +4,10 @@ import { paymentConfig } from '@/core/config';
 import { DatabaseModule } from '@/core/database/database.module';
 import { RedisModule } from '@/core/redis/redis.module';
 
-import { CoinModule } from '@/modules/coins/coin.module';
 import { EmailModule } from '@/modules/email/email.module';
 import { NotificationModule } from '@/modules/notification/notification.module';
+import { VipPassFulfillmentAdapter } from '@/modules/vip/infrastructure/fulfillment/vip-pass-fulfillment.adapter';
+import { VipModule } from '@/modules/vip/vip.module';
 
 import { PaymentCatalogService } from './application/payment-catalog.service';
 import { PaymentCheckoutService } from './application/payment-checkout.service';
@@ -16,7 +17,6 @@ import { PaymentSettlementService } from './application/payment-settlement.servi
 import { PAYMENT_GATEWAY_PORT } from './domain/ports/payment-gateway.port';
 import { PAYMENT_REPOSITORY_PORT } from './domain/ports/payment-repository.port';
 import { PaymentMetricsService } from './domain/services/payment-metrics.service';
-import { CoinPackFulfillmentAdapter } from './infrastructure/fulfillment/coin-pack-fulfillment.adapter';
 import { PaymentFulfillmentRegistry } from './infrastructure/fulfillment/payment-fulfillment.registry';
 import { FakePaymentGatewayAdapter } from './infrastructure/gateways/fake-payment-gateway.adapter';
 import { PayosGatewayAdapter } from './infrastructure/gateways/payos-gateway.adapter';
@@ -31,7 +31,7 @@ import { PaymentWebhookController } from './transport/controllers/payment-webhoo
 import { PaymentController } from './transport/controllers/payment.controller';
 import { PaymentPresenter } from './transport/presenters/payment.presenter';
 
-import type { Type } from '@nestjs/common';
+import type { OnModuleInit, Type } from '@nestjs/common';
 import type { PaymentConfig } from '@/core/config';
 
 const paymentControllers: Type<unknown>[] = [
@@ -42,7 +42,7 @@ const paymentControllers: Type<unknown>[] = [
 ];
 
 @Module({
-  imports: [DatabaseModule, RedisModule, CoinModule, NotificationModule, EmailModule],
+  imports: [DatabaseModule, RedisModule, NotificationModule, EmailModule, VipModule],
   controllers: paymentControllers,
   providers: [
     PaymentRepository,
@@ -61,7 +61,6 @@ const paymentControllers: Type<unknown>[] = [
         fakeAdapter: FakePaymentGatewayAdapter,
       ) => (config.adapter === 'fake' ? fakeAdapter : payosAdapter),
     },
-    CoinPackFulfillmentAdapter,
     PaymentFulfillmentRegistry,
     PaymentMetricsService,
     PaymentCatalogService,
@@ -76,4 +75,13 @@ const paymentControllers: Type<unknown>[] = [
     PaymentPresenter,
   ],
 })
-export class PaymentModule {}
+export class PaymentModule implements OnModuleInit {
+  constructor(
+    private readonly fulfillmentRegistry: PaymentFulfillmentRegistry,
+    private readonly vipPassFulfillmentAdapter: VipPassFulfillmentAdapter,
+  ) {}
+
+  onModuleInit(): void {
+    this.fulfillmentRegistry.register(this.vipPassFulfillmentAdapter);
+  }
+}

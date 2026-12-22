@@ -46,7 +46,7 @@ export class RecentWinnersService {
       .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
       .where(
         and(
-          eq(userActivityEvents.eventType, 'tournament_won'),
+          eq(userActivityEvents.eventType, 'rank_milestone'),
           eq(userActivityEvents.visibility, 'public'),
         ),
       )
@@ -54,14 +54,25 @@ export class RecentWinnersService {
       .limit(limit);
 
     const winners: WinnerSummaryDto[] = rows.map((row) => {
-      const meta = (row.metadata ?? {}) as { tournamentTitle?: string; prizeXps?: number };
+      const meta = (row.metadata ?? {}) as {
+        quizTitle?: string;
+        title?: string;
+        prizeXps?: number;
+        xpEarned?: number;
+      };
+      const xpValue =
+        typeof meta.prizeXps === 'number'
+          ? meta.prizeXps
+          : typeof meta.xpEarned === 'number'
+            ? meta.xpEarned
+            : null;
       return {
         userId: row.userId,
         username: row.username,
         displayName: row.displayName ?? null,
         avatarUrl: row.avatarUrl ?? null,
-        quizTitle: meta.tournamentTitle ?? 'Tournament',
-        amountWon: typeof meta.prizeXps === 'number' ? (meta.prizeXps / 100).toFixed(2) : '0.00',
+        quizTitle: meta.quizTitle ?? meta.title ?? 'Leaderboard Milestone',
+        amountWon: xpValue !== null ? (xpValue / 100).toFixed(2) : '0.00',
         timeAgo: timeAgo(row.occurredAt),
         wonAt: row.occurredAt,
       };

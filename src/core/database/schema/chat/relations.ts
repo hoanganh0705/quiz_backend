@@ -19,19 +19,16 @@ export const conversationsRelations = relations(conversations, ({ many, one }) =
   messages: many(directMessages),
 }));
 
-export const conversationParticipantsRelations = relations(
-  conversationParticipants,
-  ({ one }) => ({
-    conversation: one(conversations, {
-      fields: [conversationParticipants.conversationId],
-      references: [conversations.conversationId],
-    }),
-    user: one(users, {
-      fields: [conversationParticipants.userId],
-      references: [users.userId],
-    }),
+export const conversationParticipantsRelations = relations(conversationParticipants, ({ one }) => ({
+  conversation: one(conversations, {
+    fields: [conversationParticipants.conversationId],
+    references: [conversations.conversationId],
   }),
-);
+  user: one(users, {
+    fields: [conversationParticipants.userId],
+    references: [users.userId],
+  }),
+}));
 
 export const directMessagesRelations = relations(directMessages, ({ one }) => ({
   conversation: one(conversations, {

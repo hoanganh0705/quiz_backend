@@ -1,6 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AuthorSummaryDto } from './author-summary.dto';
-import { QuizTagDto } from './quiz-tag.dto';
 import { QuizPublishedVersionPlayerResponseDto } from './quiz-version-response.dto';
 
 export class QuizResponseDto {
@@ -100,10 +99,4 @@ export class QuizResponseDto {
     nullable: true,
   })
   publishedVersion!: QuizPublishedVersionPlayerResponseDto | null;
-
-  @ApiProperty({
-    description: 'Tags attached to the quiz (only populated on detail endpoints)',
-    type: () => [QuizTagDto],
-  })
-  tags!: QuizTagDto[];
 }

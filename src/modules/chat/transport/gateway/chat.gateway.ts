@@ -1,4 +1,4 @@
-import { Inject, Optional, UseFilters, UseGuards, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Inject, Optional, UseFilters, UseGuards, ValidationPipe } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -36,6 +36,7 @@ import type { ChatRealtimePort, ChatRepositoryPort } from '../../domain/ports';
 import type {
   ChatMessageDeletedEventPayload,
   ChatMessageEventPayload,
+  ChatMessageReactionEventPayload,
   ChatPresenceEventPayload,
   ChatReadEventPayload,
   ChatTypingEventPayload,
@@ -61,7 +62,6 @@ export class TypingClientDto {
 })
 @UseFilters(WsExceptionFilter)
 @UseGuards(WsJwtGuard, WsThrottlerGuard)
-@UsePipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }))
 export class ChatGateway
   implements OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, ChatRealtimePort
 {
@@ -169,6 +169,10 @@ export class ChatGateway
     this.emitToUsers(recipientIds, CHAT_WS_EVENTS.MESSAGE_DELETED, payload);
   }
 
+  emitReaction(recipientIds: readonly string[], payload: ChatMessageReactionEventPayload): void {
+    this.emitToUsers(recipientIds, CHAT_WS_EVENTS.REACTION, payload);
+  }
+
   @WsThrottlePublic()
   @SubscribeMessage(CHAT_WS_EVENTS.PING)
   async handlePing(
@@ -187,8 +191,34 @@ export class ChatGateway
   ): Promise<{ onlineUserIds: string[] }> {
     const friends = await this.friendshipRepository.getFriends(user.sub, PRESENCE_FANOUT_LIMIT);
     const friendIds = friends.map((f) => f.userId);
-    const onlineUserIds = await this.presenceService.filterOnlineUserIds(friendIds);
-    return { onlineUserIds };
+    const candidates = await this.presenceService.filterOnlineUserIds(friendIds);
+
+    // Reconcile Redis presence against live Socket.IO room membership so stale
+    // socket IDs left behind by server restarts never show offline users online.
+    if (!this.server || typeof this.server.in !== 'function' || candidates.length === 0) {
+      return { onlineUserIds: candidates };
+    }
+
+    const verified = await Promise.all(
+      candidates.map(async (friendId) => {
+        try {
+          const room = this.server.in(`${USER_ROOM_PREFIX}${friendId}`);
+          if (typeof room?.fetchSockets !== 'function') {
+            return friendId;
+          }
+          const sockets = await room.fetchSockets();
+          if (sockets.length > 0) {
+            return friendId;
+          }
+          await this.presenceService.clearUserPresence(friendId);
+          return null;
+        } catch {
+          return friendId;
+        }
+      }),
+    );
+
+    return { onlineUserIds: verified.filter((id): id is string => id !== null) };
   }
 
   @WsThrottle({ default: CHAT_THROTTLE_VALUES.wsTyping })
@@ -196,7 +226,10 @@ export class ChatGateway
   async handleTyping(
     @ConnectedSocket() _client: Socket,
     @WsCurrentUser() user: JwtPayload,
-    @MessageBody() body: TypingClientDto,
+    @MessageBody(
+      new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
+    )
+    body: TypingClientDto,
   ): Promise<{ ok: boolean }> {
     if (!body?.conversationId || typeof body.isTyping !== 'boolean') {
       return { ok: false };

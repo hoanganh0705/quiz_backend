@@ -159,14 +159,6 @@ export class NotificationPreferencesResponseDto {
   achievementEnabled!: boolean;
 
   @ApiProperty({
-    description: 'Whether tournament notifications are enabled',
-    example: true,
-  })
-  @Expose()
-  @IsBoolean()
-  tournamentEnabled!: boolean;
-
-  @ApiProperty({
     description: 'Whether rank change notifications are enabled',
     example: true,
   })

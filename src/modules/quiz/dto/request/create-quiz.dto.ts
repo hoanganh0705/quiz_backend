@@ -1,8 +1,5 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayUnique,
-  IsArray,
   IsIn,
   IsInt,
   IsOptional,
@@ -20,7 +17,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DEFAULT_SLUG_PATTERN } from '@/common/utils/slug.util';
 import {
   STORAGE_PUBLIC_ID_INVALID_MESSAGE,
-  STORAGE_PUBLIC_ID_TAIL_PATTERN,
+  STORAGE_PUBLIC_ID_PATTERN,
 } from '@/common/utils/storage-public-id.util';
 import {
   trimString,
@@ -142,7 +139,7 @@ export class CreateQuizDto {
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => trimStringToNullIfBlank(value))
   @IsString()
-  @Matches(STORAGE_PUBLIC_ID_TAIL_PATTERN, {
+  @Matches(STORAGE_PUBLIC_ID_PATTERN, {
     message: STORAGE_PUBLIC_ID_INVALID_MESSAGE,
   })
   imagePublicId?: string | null;
@@ -157,21 +154,6 @@ export class CreateQuizDto {
   @IsOptional()
   @IsUUID('7')
   categoryId?: string;
-
-  @ApiPropertyOptional({
-    description: 'UUIDs of associated tags (max 50)',
-    type: Array,
-    maxItems: 50,
-    format: 'uuid',
-    example: ['770e8400-e29b-71d4-a716-446655440000'],
-    nullable: true,
-  })
-  @IsOptional()
-  @IsArray()
-  @ArrayMaxSize(50)
-  @ArrayUnique()
-  @IsUUID('7', { each: true })
-  tagIds?: string[];
 
   @ApiProperty({
     description: 'Initial version metadata for the quiz',

@@ -3,6 +3,9 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { paymentConfig, type PaymentConfig } from '@/core/config';
 import { getCorrelationId } from '@/common/interceptors/correlation-id';
+
+import { EntitlementService } from '@/modules/vip/application/entitlement.service';
+
 import { PAYMENT_OUTBOX_EVENT_TYPES } from '../payment.constants';
 import {
   PaymentGatewayUnavailableError,
@@ -48,6 +51,7 @@ export type SettlementResult = {
   orderId?: string;
   attemptId?: string;
   orderType?: string;
+  userId?: string;
 };
 
 @Injectable()
@@ -64,6 +68,8 @@ export class PaymentSettlementService {
     private readonly logger: PinoLogger,
     @Optional()
     private readonly metrics?: PaymentMetricsService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   async handleWebhook(
@@ -130,7 +136,7 @@ export class PaymentSettlementService {
     const result = await this.settleNormalizedEvent(event, { skipPullback: false, correlationId });
     this.metrics?.recordWebhookReceived(event.provider, result.outcome);
     if (result.outcome === 'fulfillment_failed') {
-      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'coin_pack');
+      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'subscription_pass');
     } else if (result.outcome === 'requires_review') {
       this.metrics?.recordRequiresReview('settlement_anomaly');
     }
@@ -164,7 +170,7 @@ export class PaymentSettlementService {
     const result = await this.settleNormalizedEvent(event, { skipPullback: false, correlationId });
     this.metrics?.recordWebhookReceived(event.provider, result.outcome);
     if (result.outcome === 'fulfillment_failed') {
-      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'coin_pack');
+      this.metrics?.recordFulfillmentFailed(result.orderType ?? 'subscription_pass');
     } else if (result.outcome === 'requires_review') {
       this.metrics?.recordRequiresReview('settlement_anomaly');
     }
@@ -262,280 +268,292 @@ export class PaymentSettlementService {
     }
 
     // Single Atomic PostgreSQL Settlement Transaction
-    return this.repository.runInTransaction(async (tx) => {
-      const now = new Date();
-      const nowIso = now.toISOString();
+    const txResult = await this.repository.runInTransaction(
+      async (tx): Promise<SettlementResult> => {
+        const now = new Date();
+        const nowIso = now.toISOString();
 
-      const webhookInsert = await this.repository.insertWebhookEventIdempotentInTx(tx, {
-        provider: event.provider,
-        providerEventId: event.providerEventId,
-        eventType: event.eventType,
-        attemptId: attemptSnapshot.attemptId,
-        signatureValid: true,
-        processingStatus: 'received',
-        payload: event.rawPayload,
-        correlationId: options.correlationId,
-      });
-
-      if (!webhookInsert.inserted || !webhookInsert.row) {
-        return {
-          outcome: 'duplicate',
-          orderId: attemptSnapshot.orderId,
+        const webhookInsert = await this.repository.insertWebhookEventIdempotentInTx(tx, {
+          provider: event.provider,
+          providerEventId: event.providerEventId,
+          eventType: event.eventType,
           attemptId: attemptSnapshot.attemptId,
-        };
-      }
-
-      const webhookEventId = webhookInsert.row.webhookEventId;
-
-      const locked = await this.repository.lockOrderAndAttemptInTx(
-        tx,
-        attemptSnapshot.orderId,
-        attemptSnapshot.attemptId,
-      );
-
-      if (!locked) {
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
-          errorMessage: 'locked_order_missing',
-          processedAt: nowIso,
-        });
-        return { outcome: 'unknown_order' };
-      }
-
-      const { order, attempt } = locked;
-
-      if (PAID_ATTEMPT_STATUSES.has(attempt.status) || order.status === 'fulfilled') {
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
-          errorMessage: 'already_settled',
-          processedAt: nowIso,
-        });
-        return {
-          outcome: 'already_settled',
-          orderId: order.orderId,
-          attemptId: attempt.attemptId,
-        };
-      }
-
-      if (event.status !== 'PAID') {
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
-          errorMessage: `non_paid_status:${event.status}`,
-          processedAt: nowIso,
-        });
-        return {
-          outcome: 'ignored',
-          orderId: order.orderId,
-          attemptId: attempt.attemptId,
-        };
-      }
-
-      // 1. Amount / currency mismatch guard
-      if (event.amountMinor !== attempt.amountMinor || event.currency !== attempt.currency) {
-        assertAttemptTransition(attempt.status, 'amount_mismatch');
-        await this.repository.updateAttemptStatusInTx(tx, {
-          attemptId: attempt.attemptId,
-          expectedStatus: attempt.status,
-          expectedVersion: attempt.version,
-          nextStatus: 'amount_mismatch',
-          paidAmountMinor: event.amountMinor,
-          completedAt: nowIso,
-        });
-
-        assertOrderTransition(order.status, 'requires_review');
-        await this.repository.updateOrderStatusInTx(tx, {
-          orderId: order.orderId,
-          expectedStatus: order.status,
-          expectedVersion: order.version,
-          nextStatus: 'requires_review',
-          failureReason: `amount_mismatch:expected=${attempt.amountMinor}${attempt.currency},actual=${event.amountMinor}${event.currency}`,
-        });
-
-        await this.repository.enqueueOutboxEventInTx(tx, {
-          eventType: PAYMENT_OUTBOX_EVENT_TYPES.REQUIRES_REVIEW,
-          payload: {
-            orderId: order.orderId,
-            userId: order.userId,
-            reason: 'amount_mismatch',
-            expectedAmountMinor: attempt.amountMinor,
-            actualAmountMinor: event.amountMinor,
-            currency: order.currency,
-            occurredAt: nowIso,
-          },
-          idempotencyKey: `payment:review:${order.orderId}`,
+          signatureValid: true,
+          processingStatus: 'received',
+          payload: event.rawPayload,
           correlationId: options.correlationId,
         });
 
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
-          processedAt: nowIso,
-        });
+        if (!webhookInsert.inserted || !webhookInsert.row) {
+          return {
+            outcome: 'duplicate',
+            orderId: attemptSnapshot.orderId,
+            attemptId: attemptSnapshot.attemptId,
+          };
+        }
 
-        return {
-          outcome: 'requires_review',
-          orderId: order.orderId,
-          attemptId: attempt.attemptId,
-        };
-      }
+        const webhookEventId = webhookInsert.row.webhookEventId;
 
-      // 2. Late payment after local expiry/cancellation guard
-      if (attempt.status === 'expired' || attempt.status === 'cancelled') {
-        assertAttemptTransition(attempt.status, 'late_succeeded');
-        await this.repository.updateAttemptStatusInTx(tx, {
-          attemptId: attempt.attemptId,
-          expectedStatus: attempt.status,
-          expectedVersion: attempt.version,
-          nextStatus: 'late_succeeded',
-          paidAmountMinor: event.amountMinor,
-          completedAt: nowIso,
-        });
-
-        assertOrderTransition(order.status, 'requires_review');
-        await this.repository.updateOrderStatusInTx(tx, {
-          orderId: order.orderId,
-          expectedStatus: order.status,
-          expectedVersion: order.version,
-          nextStatus: 'requires_review',
-          paidAt: nowIso,
-          failureReason: `late_payment_after_${attempt.status}`,
-        });
-
-        await this.repository.enqueueOutboxEventInTx(tx, {
-          eventType: PAYMENT_OUTBOX_EVENT_TYPES.REQUIRES_REVIEW,
-          payload: {
-            orderId: order.orderId,
-            userId: order.userId,
-            reason: `late_payment_after_${attempt.status}`,
-            amountMinor: event.amountMinor,
-            currency: order.currency,
-            occurredAt: nowIso,
-          },
-          idempotencyKey: `payment:late:${order.orderId}`,
-          correlationId: options.correlationId,
-        });
-
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
-          processedAt: nowIso,
-        });
-
-        return {
-          outcome: 'requires_review',
-          orderId: order.orderId,
-          attemptId: attempt.attemptId,
-        };
-      }
-
-      // 3. Normal happy-path capture: pending → succeeded + paid → SAVEPOINT fulfillment
-      assertAttemptTransition(attempt.status, 'succeeded');
-      await this.repository.updateAttemptStatusInTx(tx, {
-        attemptId: attempt.attemptId,
-        expectedStatus: attempt.status,
-        expectedVersion: attempt.version,
-        nextStatus: 'succeeded',
-        paidAmountMinor: event.amountMinor,
-        completedAt: nowIso,
-      });
-
-      assertOrderTransition(order.status, 'paid');
-      const paidOrder = await this.repository.updateOrderStatusInTx(tx, {
-        orderId: order.orderId,
-        expectedStatus: order.status,
-        expectedVersion: order.version,
-        nextStatus: 'paid',
-        paidAt: nowIso,
-      });
-
-      if (!paidOrder) {
-        throw new Error(`Failed to transition order '${order.orderId}' to paid`);
-      }
-
-      const fulfillmentHandler = this.fulfillmentRegistry.getHandler(paidOrder.orderType);
-
-      try {
-        const fulfillment = await this.repository.runInSavepoint(tx, 'coin_fulfillment', () =>
-          fulfillmentHandler.fulfillInTx(tx, paidOrder, now),
+        const locked = await this.repository.lockOrderAndAttemptInTx(
+          tx,
+          attemptSnapshot.orderId,
+          attemptSnapshot.attemptId,
         );
 
-        assertOrderTransition(paidOrder.status, 'fulfilled');
-        await this.repository.updateOrderStatusInTx(tx, {
-          orderId: paidOrder.orderId,
-          expectedStatus: paidOrder.status,
-          expectedVersion: paidOrder.version,
-          nextStatus: 'fulfilled',
-          fulfillmentRef: fulfillment.fulfillmentRef,
-          fulfilledAt: nowIso,
+        if (!locked) {
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
+            errorMessage: 'locked_order_missing',
+            processedAt: nowIso,
+          });
+          return { outcome: 'unknown_order' };
+        }
+
+        const { order, attempt } = locked;
+
+        if (PAID_ATTEMPT_STATUSES.has(attempt.status) || order.status === 'fulfilled') {
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
+            errorMessage: 'already_settled',
+            processedAt: nowIso,
+          });
+          return {
+            outcome: 'already_settled',
+            orderId: order.orderId,
+            attemptId: attempt.attemptId,
+          };
+        }
+
+        if (event.status !== 'PAID') {
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'ignored', {
+            errorMessage: `non_paid_status:${event.status}`,
+            processedAt: nowIso,
+          });
+          return {
+            outcome: 'ignored',
+            orderId: order.orderId,
+            attemptId: attempt.attemptId,
+          };
+        }
+
+        // 1. Amount / currency mismatch guard
+        if (event.amountMinor !== attempt.amountMinor || event.currency !== attempt.currency) {
+          assertAttemptTransition(attempt.status, 'amount_mismatch');
+          await this.repository.updateAttemptStatusInTx(tx, {
+            attemptId: attempt.attemptId,
+            expectedStatus: attempt.status,
+            expectedVersion: attempt.version,
+            nextStatus: 'amount_mismatch',
+            paidAmountMinor: event.amountMinor,
+            completedAt: nowIso,
+          });
+
+          assertOrderTransition(order.status, 'requires_review');
+          await this.repository.updateOrderStatusInTx(tx, {
+            orderId: order.orderId,
+            expectedStatus: order.status,
+            expectedVersion: order.version,
+            nextStatus: 'requires_review',
+            failureReason: `amount_mismatch:expected=${attempt.amountMinor}${attempt.currency},actual=${event.amountMinor}${event.currency}`,
+          });
+
+          await this.repository.enqueueOutboxEventInTx(tx, {
+            eventType: PAYMENT_OUTBOX_EVENT_TYPES.REQUIRES_REVIEW,
+            payload: {
+              orderId: order.orderId,
+              userId: order.userId,
+              reason: 'amount_mismatch',
+              expectedAmountMinor: attempt.amountMinor,
+              actualAmountMinor: event.amountMinor,
+              currency: order.currency,
+              occurredAt: nowIso,
+            },
+            idempotencyKey: `payment:review:${order.orderId}`,
+            correlationId: options.correlationId,
+          });
+
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
+            processedAt: nowIso,
+          });
+
+          return {
+            outcome: 'requires_review',
+            orderId: order.orderId,
+            attemptId: attempt.attemptId,
+          };
+        }
+
+        // 2. Late payment after local expiry/cancellation guard
+        if (attempt.status === 'expired' || attempt.status === 'cancelled') {
+          assertAttemptTransition(attempt.status, 'late_succeeded');
+          await this.repository.updateAttemptStatusInTx(tx, {
+            attemptId: attempt.attemptId,
+            expectedStatus: attempt.status,
+            expectedVersion: attempt.version,
+            nextStatus: 'late_succeeded',
+            paidAmountMinor: event.amountMinor,
+            completedAt: nowIso,
+          });
+
+          assertOrderTransition(order.status, 'requires_review');
+          await this.repository.updateOrderStatusInTx(tx, {
+            orderId: order.orderId,
+            expectedStatus: order.status,
+            expectedVersion: order.version,
+            nextStatus: 'requires_review',
+            paidAt: nowIso,
+            failureReason: `late_payment_after_${attempt.status}`,
+          });
+
+          await this.repository.enqueueOutboxEventInTx(tx, {
+            eventType: PAYMENT_OUTBOX_EVENT_TYPES.REQUIRES_REVIEW,
+            payload: {
+              orderId: order.orderId,
+              userId: order.userId,
+              reason: `late_payment_after_${attempt.status}`,
+              amountMinor: event.amountMinor,
+              currency: order.currency,
+              occurredAt: nowIso,
+            },
+            idempotencyKey: `payment:late:${order.orderId}`,
+            correlationId: options.correlationId,
+          });
+
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
+            processedAt: nowIso,
+          });
+
+          return {
+            outcome: 'requires_review',
+            orderId: order.orderId,
+            attemptId: attempt.attemptId,
+          };
+        }
+
+        // 3. Normal happy-path capture: pending → succeeded + paid → SAVEPOINT fulfillment
+        assertAttemptTransition(attempt.status, 'succeeded');
+        await this.repository.updateAttemptStatusInTx(tx, {
+          attemptId: attempt.attemptId,
+          expectedStatus: attempt.status,
+          expectedVersion: attempt.version,
+          nextStatus: 'succeeded',
+          paidAmountMinor: event.amountMinor,
+          completedAt: nowIso,
         });
 
-        await this.repository.enqueueOutboxEventInTx(tx, {
-          eventType: PAYMENT_OUTBOX_EVENT_TYPES.ORDER_SETTLED,
-          payload: {
+        assertOrderTransition(order.status, 'paid');
+        const paidOrder = await this.repository.updateOrderStatusInTx(tx, {
+          orderId: order.orderId,
+          expectedStatus: order.status,
+          expectedVersion: order.version,
+          nextStatus: 'paid',
+          paidAt: nowIso,
+        });
+
+        if (!paidOrder) {
+          throw new Error(`Failed to transition order '${order.orderId}' to paid`);
+        }
+
+        const fulfillmentHandler = this.fulfillmentRegistry.getHandler(paidOrder.orderType);
+
+        try {
+          const fulfillment = await this.repository.runInSavepoint(tx, 'order_fulfillment', () =>
+            fulfillmentHandler.fulfillInTx(tx, paidOrder, now),
+          );
+
+          assertOrderTransition(paidOrder.status, 'fulfilled');
+          await this.repository.updateOrderStatusInTx(tx, {
             orderId: paidOrder.orderId,
-            userId: paidOrder.userId,
-            status: 'fulfilled',
-            amountMinor: paidOrder.amountMinor,
-            currency: paidOrder.currency,
-            productName: paidOrder.productSnapshot.name,
+            expectedStatus: paidOrder.status,
+            expectedVersion: paidOrder.version,
+            nextStatus: 'fulfilled',
             fulfillmentRef: fulfillment.fulfillmentRef,
-            coinsCredited: fulfillment.metadata?.coinsCredited,
-            newBalance: fulfillment.metadata?.newBalance,
-            occurredAt: nowIso,
-          },
-          idempotencyKey: `payment:settled:${paidOrder.orderId}`,
-          correlationId: options.correlationId,
-        });
+            fulfilledAt: nowIso,
+          });
 
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
-          processedAt: nowIso,
-        });
+          await this.repository.enqueueOutboxEventInTx(tx, {
+            eventType: PAYMENT_OUTBOX_EVENT_TYPES.ORDER_SETTLED,
+            payload: {
+              orderId: paidOrder.orderId,
+              userId: paidOrder.userId,
+              status: 'fulfilled',
+              amountMinor: paidOrder.amountMinor,
+              currency: paidOrder.currency,
+              productName: paidOrder.productSnapshot.name,
+              fulfillmentRef: fulfillment.fulfillmentRef,
+              occurredAt: nowIso,
+            },
+            idempotencyKey: `payment:settled:${paidOrder.orderId}`,
+            correlationId: options.correlationId,
+          });
 
-        return {
-          outcome: 'fulfilled',
-          orderId: paidOrder.orderId,
-          attemptId: attempt.attemptId,
-        };
-      } catch (fulfillmentError) {
-        const reason =
-          fulfillmentError instanceof Error ? fulfillmentError.message : String(fulfillmentError);
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
+            processedAt: nowIso,
+          });
 
-        assertOrderTransition(paidOrder.status, 'fulfillment_failed');
-        await this.repository.updateOrderStatusInTx(tx, {
-          orderId: paidOrder.orderId,
-          expectedStatus: paidOrder.status,
-          expectedVersion: paidOrder.version,
-          nextStatus: 'fulfillment_failed',
-          failureReason: reason.slice(0, 500),
-        });
+          return {
+            outcome: 'fulfilled',
+            orderId: paidOrder.orderId,
+            attemptId: attempt.attemptId,
+            userId: paidOrder.userId,
+            orderType: paidOrder.orderType,
+          };
+        } catch (fulfillmentError) {
+          const reason =
+            fulfillmentError instanceof Error ? fulfillmentError.message : String(fulfillmentError);
 
-        await this.repository.enqueueOutboxEventInTx(tx, {
-          eventType: PAYMENT_OUTBOX_EVENT_TYPES.FULFILLMENT_FAILED,
-          payload: {
+          assertOrderTransition(paidOrder.status, 'fulfillment_failed');
+          await this.repository.updateOrderStatusInTx(tx, {
+            orderId: paidOrder.orderId,
+            expectedStatus: paidOrder.status,
+            expectedVersion: paidOrder.version,
+            nextStatus: 'fulfillment_failed',
+            failureReason: reason.slice(0, 500),
+          });
+
+          await this.repository.enqueueOutboxEventInTx(tx, {
+            eventType: PAYMENT_OUTBOX_EVENT_TYPES.FULFILLMENT_FAILED,
+            payload: {
+              orderId: paidOrder.orderId,
+              userId: paidOrder.userId,
+              amountMinor: paidOrder.amountMinor,
+              currency: paidOrder.currency,
+              reason: reason.slice(0, 500),
+              occurredAt: nowIso,
+            },
+            idempotencyKey: `payment:fulfillment_failed:${paidOrder.orderId}`,
+            correlationId: options.correlationId,
+          });
+
+          await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
+            processedAt: nowIso,
+          });
+
+          this.logger.error({
+            event: 'payment_fulfillment_failed_after_capture',
             orderId: paidOrder.orderId,
             userId: paidOrder.userId,
-            amountMinor: paidOrder.amountMinor,
-            currency: paidOrder.currency,
-            reason: reason.slice(0, 500),
-            occurredAt: nowIso,
-          },
-          idempotencyKey: `payment:fulfillment_failed:${paidOrder.orderId}`,
-          correlationId: options.correlationId,
-        });
+            reason,
+            correlationId: options.correlationId,
+          });
 
-        await this.repository.updateWebhookEventStatusInTx(tx, webhookEventId, 'processed', {
-          processedAt: nowIso,
-        });
+          return {
+            outcome: 'fulfillment_failed',
+            orderId: paidOrder.orderId,
+            attemptId: attempt.attemptId,
+            orderType: paidOrder.orderType,
+          };
+        }
+      },
+    );
 
-        this.logger.error({
-          event: 'payment_fulfillment_failed_after_capture',
-          orderId: paidOrder.orderId,
-          userId: paidOrder.userId,
-          reason,
-          correlationId: options.correlationId,
-        });
+    if (
+      txResult.outcome === 'fulfilled' &&
+      txResult.orderType === 'subscription_pass' &&
+      txResult.userId
+    ) {
+      await this.entitlementService?.invalidateUserCache(txResult.userId);
+    }
 
-        return {
-          outcome: 'fulfillment_failed',
-          orderId: paidOrder.orderId,
-          attemptId: attempt.attemptId,
-          orderType: paidOrder.orderType,
-        };
-      }
-    });
+    return txResult;
   }
 
   private resolveProvider(providerParam: string): PaymentProvider {

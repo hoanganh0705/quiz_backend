@@ -16,7 +16,6 @@ export const SUPPORT_CATEGORY_IDS = [
   'account',
   'billing',
   'quiz-creation',
-  'tournaments',
   'privacy',
   'technical',
 ] as const;
@@ -35,7 +34,7 @@ export class ContactFormDto {
   @IsEmail()
   email!: string;
 
-  @ApiProperty({ description: 'Subject of the inquiry', example: 'Issue with tournament scoring' })
+  @ApiProperty({ description: 'Subject of the inquiry', example: 'Issue with quiz scoring' })
   @IsString()
   @IsNotEmpty()
   @MinLength(5)
@@ -86,7 +85,7 @@ export class FaqItemDto {
   @ApiProperty({ example: 'What is QuizHub?' })
   question!: string;
 
-  @ApiProperty({ example: 'QuizHub is an interactive multiplayer quiz and tournament platform.' })
+  @ApiProperty({ example: 'QuizHub is an interactive multiplayer quiz and learning platform.' })
   answer!: string;
 }
 

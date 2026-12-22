@@ -291,7 +291,7 @@ export class AchievementApplicationService {
     }
 
     return {
-      message: `Re-evaluation completed for user ${userId}. Awarded ${awarded} badge(s), ${errors} error(s).`,
+      message: `Re-evaluation completed. Awarded ${awarded} badge(s), ${errors} error(s).`,
       checked: results.length,
       awarded,
       errors,

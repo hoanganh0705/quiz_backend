@@ -57,7 +57,6 @@ const NOTIFICATION_PREFERENCES = {
   emailEnabled: true,
   pushEnabled: true,
   achievementEnabled: true,
-  tournamentEnabled: true,
   rankEnabled: true,
   friendEnabled: true,
   commentEnabled: true,

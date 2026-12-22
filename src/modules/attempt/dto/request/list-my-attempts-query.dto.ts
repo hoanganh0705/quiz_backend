@@ -68,17 +68,6 @@ export class ListMyAttemptsQueryDto {
   categoryId?: string;
 
   @ApiPropertyOptional({
-    description: 'Filter attempts by tag identifier',
-    type: String,
-    format: 'uuid',
-    example: '550e8400-e29b-71d4-a716-446655440102',
-    nullable: true,
-  })
-  @IsOptional()
-  @IsUUID('7')
-  tagId?: string;
-
-  @ApiPropertyOptional({
     description: 'Filter attempts created on or after this ISO 8601 timestamp',
     type: String,
     example: '2025-01-01T00:00:00.000Z',

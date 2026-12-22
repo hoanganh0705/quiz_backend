@@ -13,8 +13,6 @@ import { BaseOutboxProcessor } from '@/common/outbox/base-outbox-processor';
 import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
 import { REDIS_CIRCUIT_PORT } from '@/common/ports/redis-circuit.port';
 
-import { COIN_DOMAIN_EVENT_BUS } from '@/modules/coins/domain/events/coin-domain-event-bus.port';
-import { CoinGateway } from '@/modules/coins/transport/gateway/coin.gateway';
 import { EmailService } from '@/modules/email/email.service';
 import { NOTIFICATION_CHANNEL_SERVICE } from '@/modules/notification/domain/ports';
 
@@ -30,7 +28,6 @@ import type { DrizzleDB } from '@/core/database/database.module';
 import type { BaseOutboxRow } from '@/common/outbox/base-outbox-processor';
 import type { CacheProvider } from '@/common/ports/cache.provider';
 import type { RedisCircuitPort } from '@/common/ports/redis-circuit.port';
-import type { CoinDomainEventBusPort } from '@/modules/coins/domain/events/coin-domain-event-bus.port';
 import type { NotificationSenderPort } from '@/modules/notification/domain/ports';
 import type { NormalizedWebhookEvent } from '../../domain/types/payment.types';
 
@@ -53,9 +50,6 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
     @Inject(CACHE_PROVIDER) private readonly cache: CacheProvider,
     @Inject(REDIS_CIRCUIT_PORT) private readonly circuit: RedisCircuitPort,
-    private readonly coinGateway: CoinGateway,
-    @Inject(COIN_DOMAIN_EVENT_BUS)
-    private readonly coinEventBus: CoinDomainEventBusPort,
     @Inject(NOTIFICATION_CHANNEL_SERVICE)
     private readonly notificationChannel: NotificationSenderPort,
     private readonly emailService: EmailService,
@@ -181,44 +175,15 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
     const orderId = readString(payload.orderId);
     const amountMinor = Number(payload.amountMinor ?? 0);
     const currency = readString(payload.currency, 'VND');
-    const productName = readString(payload.productName, 'Coin Pack');
-    const coinsCredited =
-      typeof payload.coinsCredited === 'number' ? payload.coinsCredited : undefined;
-    const newBalance = typeof payload.newBalance === 'number' ? payload.newBalance : undefined;
+    const productName = readString(payload.productName, 'VIP Pass');
     const occurredAt = readString(payload.occurredAt, new Date().toISOString());
-
-    this.coinGateway.pushPaymentOrderUpdated({
-      userId,
-      orderId,
-      status: 'fulfilled',
-      amountMinor,
-      currency,
-      coinsCredited,
-      newBalance,
-      timestamp: occurredAt,
-    });
-
-    if (coinsCredited !== undefined && newBalance !== undefined) {
-      this.coinEventBus.emitBalanceChanged({
-        eventType: 'coin.balance_changed',
-        userId,
-        delta: coinsCredited,
-        newBalance,
-        reason: 'COIN_PACK_PURCHASE',
-        referenceType: 'payment_order',
-        referenceId: orderId,
-        timestamp: new Date(occurredAt),
-      });
-    }
 
     await this.notificationChannel.send({
       userId,
       type: 'payment_succeeded',
       title: 'Payment confirmed',
-      body: coinsCredited
-        ? `Your purchase of ${productName} succeeded (+${coinsCredited.toLocaleString('en-US')} coins).`
-        : `Your purchase of ${productName} succeeded.`,
-      metadata: { orderId, amountMinor, currency, coinsCredited },
+      body: `Your purchase of ${productName} succeeded.`,
+      metadata: { orderId, amountMinor, currency },
     });
 
     const userEmail = await this.lookupUserEmail(userId);
@@ -232,7 +197,6 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
           productName,
           amountMinor,
           currency,
-          coinsDelta: coinsCredited,
           occurredAt,
         },
         `payment-receipt-${orderId}`,
@@ -246,28 +210,16 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
   ): Promise<void> {
     const userId = readString(payload.userId);
     const orderId = readString(payload.orderId);
-    const amountMinor = Number(payload.amountMinor ?? payload.actualAmountMinor ?? 0);
-    const currency = readString(payload.currency, 'VND');
-    const occurredAt = readString(payload.occurredAt, new Date().toISOString());
     const status =
       eventType === PAYMENT_OUTBOX_EVENT_TYPES.FULFILLMENT_FAILED
         ? 'fulfillment_failed'
         : 'requires_review';
 
-    this.coinGateway.pushPaymentOrderUpdated({
-      userId,
-      orderId,
-      status,
-      amountMinor,
-      currency,
-      timestamp: occurredAt,
-    });
-
     await this.notificationChannel.send({
       userId,
       type: 'payment_action_required',
       title: 'Payment received — finalizing order',
-      body: `We received your payment for Order #${orderId.slice(0, 8)} and our team is finalizing your credit.`,
+      body: 'We received your payment for your recent order and our team is finalizing it.',
       metadata: { orderId, status, reason: payload.reason },
     });
   }
@@ -276,42 +228,17 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
     const userId = readString(payload.userId);
     const orderId = readString(payload.orderId);
     const refundId = readString(payload.refundId);
-    const status = readString(payload.orderStatus, 'refunded');
     const amountMinor = Number(payload.amountMinor ?? 0);
     const currency = readString(payload.currency, 'VND');
-    const productName = readString(payload.productName, 'Coin Pack');
-    const clawbackCoins =
-      typeof payload.clawbackCoins === 'number' ? payload.clawbackCoins : undefined;
+    const productName = readString(payload.productName, 'VIP Pass');
     const occurredAt = readString(payload.occurredAt, new Date().toISOString());
-
-    this.coinGateway.pushPaymentOrderUpdated({
-      userId,
-      orderId,
-      status,
-      amountMinor,
-      currency,
-      timestamp: occurredAt,
-    });
-
-    if (clawbackCoins !== undefined && clawbackCoins > 0) {
-      this.coinEventBus.emitBalanceChanged({
-        eventType: 'coin.balance_changed',
-        userId,
-        delta: -clawbackCoins,
-        newBalance: 0,
-        reason: 'COIN_PACK_REFUND',
-        referenceType: 'payment_order',
-        referenceId: orderId,
-        timestamp: new Date(occurredAt),
-      });
-    }
 
     await this.notificationChannel.send({
       userId,
       type: 'payment_refunded',
       title: 'Refund completed',
-      body: `Your refund of ${amountMinor.toLocaleString('en-US')} ${currency} for Order #${orderId.slice(0, 8)} has been completed.`,
-      metadata: { orderId, refundId, amountMinor, currency, clawbackCoins },
+      body: `Your refund of ${amountMinor.toLocaleString('en-US')} ${currency} for ${productName} has been completed.`,
+      metadata: { orderId, refundId, amountMinor, currency },
     });
 
     const userEmail = await this.lookupUserEmail(userId);
@@ -325,7 +252,6 @@ export class PaymentOutboxProcessorService extends BaseOutboxProcessor<BaseOutbo
           productName,
           amountMinor,
           currency,
-          coinsDelta: clawbackCoins,
           occurredAt,
         },
         `payment-refund-${refundId}`,

@@ -13,7 +13,7 @@
  *
  * This adapter represents the "correct" integration path per the cross-module
  * event contract. The RankingEventHandler (EXTERNAL_EVENT_BUS path) is kept
- * as a secondary fallback for other XP sources (tournament, achievement, bonus).
+ * as a secondary fallback for other XP sources (achievement, bonus).
  *
  * See: cross-module-integration-audit.md — Bug #1 fix
  */

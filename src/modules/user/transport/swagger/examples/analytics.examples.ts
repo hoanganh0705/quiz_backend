@@ -19,10 +19,6 @@ export const USER_ANALYTICS_EXAMPLE = {
       categoryId: '660e8400-e29b-71d4-a716-446655440000',
       name: 'Science',
     },
-    favoriteTag: {
-      tagId: '770e8400-e29b-71d4-a716-446655440111',
-      name: 'Physics',
-    },
     lastUpdated: '2026-06-05T01:00:00.000Z',
   },
   meta: { timestamp: EXAMPLE_TIMESTAMP },

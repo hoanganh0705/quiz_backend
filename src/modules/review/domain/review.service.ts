@@ -285,7 +285,6 @@ export class ReviewService {
       totalReviews: Number(dashboard.totalReviews ?? 0),
       averageRatingGiven: Number(dashboard.averageRatingGiven ?? 0),
       favoriteCategory: dashboard.favoriteCategory,
-      favoriteTag: dashboard.favoriteTag,
       lastUpdated: dashboard.lastUpdated,
     };
   }

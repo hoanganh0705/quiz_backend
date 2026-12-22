@@ -8,7 +8,6 @@ import type {
 } from '../domain/ports/quiz-repository.port';
 import type { QuizQuestionAuthorDto } from '../dto/response/quiz-question-author.dto';
 import type { QuizQuestionPlayerDto } from '../dto/response/quiz-question-player.dto';
-import type { QuizTagDto } from '../dto/response/quiz-tag.dto';
 import type { AuthorSummaryDto } from '../dto/response/author-summary.dto';
 import type { QuizResponseDto } from '../dto/response/quiz-response.dto';
 import type { QuizListItemDto } from '../dto/response/quiz-list-item.dto';
@@ -16,7 +15,6 @@ import type { QuizListItemDto } from '../dto/response/quiz-list-item.dto';
 export type QuizProjectionContext = {
   authorsByUserId?: Map<string, AuthorSummaryRow>;
   categoriesById?: Map<string, CategorySummaryRow>;
-  tagsByQuizId?: Map<string, QuizTagDto[]>;
   aggregatesByQuizId?: Map<string, QuizAggregatesRow>;
   questionCountByVersionId?: Map<string, number>;
 };
@@ -74,7 +72,6 @@ export class QuizResponseMapper {
   toQuizResponse(
     row: QuizWithPublishedVersionRow,
     publishedQuestions?: (QuizQuestionPlayerDto | QuizQuestionAuthorDto)[],
-    tags: QuizTagDto[] = [],
     context: QuizProjectionContext = EMPTY_CONTEXT,
   ): QuizResponseDto {
     const imageUrl = this.deriveImageUrl(row);
@@ -109,7 +106,6 @@ export class QuizResponseMapper {
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
         publishedVersion: null,
-        tags,
       };
     }
 
@@ -155,7 +151,6 @@ export class QuizResponseMapper {
         createdAt: row.createdAt,
         updatedAt: row.updatedAt,
         publishedVersion: null,
-        tags,
       };
     }
 
@@ -198,7 +193,6 @@ export class QuizResponseMapper {
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       publishedVersion,
-      tags,
     };
   }
 
@@ -206,12 +200,7 @@ export class QuizResponseMapper {
     row: QuizWithPublishedVersionRow,
     context: QuizProjectionContext = EMPTY_CONTEXT,
   ): QuizListItemDto {
-    const full = this.toQuizResponse(
-      row,
-      undefined,
-      context.tagsByQuizId?.get(row.quizId) ?? [],
-      context,
-    );
+    const full = this.toQuizResponse(row, undefined, context);
     const aggregates = context.aggregatesByQuizId?.get(row.quizId);
 
     return {
@@ -237,7 +226,6 @@ export class QuizResponseMapper {
       averageRating: aggregates?.averageRating ?? 0,
       reviewCount: aggregates?.reviewCount ?? 0,
       attemptCount: aggregates?.attemptCount ?? 0,
-      tags: full.tags,
     };
   }
 }

@@ -60,7 +60,6 @@ export const createUserProfilesDomain = (): SeedDomain => ({
           showAchievements: true,
           showActivity: true,
           showRankImprovement: true,
-          showTournamentActivity: true,
           createdAt: ctx.nowIso,
           updatedAt: ctx.nowIso,
         })),

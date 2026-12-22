@@ -22,10 +22,6 @@ export const REVIEW_DASHBOARD_EXAMPLE = {
       categoryId: '770e8400-e29b-71d4-a716-446655440001',
       name: 'Science',
     },
-    favoriteTag: {
-      tagId: '880e8400-e29b-71d4-a716-446655440002',
-      name: 'Biology',
-    },
     lastUpdated: '2026-07-15T08:00:00.000Z',
   },
   meta: { timestamp: EXAMPLE_TIMESTAMP },

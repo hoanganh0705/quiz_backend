@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common';
 import { ApiResponse } from '@/common/responses/api-response';
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 import type { AddBookmarkResponseDto } from '../../dto/response/add-bookmark-response.dto';
-import type { BookmarkCollectionAnalyticsResponseDto } from '../../dto/response/collection-analytics-response.dto';
 import type { BookmarkCollectionListResponseDto } from '../../dto/response/bookmark-collection-response.dto';
 import type { BookmarkListResponseDto } from '../../dto/response/bookmark-list-response.dto';
 import type { BookmarkStatsResponseDto } from '../../dto/response/bookmark-stats-response.dto';
@@ -20,7 +19,6 @@ import type { UpdateCollectionResponseDto } from '../../dto/response/collection-
  * Wrap a `{ items: T[], pagination: { kind, limit, hasNextPage, nextCursor } }`
  * payload as `{ data: T[], meta: { timestamp, pagination } }`.
  *
- * Mirrors `src/modules/tag/transport/presenters/tag.presenter.ts:wrapPaginatedDto`.
  * Used for the cursor-paginated search and recent-bookmarks endpoints whose
  * application-service return is a `{ items, pagination }` DTO. The canonical
  * envelope has to be a plain object (the interceptor's `isFormattedResponse()`
@@ -67,7 +65,6 @@ export class BookmarkPresenter {
   readonly listCollections = BookmarkPresenter.ok<BookmarkCollectionListResponseDto>;
   readonly createCollection = BookmarkPresenter.ok<CreateCollectionResponseDto>;
   readonly listBookmarksInCollection = BookmarkPresenter.ok<BookmarkListResponseDto>;
-  readonly getCollectionAnalytics = BookmarkPresenter.ok<BookmarkCollectionAnalyticsResponseDto>;
   readonly addBookmark = BookmarkPresenter.ok<AddBookmarkResponseDto>;
   readonly addBookmarksBulk = BookmarkPresenter.ok<BulkAddBookmarksResponseDto>;
   readonly removeBookmarksBulk = BookmarkPresenter.ok<BulkRemoveBookmarksResponseDto>;

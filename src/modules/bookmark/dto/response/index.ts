@@ -10,4 +10,3 @@ export * from './bookmark-status-response.dto';
 export * from './bookmark-stats-response.dto';
 export * from './recent-bookmarks-response.dto';
 export * from './search-bookmarks-response.dto';
-export * from './collection-analytics-response.dto';

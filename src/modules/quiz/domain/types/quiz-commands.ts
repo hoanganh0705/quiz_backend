@@ -17,7 +17,6 @@ export type CreateQuizCommand = {
     rewardXp: number;
   };
   categoryId: string | null;
-  tagIds: string[];
 };
 
 export type UpdateQuizCommand = {
@@ -30,5 +29,4 @@ export type UpdateQuizCommand = {
   isFeatured?: boolean;
   isHidden?: boolean;
   categoryId?: string | null;
-  tagIds?: string[] | null;
 };

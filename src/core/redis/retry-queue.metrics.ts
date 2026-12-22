@@ -25,7 +25,7 @@ export class RetryQueueMetrics {
    * call is cheap (`LLEN`) and degrades gracefully when Redis is
    * unreachable — a circuit-open or transport failure returns `-1`
    * so callers can render "unknown" rather than a misleading 0.
-   * @param tier Dead-letter tier (e.g. `attempt`, `coin`, `comment`).
+   * @param tier Dead-letter tier (e.g. `attempt`, `comment`).
    * @param deadLetterKey Full Redis key of the JSON list.
    */
   async getDlqSize(tier: string, deadLetterKey: string): Promise<number> {

@@ -33,8 +33,8 @@ const baseEvent = {
   eventType: 'external.xp.earned' as const,
   userId: 'u-1',
   amount: 10,
-  source: 'tournament' as const,
-  tournamentId: 't-1',
+  source: 'quiz_attempt' as const,
+  attemptId: 'a-1',
   timestamp: new Date(),
 };
 
@@ -60,7 +60,7 @@ describe('CommonExternalEventBus.publishXpEarned (mandatory idempotencyKey)', ()
     const pubSub = makePubSub();
     const bus = new CommonExternalEventBus(pubSub, makeCache(), makeLogger());
 
-    await bus.publishXpEarned({ ...baseEvent, idempotencyKey: 't-1:u-1:1' });
+    await bus.publishXpEarned({ ...baseEvent, idempotencyKey: 'xp:u-1:attempt:a-1' });
 
     expect(pubSub.publish as jest.Mock).toHaveBeenCalledTimes(1);
   });
@@ -81,10 +81,10 @@ describe('CommonExternalEventBus.replayAndDispatch', () => {
         eventType: 'external.xp.earned' as const,
         userId: 'u-1',
         amount: 10,
-        source: 'tournament' as const,
-        tournamentId: 't-1',
+        source: 'bonus' as const,
+        bonusId: 'b-1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        idempotencyKey: 't-1:u-1:1',
+        idempotencyKey: 'bonus:u-1:b-1',
       },
     ];
     eventsByBucket[targetKeyLate] = [
@@ -163,10 +163,10 @@ describe('CommonExternalEventBus.replayAndDispatch', () => {
         eventType: 'external.xp.earned' as const,
         userId: 'u-1',
         amount: 10,
-        source: 'tournament' as const,
-        tournamentId: 't-1',
+        source: 'bonus' as const,
+        bonusId: 'b-1',
         timestamp: '2026-01-01T00:00:00.000Z',
-        idempotencyKey: 't-1:u-1:1',
+        idempotencyKey: 'bonus:u-1:b-1',
       },
     ];
 

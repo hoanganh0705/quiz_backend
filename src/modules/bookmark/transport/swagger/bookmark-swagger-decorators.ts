@@ -15,7 +15,6 @@ import { ApiNoContent } from '@/common/swagger/swagger-decorators';
 
 import {
   AddBookmarkResponseDto,
-  BookmarkCollectionAnalyticsResponseDto,
   BookmarkCollectionListResponseDto,
   BookmarkListResponseDto,
   BookmarkStatsResponseDto,
@@ -34,7 +33,6 @@ import {
   BOOKMARK_ADDED_EXAMPLE,
   BOOKMARK_BULK_ADDED_EXAMPLE,
   BOOKMARK_BULK_REMOVED_EXAMPLE,
-  BOOKMARK_COLLECTION_ANALYTICS_EXAMPLE,
   BOOKMARK_COLLECTION_CREATED_EXAMPLE,
   BOOKMARK_COLLECTION_LIST_EXAMPLE,
   BOOKMARK_COLLECTION_UPDATED_EXAMPLE,
@@ -55,10 +53,6 @@ import {
   addBookmarkInternalErrorExample,
   addBookmarkNotFoundExample,
   addBookmarkUnauthorizedExample,
-  analyticsBadRequestExample,
-  analyticsInternalErrorExample,
-  analyticsNotFoundExample,
-  analyticsUnauthorizedExample,
   bulkAddBadRequestExample,
   bulkAddForbiddenExample,
   bulkAddInternalErrorExample,
@@ -265,22 +259,6 @@ export const ApiListBookmarksInCollectionResponse = (): MethodDecorator =>
     ApiInternalServerErrorResponse(problem.internalError(collectionBookmarksInternalErrorExample)),
   );
 
-// ─── GET /bookmarks/collections/:collectionId/analytics ─────────────────────
-
-export const ApiCollectionAnalyticsResponse = (): MethodDecorator =>
-  applyDecorators(
-    resourceOk<typeof BookmarkCollectionAnalyticsResponseDto>(
-      BookmarkCollectionAnalyticsResponseDto,
-      'Bookmark collection analytics returned.',
-      BOOKMARK_COLLECTION_ANALYTICS_EXAMPLE,
-    ),
-    ApiBadRequestResponse(problem.badRequest(analyticsBadRequestExample)),
-    ApiUnauthorizedResponse(problem.unauthorized(analyticsUnauthorizedExample)),
-    ApiForbiddenResponse(problem.forbidden(addBookmarkForbiddenExample)),
-    ApiNotFoundResponse(problem.notFound(analyticsNotFoundExample)),
-    ApiInternalServerErrorResponse(problem.internalError(analyticsInternalErrorExample)),
-  );
-
 // ─── POST /bookmarks/collections/:collectionId/quizzes ──────────────────────
 
 export const ApiAddBookmarkResponse = (): MethodDecorator =>
@@ -468,10 +446,6 @@ export const BOOKMARK_DTOS_FOR_CONTRACT_TEST: ReadonlyArray<string> = [
   'BookmarkCollectionListResponseDto',
   'CreateCollectionResponseDto',
   'UpdateCollectionResponseDto',
-  'BookmarkCollectionAnalyticsResponseDto',
-  'BookmarkCollectionAnalyticsSummaryDto',
-  'BookmarkCollectionAnalyticsTopCategoryDto',
-  'BookmarkCollectionAnalyticsTopTagDto',
   'BookmarkStatusResponseDto',
   'BookmarkStatusCollectionDto',
   'BookmarkListResponseDto',

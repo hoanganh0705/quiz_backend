@@ -67,7 +67,7 @@ export class RedisIoAdapter extends IoAdapter {
     this.redisClientsClosed = true;
 
     for (const client of [this.pubClient, this.subClient]) {
-      if (!client) continue;
+      if (!client || client.status === 'end') continue;
       try {
         await client.quit();
       } catch {

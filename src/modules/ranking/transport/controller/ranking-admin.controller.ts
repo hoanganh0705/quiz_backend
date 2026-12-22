@@ -1,12 +1,4 @@
-import {
-  Controller,
-  Get,
-  Post,
-  Query,
-  HttpCode,
-  HttpStatus,
-  applyDecorators,
-} from '@nestjs/common';
+import { Controller, Post, Query, HttpCode, HttpStatus, applyDecorators } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiForbiddenResponse,
@@ -25,8 +17,8 @@ import {
   RecalculateQueryDto,
   PeriodResetQueryDto,
 } from '../../dto/request/ranking-admin-query.dto';
+import type { RankingPeriodEnum } from '../../dto/request/leaderboard-query.dto';
 import {
-  RankingStatusResponseDto,
   RecalculateResponseDto,
   PeriodResetResponseDto,
   ConsistencyReportResponseDto,
@@ -123,14 +115,26 @@ export class RankingAdminController {
   async triggerPeriodReset(@Query() query: PeriodResetQueryDto) {
     let result: PeriodResetResponseDto;
     if (query.period) {
-      const period = mapRankingPeriodEnumToDomain(query.period);
-      await this.periodResetService.executeReset(period, new Date());
-      result = { message: `Period reset initiated for ${query.period}`, period: query.period };
+      const period = mapRankingPeriodEnumToDomain(query.period as unknown as RankingPeriodEnum);
+      const resetResult = await this.periodResetService.forceReset(period, new Date());
+      result = {
+        message: `Period reset completed for ${query.period} (${resetResult.usersAffected} users affected)`,
+        period: query.period,
+        usersAffected: resetResult.usersAffected,
+      };
     } else {
-      await this.periodResetService.performDailyReset();
-      await this.periodResetService.performWeeklyReset();
-      await this.periodResetService.performMonthlyReset();
-      result = { message: 'Period reset initiated for all due periods', period: 'all' };
+      const daily = await this.periodResetService.performDailyReset();
+      const weekly = await this.periodResetService.performWeeklyReset();
+      const monthly = await this.periodResetService.performMonthlyReset();
+      const usersAffected = daily.usersAffected + weekly.usersAffected + monthly.usersAffected;
+      result = {
+        message:
+          usersAffected > 0
+            ? `Scheduled period reset completed (${usersAffected} users affected)`
+            : 'No scheduled period resets were due at this UTC time',
+        period: 'all',
+        usersAffected,
+      };
     }
     return this.presenter.triggerPeriodReset(result);
   }

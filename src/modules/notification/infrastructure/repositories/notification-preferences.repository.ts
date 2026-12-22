@@ -63,7 +63,6 @@ export class NotificationPreferencesRepository implements NotificationPreference
       emailEnabled: prefs.emailEnabled ?? true,
       pushEnabled: prefs.pushEnabled ?? true,
       achievementEnabled: prefs.achievementEnabled ?? true,
-      tournamentEnabled: prefs.tournamentEnabled ?? true,
       rankEnabled: prefs.rankEnabled ?? true,
       friendEnabled: prefs.friendEnabled ?? true,
       commentEnabled: prefs.commentEnabled ?? true,
@@ -81,8 +80,6 @@ export class NotificationPreferencesRepository implements NotificationPreference
       pushEnabled: prefs.pushEnabled ?? sql`${notificationPreferences.pushEnabled}`,
       achievementEnabled:
         prefs.achievementEnabled ?? sql`${notificationPreferences.achievementEnabled}`,
-      tournamentEnabled:
-        prefs.tournamentEnabled ?? sql`${notificationPreferences.tournamentEnabled}`,
       rankEnabled: prefs.rankEnabled ?? sql`${notificationPreferences.rankEnabled}`,
       friendEnabled: prefs.friendEnabled ?? sql`${notificationPreferences.friendEnabled}`,
       commentEnabled: prefs.commentEnabled ?? sql`${notificationPreferences.commentEnabled}`,
@@ -123,7 +120,6 @@ export class NotificationPreferencesRepository implements NotificationPreference
       emailEnabled: row.emailEnabled,
       pushEnabled: row.pushEnabled,
       achievementEnabled: row.achievementEnabled,
-      tournamentEnabled: row.tournamentEnabled,
       rankEnabled: row.rankEnabled,
       friendEnabled: row.friendEnabled,
       commentEnabled: row.commentEnabled,

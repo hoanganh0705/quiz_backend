@@ -15,7 +15,7 @@ Use this skill when authoring, reviewing, or refactoring code in the NestJS back
    - Required: `isAttemptsLive`, `RealtimeNotificationService`, `admin-users`, `attemptHelper`.
 
 2. **Domain-Driven Ubiquitous Language**:
-   - Every class, method, and variable must reflect real domain models (`Quiz`, `Attempt`, `User`, `Role`, `AuditLog`, `Coin`).
+   - Every class, method, and variable must reflect real domain models (`Quiz`, `Attempt`, `User`, `Role`, `AuditLog`, `Payment`).
    - Boolean variables must be prefixed with semantic auxiliary verbs (`is`, `has`, `can`, `should`, `are`) paired with the domain capability:
      - `isAttemptsLive` (not `isPhase4Live`)
      - `hasRole`

@@ -51,6 +51,21 @@ export const AuthProblemCodeMapping = {
     title: 'BadRequest',
     typeUri: 'https://api.quiz.local/problems/auth-invalid-token',
   },
+  AUTH_INVALID_OTP: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/auth-invalid-otp',
+  },
+  AUTH_OTP_EXPIRED: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/auth-otp-expired',
+  },
+  AUTH_OTP_MAX_ATTEMPTS: {
+    status: HttpStatus.BAD_REQUEST,
+    title: 'BadRequest',
+    typeUri: 'https://api.quiz.local/problems/auth-otp-max-attempts',
+  },
   AUTH_INVALID_CURRENT_PASSWORD: {
     status: HttpStatus.UNAUTHORIZED,
     title: 'Unauthorized',

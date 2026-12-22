@@ -61,6 +61,7 @@ describe('LeaderboardRepository (keyset pagination)', () => {
         displayName: 'Alice',
         username: 'alice',
         avatarUrl: null,
+        isVip: false,
         xp: 800,
         rank: 4,
         denseRank: 4,

@@ -19,7 +19,6 @@ export class QuizRecommendationRepository implements QuizRecommendationRepositor
     limit: number;
   }): Promise<ScoredQuizRow[]> {
     const WEIGHT_CATEGORY = 50;
-    const WEIGHT_TAG = 30;
     const WEIGHT_POPULARITY = 10;
     const WEIGHT_TRENDING = 10;
 
@@ -42,17 +41,6 @@ export class QuizRecommendationRepository implements QuizRecommendationRepositor
         FROM user_attempted_quizzes uaq
         INNER JOIN quizzes q ON q.quiz_id = uaq.quiz_id
         WHERE q.category_id IS NOT NULL
-      ),
-      user_tags AS (
-        SELECT DISTINCT qt.tag_id
-        FROM user_attempted_quizzes uaq
-        INNER JOIN quiz_tags qt ON qt.quiz_id = uaq.quiz_id
-      ),
-      candidate_tag_matches AS (
-        SELECT qt.quiz_id, COUNT(DISTINCT qt.tag_id)::int AS tag_match_count
-        FROM quiz_tags qt
-        INNER JOIN user_tags ut ON ut.tag_id = qt.tag_id
-        GROUP BY qt.quiz_id
       ),
       scored AS (
         SELECT
@@ -83,12 +71,10 @@ export class QuizRecommendationRepository implements QuizRecommendationRepositor
           qv.archived_at AS "publishedVersionArchivedAt",
           qv.updated_at AS "publishedVersionUpdatedAt",
           CASE WHEN uc.category_id IS NOT NULL THEN 1 ELSE 0 END AS "categoryMatchCount",
-          COALESCE(ctm.tag_match_count, 0) AS "tagMatchCount",
           COALESCE(qs.popularity_score::numeric, 0)::float8 AS "popularityScore",
           COALESCE(qs.trending_score::numeric, 0)::float8 AS "trendingScore",
           (
             ${WEIGHT_CATEGORY} * (CASE WHEN uc.category_id IS NOT NULL THEN 1 ELSE 0 END)
-            + ${WEIGHT_TAG} * COALESCE(ctm.tag_match_count, 0)
             + ${WEIGHT_POPULARITY} * COALESCE(qs.popularity_score::numeric, 0)
             + ${WEIGHT_TRENDING} * COALESCE(qs.trending_score::numeric, 0)
           )::float8 AS "recommendationScore"
@@ -96,7 +82,6 @@ export class QuizRecommendationRepository implements QuizRecommendationRepositor
         INNER JOIN quiz_versions qv ON q.published_version_id = qv.quiz_version_id
         LEFT JOIN quiz_stats qs ON q.quiz_id = qs.quiz_id
         LEFT JOIN user_categories uc ON q.category_id = uc.category_id
-        LEFT JOIN candidate_tag_matches ctm ON q.quiz_id = ctm.quiz_id
         WHERE q.deleted_at IS NULL
           AND q.is_hidden = false
           AND NOT EXISTS (

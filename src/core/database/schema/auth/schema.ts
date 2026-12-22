@@ -34,11 +34,6 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     role: userRole().default('user').notNull(),
     isVerified: boolean('is_verified').default(false).notNull(),
-    emailVerificationTokenHash: text('email_verification_token_hash'),
-    emailVerificationExpiresAt: timestamp('email_verification_expires_at', {
-      withTimezone: true,
-      mode: 'string',
-    }),
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true, mode: 'string' }),
     passwordChangedAt: timestamp('password_changed_at', { withTimezone: true, mode: 'string' }),
     currentStreak: integer('current_streak').default(0).notNull(),
@@ -49,6 +44,7 @@ export const users = pgTable(
     // `docs/plans/user-streak-system.md` §3.1 reads this column to
     // derive the next cache state.
     lastStreakDay: date('last_streak_day'),
+    vipExpiresAt: timestamp('vip_expires_at', { withTimezone: true, mode: 'string' }),
     settings: jsonb().default({}).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
@@ -68,12 +64,12 @@ export const users = pgTable(
     uniqueIndex('uq_users_username_active')
       .using('btree', table.username.asc().nullsLast().op('text_ops'))
       .where(sql`deleted_at IS NULL`),
-    index('idx_users_email_verification_token_active')
-      .using('btree', table.emailVerificationTokenHash.asc().nullsLast().op('text_ops'))
-      .where(sql`deleted_at IS NULL AND is_verified = false`),
     index('idx_users_search_vector')
       .using('gin', table.userSearchVector)
       .where(sql`deleted_at IS NULL`),
+    index('idx_users_vip_expires_at')
+      .using('btree', table.vipExpiresAt.asc().nullsLast().op('timestamptz_ops'))
+      .where(sql`vip_expires_at IS NOT NULL`),
     check('users_email_len', sql`(length((email)::text) >= 3) AND (length((email)::text) <= 255)`),
     check('users_email_like', sql`POSITION(('@'::text) IN (email)) > 1`),
     check('users_settings_object', sql`jsonb_typeof(settings) = 'object'::text`),
@@ -176,6 +172,57 @@ export const passwordResetTokens = pgTable(
     index('idx_password_reset_tokens_hash_active')
       .using('btree', table.tokenHash.asc().nullsLast().op('text_ops'))
       .where(sql`is_active = true AND used_at IS NULL AND revoked_at IS NULL`),
+  ],
+);
+
+// =============================================================================
+// emailVerificationOtps
+// =============================================================================
+
+/**
+ * 6-digit email verification OTP challenges.
+ *
+ * Stores only an HMAC-SHA256 hash (`otp_hash`) bound to `(otp_id, user_id, otp)`.
+ * The partial unique index `uq_email_verification_otps_user_active` enforces at
+ * most one active, unused, unrevoked OTP per user at the database level.
+ */
+export const emailVerificationOtps = pgTable(
+  'email_verification_otps',
+  {
+    otpId: uuid('otp_id')
+      .default(sql`uuidv7()`)
+      .primaryKey()
+      .notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.userId, { onDelete: 'cascade' }),
+    otpHash: text('otp_hash').notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    maxAttempts: integer('max_attempts').default(5).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true, mode: 'string' }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'string' }),
+    isActive: boolean('is_active').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_email_verification_otps_user_active')
+      .using('btree', table.userId.asc().nullsLast().op('uuid_ops'))
+      .where(sql`is_active = true AND used_at IS NULL AND revoked_at IS NULL`),
+    index('idx_email_verification_otps_expires_at').using(
+      'btree',
+      table.expiresAt.asc().nullsLast().op('timestamptz_ops'),
+    ),
+    check(
+      'chk_email_verification_otps_attempts_bounds',
+      sql`attempts >= 0 AND attempts <= max_attempts AND max_attempts > 0`,
+    ),
+    check(
+      'chk_email_verification_otps_state_consistency',
+      sql`(used_at IS NULL OR is_active = false) AND (revoked_at IS NULL OR is_active = false) AND NOT (used_at IS NOT NULL AND revoked_at IS NOT NULL)`,
+    ),
   ],
 );
 

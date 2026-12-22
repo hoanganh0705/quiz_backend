@@ -14,13 +14,19 @@ import { RateLimitExceededError, TokenReuseDetectedError } from './errors';
 import { CACHE_PROVIDER, type CacheProvider } from './ports/cache.provider';
 import { SessionService } from './session.service';
 
+import type { ResendOtpQuotaResult } from '@/common/ports/cache.provider';
 import type { RefreshTokenPayload, SessionRequestContext } from '../types/auth-context.types';
 import type { SessionRecord } from './ports/session-repository.port';
 
-type RateLimitBucket = 'login_ip' | 'login_user' | 'refresh_ip' | 'refresh_user';
+type RateLimitBucket =
+  'login_ip' | 'login_user' | 'refresh_ip' | 'refresh_user' | 'verify_email_account';
 
 const FAIL_OPEN_BUCKETS: ReadonlySet<RateLimitBucket> = new Set(['login_ip', 'refresh_ip']);
-const FAIL_CLOSED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set(['login_user', 'refresh_user']);
+const FAIL_CLOSED_BUCKETS: ReadonlySet<RateLimitBucket> = new Set([
+  'login_user',
+  'refresh_user',
+  'verify_email_account',
+]);
 
 const isComparableDeviceType = (value: string | null | undefined): boolean =>
   typeof value === 'string' && value.length > 0 && value !== 'unknown';
@@ -107,6 +113,62 @@ export class SecurityService {
   async enforceRefreshRateLimit(context: SessionRequestContext, userId: string): Promise<void> {
     await this.enforceRateLimit('refresh_ip', context.ipAddress ?? 'unknown');
     await this.enforceRateLimit('refresh_user', userId);
+  }
+
+  async enforceVerifyEmailAccountRateLimit(normalizedEmailHash: string): Promise<void> {
+    await this.enforceRateLimit('verify_email_account', normalizedEmailHash);
+  }
+
+  async acquireVerificationOtpResendQuota(
+    userId: string,
+    cooldownSeconds: number,
+    hourlyLimit: number,
+  ): Promise<'allowed' | 'cooldown'> {
+    const cooldownKey = `auth:otp_resend:cooldown:${userId}`;
+    const hourlyKey = `auth:otp_resend:hourly:${userId}`;
+    const hourlyWindowSeconds = 3_600;
+
+    let result: ResendOtpQuotaResult;
+    try {
+      result = await this.cacheProvider.acquireResendOtpQuota(
+        cooldownKey,
+        hourlyKey,
+        cooldownSeconds,
+        hourlyLimit,
+        hourlyWindowSeconds,
+      );
+    } catch (error) {
+      this.logger?.warn({
+        event: 'auth_otp_resend_quota_fail_closed',
+        userId,
+        message: error instanceof Error ? error.message : 'Unknown redis error',
+      });
+      throw new RateLimitExceededError();
+    }
+
+    if (result.allowed) {
+      return 'allowed';
+    }
+
+    if (result.reason === 'cooldown') {
+      this.logger?.info({
+        event: 'auth_otp_resend_cooldown_active',
+        userId,
+        retryAfterSeconds: result.retryAfterSeconds,
+      });
+      return 'cooldown';
+    }
+
+    this.logger?.warn({
+      event:
+        result.reason === 'unavailable'
+          ? 'auth_otp_resend_quota_fail_closed'
+          : 'auth_otp_resend_hourly_limit_exceeded',
+      userId,
+      reason: result.reason,
+      retryAfterSeconds: result.retryAfterSeconds,
+    });
+    throw new RateLimitExceededError();
   }
 
   async tryAcquireLoginUnverifiedVerificationEmailSlot(userId: string): Promise<boolean> {

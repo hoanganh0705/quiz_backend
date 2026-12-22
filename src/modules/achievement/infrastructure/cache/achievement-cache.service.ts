@@ -293,7 +293,6 @@ export class AchievementCacheService implements AchievementCachePort {
       perfect_score: ['perfect_score'],
       'ranking.rank_changed': ['rank', 'rank_period'],
       'ranking.milestone': ['rank', 'rank_period'],
-      'tournament.won': ['tournament_win'],
       'user.streak_updated': ['streak'],
       'xp.added': ['xp_total'],
       'user.created': ['count'],

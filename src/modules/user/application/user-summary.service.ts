@@ -2,10 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { QUIZ_LISTING_PORT, type QuizListingPort } from '@/modules/quiz/domain/analytics';
 import { SocialService } from '@/modules/social/domain/services/social.service';
-import {
-  COIN_REPOSITORY_PORT,
-  type CoinRepositoryPort,
-} from '@/modules/coins/domain/ports/coin-repository.port';
+import { isVipActiveAt } from '@/modules/vip/vip.constants';
 import { UserDomainService } from '../domain/user.service';
 import { projectLevel, resolveLevelTitleLabel } from '../domain/types/level.types';
 import { UserResponseMapper } from '../mappers/user-response.mapper';
@@ -23,8 +20,6 @@ export class UserSummaryService {
     @Inject(QUIZ_LISTING_PORT)
     private readonly quizListing: QuizListingPort,
     private readonly socialService: SocialService,
-    @Inject(COIN_REPOSITORY_PORT)
-    private readonly coinRepository: CoinRepositoryPort,
   ) {}
 
   async assertProfileVisible(targetUserId: string, requesterId: string | null): Promise<void> {
@@ -42,13 +37,12 @@ export class UserSummaryService {
     options?: {
       showStatistics?: boolean;
       preloadedAnalytics?: UserAnalyticsResponseDto | null;
-      preloadedWallet?: { balance: number } | null;
     },
   ): Promise<UserSummaryResponseDto> {
     const isOwner = requesterId !== null && requesterId === targetUserId;
     const includeStats = isOwner || (options?.showStatistics ?? true);
 
-    const [me, quizAnalytics, userAnalytics, socialCounts, wallet] = await Promise.all([
+    const [me, quizAnalytics, userAnalytics, socialCounts] = await Promise.all([
       this.userDomainService.getMe(targetUserId),
       this.quizListing.getMyQuizAnalytics(targetUserId),
       options?.preloadedAnalytics !== undefined
@@ -57,18 +51,16 @@ export class UserSummaryService {
           ? this.userDomainService.getUserAnalytics(targetUserId, requesterId)
           : Promise.resolve(null),
       this.socialService.getSocialCounts(targetUserId),
-      options?.preloadedWallet !== undefined
-        ? Promise.resolve(options.preloadedWallet)
-        : isOwner
-          ? this.coinRepository.getWallet(targetUserId)
-          : Promise.resolve(null),
     ]);
 
     const level = projectLevel(me.xpTotal);
+    const isVip = isVipActiveAt(me.vipExpiresAt);
 
     return {
       userId: me.userId,
       username: me.username,
+      isVip,
+      ...(isOwner ? { vipExpiresAt: isVip ? (me.vipExpiresAt ?? null) : null } : {}),
       displayName: me.displayName,
       avatarUrl: this.mapper.resolveAvatarUrl(me.avatarPublicId, me.avatarUrl),
       bio: me.bio,
@@ -92,7 +84,6 @@ export class UserSummaryService {
       followers: socialCounts.followerCount,
       following: socialCounts.followingCount,
       friends: socialCounts.friendCount,
-      coinBalance: isOwner ? (wallet?.balance ?? 0) : null,
     };
   }
 

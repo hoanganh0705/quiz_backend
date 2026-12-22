@@ -17,6 +17,11 @@ import {
   type RankingDomainEventBusPort,
 } from '../../domain/ports/ranking-event-bus.port';
 
+export const RANKING_CRON_JOBS = Object.freeze({
+  DIRTY_RANKINGS: 'ranking-dirty-rankings',
+  CONSISTENCY_CHECK: 'ranking-consistency-check',
+});
+
 const LOCK_TTL_MS = Object.freeze({
   /** 1-minute TTL — dirty rankings processing should complete in seconds */
   DIRTY_RANKINGS: 1 * 60 * 1000,
@@ -56,7 +61,7 @@ export class RankingSchedulerService {
    * The work is idempotent: `processDirtyRankings` deletes work items
    * by ID after processing, so duplicate processing is prevented.
    */
-  @Cron('*/30 * * * * *')
+  @Cron('*/30 * * * * *', { name: RANKING_CRON_JOBS.DIRTY_RANKINGS })
   async handleDirtyRankings(): Promise<void> {
     const lockKey = 'ranking:cron:dirty-rankings';
     const result = await acquireSchedulerLockOrRecordSkip({
@@ -229,7 +234,7 @@ export class RankingSchedulerService {
    * - Users with XP but no rank assigned
    * - XP mismatches between computed and stored values
    */
-  @Cron('0 4 * * *')
+  @Cron('0 4 * * *', { name: RANKING_CRON_JOBS.CONSISTENCY_CHECK })
   async handleConsistencyCheck(): Promise<void> {
     const lockKey = 'ranking:cron:consistency';
     const result = await acquireSchedulerLockOrRecordSkip({

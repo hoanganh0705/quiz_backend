@@ -9,9 +9,5 @@ export interface UserAnalytics {
     categoryId: string;
     name: string;
   } | null;
-  favoriteTag: {
-    tagId: string;
-    name: string;
-  } | null;
   lastUpdated: string;
 }

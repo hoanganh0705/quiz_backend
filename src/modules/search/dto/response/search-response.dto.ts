@@ -66,17 +66,6 @@ export class SearchCategoryResultDto {
   slug!: string | null;
 }
 
-export class SearchTagResultDto {
-  @ApiProperty({
-    description: 'Tag identifier',
-    example: '990e8400-e29b-71d4-a716-446655440000',
-  })
-  tagId!: string;
-
-  @ApiProperty({ description: 'Tag name', example: 'typescript' })
-  name!: string;
-}
-
 export class SearchResponseDto {
   @ApiProperty({ description: 'The query string echoed back as performed', example: 'nestjs' })
   query!: string;
@@ -131,11 +120,4 @@ export class SearchResponseDto {
     default: [],
   })
   categories!: SearchCategoryResultDto[];
-
-  @ApiProperty({
-    description: 'Matching tags, ordered by relevance',
-    type: () => [SearchTagResultDto],
-    default: [],
-  })
-  tags!: SearchTagResultDto[];
 }

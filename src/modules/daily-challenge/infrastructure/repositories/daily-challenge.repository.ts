@@ -6,10 +6,13 @@ import type { DrizzleDB } from '@/core/database/database.module';
 import {
   dailyChallenge,
   dailyChallengeAttempt,
+  dailyChallengeFreezeDays,
   quizzes,
   quizVersions,
   categories,
+  userStreakFreezeBalances,
 } from '@/core/database/schema';
+import type { StreakFreezeMilestone } from '../../domain/daily-challenge-streak.util';
 import type {
   DailyChallengeAttemptRow,
   DailyChallengeHistoryCursor,
@@ -17,6 +20,7 @@ import type {
   DailyChallengeRepositoryPort,
   DailyChallengeRow,
   DailyChallengeTx,
+  StreakFreezeBalanceRow,
 } from '../../domain/ports/daily-challenge-repository.port';
 
 export type { DailyChallengeTx };
@@ -170,6 +174,162 @@ export class DailyChallengeRepository implements DailyChallengeRepositoryPort {
       .limit(366);
 
     return rows.map((row) => row.challengeDate);
+  }
+
+  async getStreakFreezeBalance(userId: string): Promise<StreakFreezeBalanceRow> {
+    const [row] = await this.db
+      .select({
+        freezeCount: userStreakFreezeBalances.freezeCount,
+        lastMilestoneAwarded: userStreakFreezeBalances.lastMilestoneAwarded,
+      })
+      .from(userStreakFreezeBalances)
+      .where(eq(userStreakFreezeBalances.userId, userId))
+      .limit(1);
+
+    return row ?? { freezeCount: 0, lastMilestoneAwarded: 0 };
+  }
+
+  async getFrozenChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]> {
+    const rows = await this.db
+      .select({ frozenDate: dailyChallengeFreezeDays.frozenDate })
+      .from(dailyChallengeFreezeDays)
+      .where(
+        and(
+          eq(dailyChallengeFreezeDays.userId, userId),
+          sql`${dailyChallengeFreezeDays.frozenDate} <= ${maxDate}`,
+        ),
+      )
+      .orderBy(desc(dailyChallengeFreezeDays.frozenDate))
+      .limit(90);
+
+    return rows.map((row) => row.frozenDate);
+  }
+
+  async consumeStreakFreezeForDate(params: {
+    userId: string;
+    frozenDate: string;
+    nowIso: string;
+  }): Promise<{ applied: boolean; freezeCount: number; lastMilestoneAwarded: number }> {
+    return this.db.transaction(async (tx) => {
+      const [balance] = await tx
+        .select({
+          freezeCount: userStreakFreezeBalances.freezeCount,
+          lastMilestoneAwarded: userStreakFreezeBalances.lastMilestoneAwarded,
+        })
+        .from(userStreakFreezeBalances)
+        .where(eq(userStreakFreezeBalances.userId, params.userId))
+        .for('update')
+        .limit(1);
+
+      if (!balance || balance.freezeCount < 1) {
+        return {
+          applied: false,
+          freezeCount: balance?.freezeCount ?? 0,
+          lastMilestoneAwarded: balance?.lastMilestoneAwarded ?? 0,
+        };
+      }
+
+      const inserted = await tx
+        .insert(dailyChallengeFreezeDays)
+        .values({
+          userId: params.userId,
+          frozenDate: params.frozenDate,
+          consumedAt: params.nowIso,
+        })
+        .onConflictDoNothing({
+          target: [dailyChallengeFreezeDays.userId, dailyChallengeFreezeDays.frozenDate],
+        })
+        .returning({ freezeDayId: dailyChallengeFreezeDays.freezeDayId });
+
+      if (inserted.length === 0) {
+        return {
+          applied: false,
+          freezeCount: balance.freezeCount,
+          lastMilestoneAwarded: balance.lastMilestoneAwarded,
+        };
+      }
+
+      const nextCount = balance.freezeCount - 1;
+      await tx
+        .update(userStreakFreezeBalances)
+        .set({
+          freezeCount: nextCount,
+          updatedAt: params.nowIso,
+        })
+        .where(eq(userStreakFreezeBalances.userId, params.userId));
+
+      return {
+        applied: true,
+        freezeCount: nextCount,
+        lastMilestoneAwarded: balance.lastMilestoneAwarded,
+      };
+    });
+  }
+
+  async awardStreakFreezeMilestone(params: {
+    userId: string;
+    milestone: StreakFreezeMilestone;
+    maxFreezes: number;
+    nowIso: string;
+  }): Promise<{ awarded: boolean; freezeCount: number; lastMilestoneAwarded: number }> {
+    return this.db.transaction(async (tx) => {
+      await tx
+        .insert(userStreakFreezeBalances)
+        .values({
+          userId: params.userId,
+          freezeCount: 0,
+          lastMilestoneAwarded: 0,
+          updatedAt: params.nowIso,
+        })
+        .onConflictDoNothing({ target: userStreakFreezeBalances.userId });
+
+      const [balance] = await tx
+        .select({
+          freezeCount: userStreakFreezeBalances.freezeCount,
+          lastMilestoneAwarded: userStreakFreezeBalances.lastMilestoneAwarded,
+        })
+        .from(userStreakFreezeBalances)
+        .where(eq(userStreakFreezeBalances.userId, params.userId))
+        .for('update')
+        .limit(1);
+
+      const currentCount = balance?.freezeCount ?? 0;
+      const currentMilestone = balance?.lastMilestoneAwarded ?? 0;
+
+      if (params.milestone <= currentMilestone) {
+        return {
+          awarded: false,
+          freezeCount: currentCount,
+          lastMilestoneAwarded: currentMilestone,
+        };
+      }
+
+      const nextCount = Math.min(currentCount + 1, params.maxFreezes);
+      await tx
+        .update(userStreakFreezeBalances)
+        .set({
+          freezeCount: nextCount,
+          lastMilestoneAwarded: params.milestone,
+          updatedAt: params.nowIso,
+        })
+        .where(eq(userStreakFreezeBalances.userId, params.userId));
+
+      return {
+        awarded: true,
+        freezeCount: nextCount,
+        lastMilestoneAwarded: params.milestone,
+      };
+    });
+  }
+
+  async resetStreakFreezeMilestone(userId: string, nowIso: string): Promise<void> {
+    await this.db
+      .update(userStreakFreezeBalances)
+      .set({
+        lastMilestoneAwarded: 0,
+        updatedAt: nowIso,
+      })
+      .where(eq(userStreakFreezeBalances.userId, userId));
   }
 
   async pickFeaturedQuizForRotation(): Promise<{

@@ -26,18 +26,6 @@ export class UserAnalyticsFavoriteCategoryDto {
   name!: string;
 }
 
-export class UserAnalyticsFavoriteTagDto {
-  @ApiProperty({
-    description: 'Tag identifier',
-    format: 'uuid',
-    example: '770e8400-e29b-71d4-a716-446655440111',
-  })
-  tagId!: string;
-
-  @ApiProperty({ description: 'Tag display name', example: 'Physics' })
-  name!: string;
-}
-
 export class UserAnalyticsResponseDto {
   @ApiProperty({
     description: 'Unique user identifier',
@@ -58,13 +46,6 @@ export class UserAnalyticsResponseDto {
     nullable: true,
   })
   favoriteCategory!: UserAnalyticsFavoriteCategoryDto | null;
-
-  @ApiPropertyOptional({
-    description: 'Most-engaged tag (null if user has no activity)',
-    type: () => UserAnalyticsFavoriteTagDto,
-    nullable: true,
-  })
-  favoriteTag!: UserAnalyticsFavoriteTagDto | null;
 
   @ApiProperty({
     description: 'ISO 8601 timestamp of the last analytics refresh',

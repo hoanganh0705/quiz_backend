@@ -1,3 +1,5 @@
+import { RedisCircuitBreaker } from '@/core/redis/redis-circuit-breaker';
+
 import { CircuitBreaker, CircuitOpenError } from './circuit-breaker';
 
 describe('CircuitBreaker', () => {
@@ -201,5 +203,57 @@ describe('CircuitBreaker', () => {
         /resetTimeoutMs/,
       );
     });
+  });
+});
+
+describe('RedisCircuitBreaker (fail-open contract)', () => {
+  const FAILURE_THRESHOLD = 3;
+  const RESET_TIMEOUT_MS = 1_000;
+
+  const tripBreaker = async (breaker: RedisCircuitBreaker) => {
+    for (let i = 0; i < FAILURE_THRESHOLD; i += 1) {
+      try {
+        await breaker.exec('fallback', async () => {
+          throw new Error('redis down');
+        });
+      } catch {
+        // Expected: closed-breaker failures propagate to caller.
+      }
+    }
+  };
+
+  it('returns the fallback without calling upstream when open and increments shortCircuitedCount', async () => {
+    let now = 0;
+    const breaker = new RedisCircuitBreaker({
+      failureThreshold: FAILURE_THRESHOLD,
+      resetTimeoutMs: RESET_TIMEOUT_MS,
+      now: () => now,
+    });
+    await tripBreaker(breaker);
+
+    let upstreamCalls = 0;
+    const first = await breaker.exec('fallback', async () => {
+      upstreamCalls += 1;
+      return 'value';
+    });
+    const second = await breaker.exec('fallback', async () => {
+      upstreamCalls += 1;
+      return 'value';
+    });
+
+    expect(first).toBe('fallback');
+    expect(second).toBe('fallback');
+    expect(upstreamCalls).toBe(0);
+    expect(breaker.getMetrics()).toEqual({
+      state: 'open',
+      consecutiveFailures: FAILURE_THRESHOLD,
+      shortCircuitedCount: 2,
+    });
+
+    // After cool-down, probe succeeds and closes breaker.
+    now = RESET_TIMEOUT_MS + 1;
+    const recovered = await breaker.exec('fallback', async () => 'recovered');
+    expect(recovered).toBe('recovered');
+    expect(breaker.getState()).toBe('closed');
   });
 });

@@ -6,7 +6,6 @@ import { BookmarkQueryService } from '../domain/bookmark-query.service';
 import { BookmarkCommandService } from '../domain/bookmark-command.service';
 import { BookmarkResponseMapper } from '../mappers/bookmark-response.mapper';
 import { BookmarkStatsResponseMapper } from '../mappers/bookmark-stats-response.mapper';
-import { BookmarkCollectionAnalyticsResponseMapper } from '../mappers/bookmark-collection-analytics-response.mapper';
 import { BookmarkCursorMapper } from '../mappers/bookmark-cursor.mapper';
 import {
   CreateCollectionDto,
@@ -27,7 +26,6 @@ import {
   UpdateCollectionResponseDto,
   BookmarkStatsResponseDto,
   RecentBookmarksResponseDto,
-  BookmarkCollectionAnalyticsResponseDto,
   UpdateBookmarkResponseDto,
 } from '../dto/response';
 
@@ -227,15 +225,6 @@ export class BookmarkApplicationService {
     return {
       items: rows.map((row) => this.bookmarkResponseMapper.toBookmarkedQuizResponse(row)),
     };
-  }
-
-  async getCollectionAnalytics(
-    collectionId: string,
-    user: JwtPayload,
-  ): Promise<BookmarkCollectionAnalyticsResponseDto> {
-    this.logger.debug({ event: 'app_get_collection_analytics', userId: user.sub, collectionId });
-    const analytics = await this.bookmarkQueryService.getCollectionAnalytics(collectionId, user);
-    return BookmarkCollectionAnalyticsResponseMapper.toResponse(analytics);
   }
 
   async moveBookmark(

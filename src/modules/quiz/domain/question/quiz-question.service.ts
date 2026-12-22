@@ -116,6 +116,7 @@ export class QuizQuestionService {
 
     const nowIso = new Date().toISOString();
     const questionText = command.questionText.trim();
+    const explanation = normalizeNullableText(command.explanation) ?? null;
     const imageUrl = normalizeNullableText(command.imageUrl) ?? null;
 
     this.assertValidAnswerOptions(command.answerOptions);
@@ -124,6 +125,7 @@ export class QuizQuestionService {
       quizVersionId,
       position: command.position,
       questionText,
+      explanation,
       imageUrl,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -131,6 +133,7 @@ export class QuizQuestionService {
         position: option.position,
         value: option.value.trim(),
         isCorrect: option.isCorrect,
+        explanation: normalizeNullableText(option.explanation) ?? null,
         createdAt: nowIso,
       })),
     });
@@ -194,6 +197,7 @@ export class QuizQuestionService {
           quizVersionId,
           position: question.position,
           questionText: question.questionText.trim(),
+          explanation: normalizeNullableText(question.explanation) ?? null,
           imageUrl: normalizeNullableText(question.imageUrl) ?? null,
           createdAt: nowIso,
           updatedAt: nowIso,
@@ -201,6 +205,7 @@ export class QuizQuestionService {
             position: option.position,
             value: option.value.trim(),
             isCorrect: option.isCorrect,
+            explanation: normalizeNullableText(option.explanation) ?? null,
             createdAt: nowIso,
           })),
         });
@@ -289,18 +294,21 @@ export class QuizQuestionService {
 
     const nowIso = new Date().toISOString();
     const questionText = command.questionText.trim();
+    const explanation = normalizeNullableText(command.explanation) ?? null;
     const imageUrl = normalizeNullableText(command.imageUrl) ?? null;
     this.assertValidAnswerOptions(command.answerOptions);
 
     const updated = await this.quizQuestionRepository.updateQuestionWithOptions({
       questionId,
       questionText,
+      explanation,
       imageUrl,
       updatedAt: nowIso,
       answerOptions: command.answerOptions.map((option) => ({
         position: option.position,
         value: option.value.trim(),
         isCorrect: option.isCorrect,
+        explanation: normalizeNullableText(option.explanation) ?? null,
         createdAt: nowIso,
       })),
     });

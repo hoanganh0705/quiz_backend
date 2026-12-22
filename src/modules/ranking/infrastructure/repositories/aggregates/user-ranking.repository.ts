@@ -941,7 +941,7 @@ export class UserRankingRepository {
   async getPeakRanks(userId: string): Promise<PeakRanksRow> {
     const ranking = await this.getUserRanking(userId);
 
-    if (!ranking) {
+    if (!ranking || ranking.allTimeXp <= 0) {
       return {
         daily: { rank: null, achievedAt: null },
         weekly: { rank: null, achievedAt: null },

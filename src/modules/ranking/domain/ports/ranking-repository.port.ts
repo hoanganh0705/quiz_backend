@@ -53,6 +53,7 @@ export type LeaderboardRow = {
   displayName: string | null;
   username: string;
   avatarUrl: string | null;
+  isVip?: boolean;
   xp: number;
   rank: number;
   denseRank: number;
@@ -278,6 +279,12 @@ export interface RankingRepositoryPort {
     limit?: number;
   }): Promise<RankHistoryRow[]>;
 
+  getTopRankedForSnapshot(params: {
+    period: RankingPeriod;
+    snapshotDate: Date;
+    limit: number;
+  }): Promise<Array<{ userId: string; rank: number; xp: number }>>;
+
   getLatestRankSnapshots(params: {
     userId: string;
     period: RankingPeriod;
@@ -388,7 +395,7 @@ export interface RankingRepositoryPort {
   countRankAbove(xp: number, period: RankingPeriod): Promise<number>;
 
   // Period Reset Operations
-  resetPeriod(period: RankingPeriod, resetAt: Date): Promise<number>;
+  resetPeriod(period: RankingPeriod, resetAt: Date, options?: { force?: boolean }): Promise<number>;
 
   getUsersWithRanking(): Promise<string[]>;
 

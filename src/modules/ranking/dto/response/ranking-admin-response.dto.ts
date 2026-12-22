@@ -54,10 +54,16 @@ export class PeriodResetResponseDto {
 
   @ApiProperty({
     description: 'Period that was reset',
-    enum: RankingPeriodEnum,
+    enum: ['daily', 'weekly', 'monthly', 'all'],
     example: 'weekly',
   })
   period!: string;
+
+  @ApiProperty({
+    description: 'Number of users whose rankings were cleared by this reset',
+    example: 12,
+  })
+  usersAffected!: number;
 }
 
 export class ConsistencyReportIssueDto {

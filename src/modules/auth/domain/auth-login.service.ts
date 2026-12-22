@@ -64,7 +64,7 @@ export class AuthLoginService {
         .tryAcquireLoginUnverifiedVerificationEmailSlot(foundUser.userId)
         .then((canEnqueue) => {
           if (!canEnqueue) return;
-          return this.verificationTokenService.issueAndSendVerificationToken(
+          return this.verificationTokenService.issueAndSendVerificationOtp(
             foundUser.userId,
             foundUser.email,
           );

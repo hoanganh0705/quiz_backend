@@ -1,7 +1,7 @@
 # Payment Operations, Staging Smoke Suite & Canary Rollout Runbook
 
 > **Audience:** Backend & SRE on-call engineers, release managers, and payment ops admins.  
-> **Scope:** PayOS VietQR (`VND`) coin top-ups across `quiz_backend` and `quiz_frontend`.  
+> **Scope:** PayOS VietQR (`VND`) checkouts across `quiz_backend` and `quiz_frontend`.  
 > **Related Artifacts:**
 >
 > - Prometheus alerts: `docs/observability/payment-alerts.prometheus.yml`
@@ -48,16 +48,16 @@ Before registering a webhook URL in the PayOS dashboard (staging or production):
 
 ## 2. Staging Live Smoke Test Suite (Real 2,000 VND Transfers)
 
-Activate the seeded canary pack (`sku = 'coin_pack_canary_vnd'`, `amount_minor = 2000`) in staging via `/admin/payments` → **Product Catalog** and execute all 6 scenarios with a Vietnamese banking app:
+Activate a canary product (`amount_minor = 2000`) in staging via `/admin/payments` → **Product Catalog** and execute all 6 scenarios with a Vietnamese banking app:
 
-| #     | Scenario                            | Steps                                                                                                                                                                                                                | Expected Verification                                                                                                                                                                                |
-| ----- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **1** | **Happy Path (Desktop QR)**         | Visit `/coins` → buy `2,000 VND` Canary Pack → scan VietQR in banking app (light & dark themes).                                                                                                                     | `/payments/[orderId]` transitions to **Fulfilled** via Socket.IO within seconds; `user_wallets.balance` increments; 1 `COIN_PACK_PURCHASE` row in `coin_transactions`; Resend receipt email arrives. |
-| **2** | **Mobile App-Switch Recovery**      | Open `/payments/[orderId]` on mobile browser → switch to banking app → transfer `2,000 VND` → switch back to browser tab.                                                                                            | `document.visibilitychange` triggers instant refetch and renders **Fulfilled** without manual reload.                                                                                                |
-| **3** | **User Cancellation**               | Create a new order → click **Cancel order** → confirm dialog.                                                                                                                                                        | Order transitions to `cancelled`; link shows `CANCELLED` in PayOS dashboard.                                                                                                                         |
-| **4** | **Expiry Sweeper**                  | Create an order with short staging `PAYMENT_CHECKOUT_TTL_SECONDS=90` → wait 2 min without paying.                                                                                                                    | `PaymentExpiryScheduler` transitions attempt & order to `expired`.                                                                                                                                   |
-| **5** | **Missed Webhook Auto-Heal**        | Temporarily point staging webhook URL to an invalid path → pay `2,000 VND` → wait for `PaymentReconciliationScheduler` (or click **Sync with PayOS** in `/admin/payments`).                                          | Order heals to `fulfilled`, exactly 1 coin credit is applied, and `quiz_payment_reconciliation_recovered_total` increments by 1.                                                                     |
-| **6** | **Admin Refund & Guarded Clawback** | From a _different_ admin account (self-refund is blocked per ADR-0033), open `/admin/payments` → **Refund** the order (test partial & full) → enter manual bank payout reference → **Mark Bank Transfer Completed**. | Coins are clawed back atomically (`COIN_PACK_REFUND`, preserving `balance >= 0`); refund reaches `completed`; order updates to `partially_refunded` / `refunded`; refund receipt email sends.        |
+| #     | Scenario                       | Steps                                                                                                                                                                                                                | Expected Verification                                                                                                                             |
+| ----- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **1** | **Happy Path (Desktop QR)**    | Start a `2,000 VND` canary checkout → scan VietQR in banking app (light & dark themes).                                                                                                                              | `/payments/[orderId]` transitions to **Fulfilled** within seconds; fulfillment ref is recorded on `payment_orders`; Resend receipt email arrives. |
+| **2** | **Mobile App-Switch Recovery** | Open `/payments/[orderId]` on mobile browser → switch to banking app → transfer `2,000 VND` → switch back to browser tab.                                                                                            | `document.visibilitychange` triggers instant refetch and renders **Fulfilled** without manual reload.                                             |
+| **3** | **User Cancellation**          | Create a new order → click **Cancel order** → confirm dialog.                                                                                                                                                        | Order transitions to `cancelled`; link shows `CANCELLED` in PayOS dashboard.                                                                      |
+| **4** | **Expiry Sweeper**             | Create an order with short staging `PAYMENT_CHECKOUT_TTL_SECONDS=90` → wait 2 min without paying.                                                                                                                    | `PaymentExpiryScheduler` transitions attempt & order to `expired`.                                                                                |
+| **5** | **Missed Webhook Auto-Heal**   | Temporarily point staging webhook URL to an invalid path → pay `2,000 VND` → wait for `PaymentReconciliationScheduler` (or click **Sync with PayOS** in `/admin/payments`).                                          | Order heals to `fulfilled`, fulfillment runs once idempotently, and `quiz_payment_reconciliation_recovered_total` increments by 1.                |
+| **6** | **Admin Refund**               | From a _different_ admin account (self-refund is blocked per ADR-0033), open `/admin/payments` → **Refund** the order (test partial & full) → enter manual bank payout reference → **Mark Bank Transfer Completed**. | Refund reaches `completed`; order updates to `partially_refunded` / `refunded`; refund receipt email sends.                                       |
 
 ---
 
@@ -70,7 +70,7 @@ Activate the seeded canary pack (`sku = 'coin_pack_canary_vnd'`, `amount_minor =
    pnpm db:migrate
    pnpm db:seed:foundation
    ```
-2. Verify all public packs are temporarily disabled while only `coin_pack_canary_vnd` is active for canary testing (or toggle via `/admin/payments` → **Product Catalog**):
+2. Verify only the canary product is active for testing (toggle via `/admin/payments` → **Product Catalog**):
    ```sql
    SELECT sku, amount_minor, is_active FROM payment_products ORDER BY sort_order;
    ```
@@ -80,14 +80,11 @@ Activate the seeded canary pack (`sku = 'coin_pack_canary_vnd'`, `amount_minor =
 
 ### Step B — Live 2,000 VND Production Canary
 
-1. Using a non-admin QA account, execute 1 live `2,000 VND` purchase against `coin_pack_canary_vnd`.
+1. Using a non-admin QA account, execute 1 live `2,000 VND` purchase against the canary SKU.
 2. Confirm 1:1 parity across PayOS dashboard, PostgreSQL, and email:
    ```sql
-   SELECT o.order_id, o.status, o.amount_minor, o.fulfillment_ref,
-          ct.transaction_id, ct.amount AS coins_credited, w.balance
+   SELECT o.order_id, o.status, o.amount_minor, o.fulfillment_ref, o.fulfilled_at
    FROM payment_orders o
-   LEFT JOIN coin_transactions ct ON ct.idempotency_key = 'payment:fulfill:' || o.order_id
-   LEFT JOIN user_wallets w ON w.user_id = o.user_id
    ORDER BY o.created_at DESC
    LIMIT 5;
    ```
@@ -96,8 +93,8 @@ Activate the seeded canary pack (`sku = 'coin_pack_canary_vnd'`, `amount_minor =
 ### Step C — Public Launch
 
 1. In `/admin/payments` → **Product Catalog**:
-   - Set `coin_pack_canary_vnd` → `is_active = false`.
-   - Set public packs (`coin_pack_starter_vnd`, `coin_pack_popular_vnd`, `coin_pack_champion_vnd`) → `is_active = true`.
+   - Disable the canary SKU (`is_active = false`).
+   - Enable public VIP pass SKUs (`is_active = true`).
 2. Set `NEXT_PUBLIC_PAYMENTS_ENABLED=true` on `quiz_frontend` and deploy.
 
 ### Emergency Kill-Switch Rollback
@@ -121,10 +118,10 @@ If an upstream outage or unexpected anomaly occurs:
 
 ### P1: `PaymentFulfillmentFailed`
 
-- **Cause:** Money was captured, but `CoinPackFulfillmentAdapter.fulfillInTx` threw inside the settlement `SAVEPOINT` (e.g., user wallet reached `1,000,000` coin cap).
+- **Cause:** Money was captured, but the fulfillment handler threw inside the settlement `SAVEPOINT`.
 - **Action:**
   1. Open `/admin/payments`, filter by `fulfillment_failed`, and inspect `failureReason`.
-  2. If transient or after resolving wallet cap with user, click **Retry Fulfillment** (`POST /api/v1/admin/payments/orders/:orderId/retry-fulfillment`).
+  2. If transient or once the underlying condition is resolved, click **Retry Fulfillment** (`POST /api/v1/admin/payments/orders/:orderId/retry-fulfillment`).
   3. Otherwise initiate a full manual bank refund via **Refund** in `/admin/payments`.
 
 ### P1: `PaymentRequiresReview`
@@ -136,7 +133,7 @@ If an upstream outage or unexpected anomaly occurs:
 
 ### P1: `PaymentOutboxDlqNonZero`
 
-- **Cause:** Socket.IO push or Resend receipt email failed all outbox retries. Note: **database money settlement & coin credit already committed safely**.
+- **Cause:** In-app notification or Resend receipt email failed all outbox retries. Note: **database money settlement already committed safely**.
 - **Action:**
   ```bash
   pnpm outbox:inspect
@@ -145,7 +142,7 @@ If an upstream outage or unexpected anomaly occurs:
 
 ### P1: `PaymentLedgerAuditDrift`
 
-- **Cause:** Daily `PaymentAuditScheduler` (`02:30 UTC`) found a fulfilled order without a matching `coin_transactions` row, or `SUM(completed refunds) != refunded_amount_minor`.
+- **Cause:** Daily `PaymentAuditScheduler` (`02:30 UTC`) found `SUM(completed refunds) != refunded_amount_minor`.
 - **Action:** Immediately pause new checkouts (`PAYMENTS_ENABLED=false`), inspect audit logs (`event = 'payment_daily_audit_drift_detected'`), and reconcile ledger before re-enabling.
 
 ### P2: `PaymentWebhookInvalidSignatureBurst`

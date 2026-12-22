@@ -4,7 +4,6 @@ import {
   PaymentCheckoutInProgressError,
   PaymentGatewayUnavailableError,
   PaymentsDisabledError,
-  PaymentWalletCapExceededError,
 } from '../domain/errors/payment-domain.errors';
 import type { PaymentGatewayPort } from '../domain/ports/payment-gateway.port';
 import type { PaymentRepositoryPort } from '../domain/ports/payment-repository.port';
@@ -36,13 +35,13 @@ const makeConfig = (overrides: Partial<PaymentConfig> = {}): PaymentConfig => ({
 
 const makeProduct = (): PaymentProductRow => ({
   productId: 'prod-1',
-  sku: 'coin_pack_popular_vnd',
-  productType: 'coin_pack',
-  name: 'Popular Coin Pack',
-  description: '1500 + 150 bonus',
+  sku: 'vip_pass_monthly_vnd',
+  productType: 'subscription_pass',
+  name: 'VIP Pass (Monthly)',
+  description: '30 days VIP access',
   currency: 'VND',
   amountMinor: 50_000,
-  grantConfig: { coinAmount: 1_500, bonusCoins: 150 },
+  grantConfig: { durationDays: 30 },
   isActive: true,
   sortOrder: 20,
   createdAt: '2026-12-03T10:00:00.000Z',
@@ -53,20 +52,20 @@ const makeOrder = (overrides: Partial<PaymentOrderRow> = {}): PaymentOrderRow =>
   orderId: 'ord-1',
   userId: 'user-1',
   productId: 'prod-1',
-  orderType: 'coin_pack',
+  orderType: 'subscription_pass',
   status: 'pending',
   currency: 'VND',
   amountMinor: 50_000,
   refundedAmountMinor: 0,
   productSnapshot: {
     productId: 'prod-1',
-    sku: 'coin_pack_popular_vnd',
-    productType: 'coin_pack',
-    name: 'Popular Coin Pack',
+    sku: 'vip_pass_monthly_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Pass (Monthly)',
     description: null,
     currency: 'VND',
     amountMinor: 50_000,
-    grantConfig: { coinAmount: 1_500, bonusCoins: 150 },
+    grantConfig: { durationDays: 30 },
   },
   idempotencyKey: 'idem-1',
   fulfillmentRef: null,
@@ -158,7 +157,7 @@ describe('PaymentCheckoutService', () => {
 
     const result = await service.createOrder({
       userId: 'user-1',
-      productSku: 'coin_pack_popular_vnd',
+      productSku: 'vip_pass_monthly_vnd',
       idempotencyKey: 'idem-1',
     });
 
@@ -200,7 +199,7 @@ describe('PaymentCheckoutService', () => {
 
     const result = await service.createOrder({
       userId: 'user-1',
-      productSku: 'coin_pack_popular_vnd',
+      productSku: 'vip_pass_monthly_vnd',
       idempotencyKey: 'idem-1',
     });
 
@@ -233,7 +232,7 @@ describe('PaymentCheckoutService', () => {
     await expect(
       service.createOrder({
         userId: 'user-1',
-        productSku: 'coin_pack_popular_vnd',
+        productSku: 'vip_pass_monthly_vnd',
         idempotencyKey: 'idem-1',
       }),
     ).rejects.toThrow(PaymentCheckoutInProgressError);
@@ -270,14 +269,14 @@ describe('PaymentCheckoutService', () => {
     await expect(
       service.createOrder({
         userId: 'user-1',
-        productSku: 'coin_pack_popular_vnd',
+        productSku: 'vip_pass_monthly_vnd',
         idempotencyKey: 'idem-1',
       }),
     ).rejects.toThrow(PaymentGatewayUnavailableError);
     expect(repo.markInitiatedAttemptFailed).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects checkout when payments are disabled or wallet cap would be exceeded', async () => {
+  it('rejects checkout when payments are disabled or pre-checkout validation fails', async () => {
     const disabledService = new PaymentCheckoutService(
       {} as PaymentRepositoryPort,
       { provider: 'fake' } as PaymentGatewayPort,
@@ -289,21 +288,20 @@ describe('PaymentCheckoutService', () => {
     await expect(
       disabledService.createOrder({
         userId: 'user-1',
-        productSku: 'coin_pack_popular_vnd',
+        productSku: 'vip_pass_monthly_vnd',
         idempotencyKey: 'idem-1',
       }),
     ).rejects.toThrow(PaymentsDisabledError);
 
-    const capService = new PaymentCheckoutService(
+    const preCheckError = new Error('Pre-checkout validation rejected');
+    const guardService = new PaymentCheckoutService(
       {
         findProductBySku: jest.fn().mockResolvedValue(makeProduct()),
       } as unknown as PaymentRepositoryPort,
       { provider: 'fake' } as PaymentGatewayPort,
       {
         getHandler: jest.fn().mockReturnValue({
-          validatePreCheckout: jest
-            .fn()
-            .mockRejectedValue(new PaymentWalletCapExceededError(999_000, 1_650, 1_000_000)),
+          validatePreCheckout: jest.fn().mockRejectedValue(preCheckError),
         }),
       } as unknown as PaymentFulfillmentRegistry,
       makeConfig(),
@@ -311,11 +309,11 @@ describe('PaymentCheckoutService', () => {
     );
 
     await expect(
-      capService.createOrder({
+      guardService.createOrder({
         userId: 'user-1',
-        productSku: 'coin_pack_popular_vnd',
+        productSku: 'vip_pass_monthly_vnd',
         idempotencyKey: 'idem-1',
       }),
-    ).rejects.toThrow(PaymentWalletCapExceededError);
+    ).rejects.toThrow(preCheckError);
   });
 });

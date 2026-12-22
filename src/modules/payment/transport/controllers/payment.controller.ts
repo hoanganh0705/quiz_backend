@@ -42,7 +42,7 @@ export class PaymentController {
   @Get('products')
   @ApiAuthAction({
     summary: 'List active payment products',
-    description: 'Returns active coin packs or prepaid passes available for purchase.',
+    description: 'Returns active prepaid passes available for purchase.',
     operationId: 'listPaymentProducts',
   })
   @HttpCode(HttpStatus.OK)

@@ -84,7 +84,7 @@ export class InstanceAttemptEventBootstrapService implements OnModuleInit, OnMod
         quizVersionId: string;
       };
       // Support both explicit 'instance' contextType and 'solo' carrying an instance UUID
-      // in contextRefId (compatible with Postgres quiz_context_type enum ['solo', 'tournament']).
+      // in contextRefId (compatible with Postgres quiz_context_type enum ['solo']).
       if ((e.contextType === 'instance' || e.contextType === 'solo') && e.contextRefId) {
         void this.linkAttemptAndTransitionPlayer(e);
       }

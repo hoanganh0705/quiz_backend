@@ -39,7 +39,6 @@ export const badgeRuleType = pgEnum('badge_rule_type', [
   'rank',
   'rank_period',
   'streak',
-  'tournament_win',
   'perfect_score',
   'xp_total',
   'seasonal',
@@ -50,7 +49,6 @@ export const badgeCategory = pgEnum('badge_category', [
   'quiz',
   'xp',
   'ranking',
-  'tournament',
   'consistency',
   'event',
   'special',
@@ -77,7 +75,7 @@ export const quizAttemptStatus = pgEnum('quiz_attempt_status', [
   'abandoned',
 ]);
 
-export const quizContextType = pgEnum('quiz_context_type', ['solo', 'tournament']);
+export const quizContextType = pgEnum('quiz_context_type', ['solo']);
 
 export const quizAttemptEventType = pgEnum('quiz_attempt_event_type', [
   'attempt.answer_submitted',
@@ -94,28 +92,6 @@ export const quizInstancePlayerStatus = pgEnum('quiz_instance_player_status', [
   'finished',
 ]);
 
-// -- Tournament ---------------------------------------------------------------
-
-export const tournamentRoundStatus = pgEnum('tournament_round_status', [
-  'pending',
-  'open',
-  'running',
-  'finished',
-]);
-
-export const tournamentStatus = pgEnum('tournament_status', [
-  'registration',
-  'ongoing',
-  'finished',
-  'cancelled',
-]);
-
-export const tournamentParticipantStatus = pgEnum('tournament_participant_status', [
-  'active',
-  'withdrawn',
-  'completed',
-]);
-
 // -- User / Auth --------------------------------------------------------------
 
 export const userRole = pgEnum('user_role', ['admin', 'moderator', 'user']);
@@ -125,9 +101,6 @@ export const userRole = pgEnum('user_role', ['admin', 'moderator', 'user']);
 export const activityEventType = pgEnum('activity_event_type', [
   'attempt_completed',
   'achievement_awarded',
-  'tournament_joined',
-  'tournament_completed',
-  'tournament_won',
   'rank_improved',
   'rank_milestone',
   'streak_milestone',
@@ -158,10 +131,6 @@ export const notificationType = pgEnum('notification_type', [
   'rank_achievement',
   'rank_improvement',
   'period_winner',
-  'tournament_invite',
-  'tournament_starting',
-  'tournament_completed',
-  'tournament_won',
   'streak_milestone',
   'friend_request',
   'friend_accepted',
@@ -174,8 +143,6 @@ export const notificationType = pgEnum('notification_type', [
   'comment_created',
   'badge_earned',
   'badge_revoked',
-  'tournament_started',
-  'tournament_reminder',
   'rank_improved',
   'rank_milestone',
   'instance_player_joined',
@@ -200,40 +167,11 @@ export const notificationType = pgEnum('notification_type', [
 
 export const notificationChannel = pgEnum('notification_channel', ['in_app', 'email', 'push']);
 
-// -- Coins -------------------------------------------------------------------
-//
-// Enumerates every business reason a `coin_transactions` row can be
-// recorded for. Kept narrow on purpose — see design doc §9.2 — so that
-// (a) the daily-cap SUM-by-reason query can rely on a fixed enum_ops
-// index, and (b) new producers cannot silently mint a new earning
-// surface without an enum change. Producers that need a new reason
-// MUST add it here AND to `COIN_REWARDS` / `COIN_SPEND_AMOUNTS` in
-// `src/modules/coins/coin.constants.ts`.
-export const coinReason = pgEnum('coin_reason', [
-  'QUIZ_COMPLETION_REWARD',
-  'QUIZ_PERFECT_BONUS',
-  'DAILY_CHALLENGE_REWARD',
-  'STREAK_MILESTONE_REWARD',
-  'BADGE_REWARD',
-  'TOURNAMENT_PLACEMENT_REWARD',
-  'TIP_SENT',
-  'TIP_RECEIVED',
-  'FLAIR_PURCHASED',
-  'SUPPRESS_RECOMMENDED_PURCHASED',
-  'ADMIN_ADJUSTMENT',
-  'REFUND',
-  'COIN_PACK_PURCHASE',
-  'COIN_PACK_REFUND',
-]);
-
 // -- Payment ------------------------------------------------------------------
 
 export const paymentProvider = pgEnum('payment_provider', ['payos', 'stripe', 'paddle', 'fake']);
 
-export const paymentProductType = pgEnum('payment_product_type', [
-  'coin_pack',
-  'subscription_pass',
-]);
+export const paymentProductType = pgEnum('payment_product_type', ['subscription_pass']);
 
 export const paymentCheckoutMode = pgEnum('payment_checkout_mode', ['qr_inline', 'redirect']);
 
@@ -264,7 +202,6 @@ export const paymentAttemptStatus = pgEnum('payment_attempt_status', [
 export const paymentRefundMethod = pgEnum('payment_refund_method', [
   'manual_bank_transfer',
   'provider_api',
-  'coin_credit',
 ]);
 
 export const paymentRefundStatus = pgEnum('payment_refund_status', [
@@ -281,3 +218,7 @@ export const paymentWebhookStatus = pgEnum('payment_webhook_status', [
   'ignored',
   'failed',
 ]);
+
+// -- VIP ----------------------------------------------------------------------
+
+export const vipEntitlementStatus = pgEnum('vip_entitlement_status', ['active', 'revoked']);

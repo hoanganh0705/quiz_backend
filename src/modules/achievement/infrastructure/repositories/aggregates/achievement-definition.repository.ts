@@ -30,7 +30,6 @@ const METRIC_LABELS: Readonly<Record<string, { verb: string; noun: string }>> = 
   streak_days: { verb: 'Maintain a streak of', noun: 'days' },
   daily_challenge_streak: { verb: 'Complete Daily Challenges for', noun: 'consecutive days' },
   xp_total: { verb: 'Earn', noun: 'total XP' },
-  tournaments_won: { verb: 'Win', noun: 'tournaments' },
   followers: { verb: 'Reach', noun: 'followers' },
   friends: { verb: 'Connect with', noun: 'friends' },
 };

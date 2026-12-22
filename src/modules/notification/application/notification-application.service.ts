@@ -51,7 +51,6 @@ const toPreferencesDto = (
   emailEnabled: prefs.emailEnabled,
   pushEnabled: prefs.pushEnabled,
   achievementEnabled: prefs.achievementEnabled,
-  tournamentEnabled: prefs.tournamentEnabled,
   rankEnabled: prefs.rankEnabled,
   friendEnabled: prefs.friendEnabled,
   commentEnabled: prefs.commentEnabled,

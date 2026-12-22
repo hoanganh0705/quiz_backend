@@ -39,7 +39,7 @@ function makeService(
   opts: {
     listSizes: Record<string, number>;
     envelopes?: Array<{ event: unknown; failedAt: string; lastAttempt: number; lastError: string }>;
-  } = { listSizes: { attempt: 0, coin: 0, comment: 0 } },
+  } = { listSizes: { attempt: 0, comment: 0 } },
 ): FakeState {
   const lockTtl = { acquired: 'tok' };
   void lockTtl;
@@ -127,7 +127,7 @@ describe('RetryQueueDrainScheduler', () => {
     const { service, db, cache, metrics } = makeService(
       { kind: 'acquired' },
       {
-        listSizes: { attempt: 2, coin: 0, comment: 0 },
+        listSizes: { attempt: 2, comment: 0 },
         envelopes,
       },
     );
@@ -135,7 +135,6 @@ describe('RetryQueueDrainScheduler', () => {
     expect(cache.lpopJson).toHaveBeenCalled();
     expect(db.insert).toHaveBeenCalledTimes(2);
     expect(metrics.setRetryQueueDlqSize).toHaveBeenCalledWith('attempt', 2);
-    expect(metrics.setRetryQueueDlqSize).toHaveBeenCalledWith('coin', 0);
     expect(metrics.setRetryQueueDlqSize).toHaveBeenCalledWith('comment', 0);
   });
 
@@ -143,7 +142,7 @@ describe('RetryQueueDrainScheduler', () => {
     const { service, db } = makeService(
       { kind: 'acquired' },
       {
-        listSizes: { attempt: 1, coin: 0, comment: 0 },
+        listSizes: { attempt: 1, comment: 0 },
         envelopes: [
           {
             event: { id: 'x' },
@@ -181,11 +180,11 @@ describe('RetryQueueDrainScheduler', () => {
         kind: 'acquired',
       },
       {
-        listSizes: { attempt: 5, coin: 0, comment: 12 },
+        listSizes: { attempt: 5, comment: 12 },
       },
     );
     const sizes = await service.readTierSizes();
-    expect(sizes).toEqual({ attempt: 5, coin: 0, comment: 12 });
-    expect(retryQueueMetrics.getDlqSize).toHaveBeenCalledTimes(3);
+    expect(sizes).toEqual({ attempt: 5, comment: 12 });
+    expect(retryQueueMetrics.getDlqSize).toHaveBeenCalledTimes(2);
   });
 });

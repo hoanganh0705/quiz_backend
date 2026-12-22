@@ -217,21 +217,12 @@ describe('Ranking module (e2e)', () => {
       expect(res.status).toBe(400);
     });
 
-    it('L-02 GET /leaderboard/:userId/rank rejects non-UUID with 400', async () => {
+    it('L-02 GET /leaderboard/:userId accepts a well-formed UUIDv7', async () => {
       if (!requireDb()) return;
-      const res = await request(app!.getHttpServer()).get(`/api/v1/leaderboard/${NON_UUID}/rank`);
-      expect(res.status).toBe(400);
-    });
-
-    it('L-02 GET /leaderboard/:userId accepts a well-formed UUID', async () => {
-      if (!requireDb()) return;
-      // Authenticated because we need to know an existing user; this exercises
-      // the happy path of the same pipe that the L-02 invalid-UUID case tests.
-      const valid = '00000000-0000-0000-0000-000000000000';
+      const valid = '01950000-0000-7000-8000-000000000000';
       const res = await request(app!.getHttpServer())
         .get(`/api/v1/leaderboard/${valid}`)
         .set('Authorization', `Bearer ${userToken}`);
-      // The endpoint returns a "ghost" 200 for unknown UUIDs (no 404), per audit.
       expect([200, 404]).toContain(res.status);
     });
 
@@ -272,53 +263,6 @@ describe('Ranking module (e2e)', () => {
         '/api/v1/leaderboard/distribution?period=daily',
       );
       expect(res.status).toBe(400);
-    });
-
-    // ─── L-13 + L-12: period echoed + resetInSeconds computed ─────────────────
-    it('L-13 L-12 GET /me/rank?period=monthly echoes period=monthly', async () => {
-      if (!requireDb()) return;
-      const res = await request(app!.getHttpServer())
-        .get('/api/v1/leaderboard/me/rank?period=monthly')
-        .set('Authorization', `Bearer ${userToken}`);
-      expect(res.status).toBe(200);
-      const body = asEnvelope(res.body);
-      if (body.data !== null) {
-        const d = body.data as Record<string, unknown>;
-        expect(d).toHaveProperty('period', 'monthly');
-        expect(d).toHaveProperty('resetInSeconds');
-        expect(typeof d.resetInSeconds).toBe('number');
-        // resetInSeconds for monthly > 0 (there is a monthly reset scheduled).
-        expect(d.resetInSeconds).toBeGreaterThan(0);
-      }
-    });
-
-    it('L-13 L-12 GET /me/rank?period=all_time echoes period and resetInSeconds=0', async () => {
-      if (!requireDb()) return;
-      const res = await request(app!.getHttpServer())
-        .get('/api/v1/leaderboard/me/rank?period=all_time')
-        .set('Authorization', `Bearer ${userToken}`);
-      expect(res.status).toBe(200);
-      const body = asEnvelope(res.body);
-      if (body.data !== null) {
-        const d = body.data as Record<string, unknown>;
-        expect(d).toHaveProperty('period', 'all_time');
-        expect(d).toHaveProperty('resetInSeconds', 0);
-      }
-    });
-
-    // Public endpoint — uses :userId param.
-    it('L-13 L-12 GET /leaderboard/:userId/rank echoes period', async () => {
-      if (!requireDb()) return;
-      const res = await request(app!.getHttpServer())
-        .get(`/api/v1/leaderboard/${userId}/rank?period=monthly`)
-        .set('Authorization', `Bearer ${userToken}`);
-      expect(res.status).toBe(200);
-      const body = asEnvelope(res.body);
-      if (body.data !== null) {
-        const d = body.data as Record<string, unknown>;
-        expect(d).toHaveProperty('period', 'monthly');
-        expect(d).toHaveProperty('resetInSeconds');
-      }
     });
 
     // ─── L-15: /me.peakRanks now includes daily + achievedAt ─────────────────

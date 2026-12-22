@@ -183,7 +183,6 @@ export const userBadges = pgTable(
 // - { "metric": "quizzes_completed", "threshold": 10, "operator": ">=" }
 // - { "metric": "period_rank", "period": "weekly", "threshold": 10, "operator": "<=" }
 // - { "metric": "streak_days", "threshold": 30, "operator": ">=" }
-// - { "metric": "tournaments_won", "threshold": 3, "operator": ">=" }
 // - { "metric": "perfect_scores", "threshold": 10, "operator": ">=" }
 // - { "metric": "xp_total", "threshold": 5000, "operator": ">=" }
 // =============================================================================

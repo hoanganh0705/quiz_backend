@@ -294,9 +294,6 @@ export class RuleEngineService {
             ? eventData.currentStreak
             : null;
 
-      case 'tournaments_won':
-        return typeof eventData.tournamentsWon === 'number' ? eventData.tournamentsWon : null;
-
       case 'perfect_scores':
         return typeof eventData.perfectScores === 'number' ? eventData.perfectScores : null;
 

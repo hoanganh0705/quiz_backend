@@ -93,10 +93,11 @@ describe('PaymentReconciliationService', () => {
 
   it('records Prometheus drift gauges during daily integrity audit', async () => {
     const repo = {
-      findFulfilledOrdersMissingCoinLedger: jest
+      findOrdersWithRefundSumDrift: jest
         .fn()
-        .mockResolvedValue([{ orderId: 'ord-99', userId: 'u-9' }]),
-      findOrdersWithRefundSumDrift: jest.fn().mockResolvedValue([]),
+        .mockResolvedValue([
+          { orderId: 'ord-99', storedRefundedMinor: 1000, expectedRefundedMinor: 2000 },
+        ]),
     } as unknown as PaymentRepositoryPort;
 
     const metrics = {
@@ -113,8 +114,7 @@ describe('PaymentReconciliationService', () => {
     );
 
     const audit = await service.runDailyIntegrityAudit();
-    expect(audit).toEqual({ missingCoinLedgerCount: 1, refundSumDriftCount: 0 });
-    expect(metrics.setAuditDrift).toHaveBeenCalledWith('missing_coin_ledger', 1);
-    expect(metrics.setAuditDrift).toHaveBeenCalledWith('refund_sum_drift', 0);
+    expect(audit).toEqual({ refundSumDriftCount: 1 });
+    expect(metrics.setAuditDrift).toHaveBeenCalledWith('refund_sum_drift', 1);
   });
 });

@@ -54,6 +54,7 @@ export type InstanceLeaderboardEntry = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  isVip?: boolean;
   scorePercent: number | null;
   correctCount: number | null;
   answeredCount: number;
@@ -68,6 +69,7 @@ export type InstancePlayerWithProfile = {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  isVip?: boolean;
   status: string;
   attemptId: string | null;
   joinedAt: string;

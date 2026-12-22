@@ -59,7 +59,6 @@ export const userProfileSettings = pgTable(
     showAchievements: boolean('show_achievements').default(true).notNull(),
     showActivity: boolean('show_activity').default(true).notNull(),
     showRankImprovement: boolean('show_rank_improvement').default(true).notNull(),
-    showTournamentActivity: boolean('show_tournament_activity').default(true).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
       .notNull(),

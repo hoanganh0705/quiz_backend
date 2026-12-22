@@ -5,8 +5,7 @@ import { ATTEMPT_CONTEXT_TYPES, type AttemptContextType } from '../../types/atte
 
 export class StartAttemptDto {
   @ApiPropertyOptional({
-    description:
-      'Optional reference ID for the context this attempt belongs to (e.g. tournament ID)',
+    description: 'Optional reference ID for the context this attempt belongs to',
     type: String,
     nullable: true,
     example: '550e8400-e29b-71d4-a716-446655440000',

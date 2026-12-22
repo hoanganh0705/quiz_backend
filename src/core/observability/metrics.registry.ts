@@ -216,7 +216,7 @@ export class MetricsRegistry implements OnModuleInit {
   readonly paymentAuditDrift: Metric = {
     name: 'quiz_payment_audit_drift_total',
     type: 'gauge',
-    help: 'Number of payment-to-coin or refund-sum parity drifts detected in latest audit',
+    help: 'Number of payment refund-sum parity drifts detected in latest audit',
     labelKeys: ['kind'],
     values: new Map(),
   };
@@ -228,34 +228,6 @@ export class MetricsRegistry implements OnModuleInit {
     values: new Map(),
     buckets: PAYMENT_GATEWAY_BUCKETS_SECONDS,
     sums: new Map(),
-  };
-  readonly coinEventsProcessed: Metric = {
-    name: 'quiz_coin_events_processed_total',
-    type: 'counter',
-    help: 'Number of coin ingestion events processed by reason and outcome',
-    labelKeys: ['reason', 'outcome'],
-    values: new Map(),
-  };
-  readonly coinWalletBalanceDrift: Metric = {
-    name: 'quiz_coin_wallet_balance_drift_total',
-    type: 'counter',
-    help: 'Number of wallet-to-ledger balance drifts detected by coin reconciliation',
-    labelKeys: [],
-    values: new Map(),
-  };
-  readonly coinInsufficientErrors: Metric = {
-    name: 'quiz_coin_insufficient_errors_total',
-    type: 'counter',
-    help: 'Number of coin spend attempts rejected due to insufficient balance',
-    labelKeys: ['category'],
-    values: new Map(),
-  };
-  readonly coinAdminAdjustments: Metric = {
-    name: 'quiz_coin_admin_adjustments_total',
-    type: 'counter',
-    help: 'Number of admin coin adjustments by outcome',
-    labelKeys: ['outcome'],
-    values: new Map(),
   };
 
   private readonly allMetrics: Metric[];
@@ -293,10 +265,6 @@ export class MetricsRegistry implements OnModuleInit {
       this.paymentRefundsTotal,
       this.paymentAuditDrift,
       this.paymentGatewayLatency,
-      this.coinEventsProcessed,
-      this.coinWalletBalanceDrift,
-      this.coinInsufficientErrors,
-      this.coinAdminAdjustments,
     ];
   }
 
@@ -414,7 +382,7 @@ export class MetricsRegistry implements OnModuleInit {
     target.values.set(key, (target.values.get(key) ?? 0) + 1);
   }
 
-  setPaymentAuditDrift(kind: 'missing_coin_ledger' | 'refund_sum_drift', count: number): void {
+  setPaymentAuditDrift(kind: 'refund_sum_drift', count: number): void {
     this.paymentAuditDrift.values.set(`kind=${kind}`, count);
   }
 
@@ -423,20 +391,6 @@ export class MetricsRegistry implements OnModuleInit {
     durationSeconds: number,
   ): void {
     incrementHistogram(this.paymentGatewayLatency, labelsKey(labels), durationSeconds);
-  }
-
-  incCoinCounter(
-    metric: 'eventsProcessed' | 'walletBalanceDrift' | 'insufficientErrors' | 'adminAdjustments',
-    labels: Record<string, string> = {},
-  ): void {
-    const target = {
-      eventsProcessed: this.coinEventsProcessed,
-      walletBalanceDrift: this.coinWalletBalanceDrift,
-      insufficientErrors: this.coinInsufficientErrors,
-      adminAdjustments: this.coinAdminAdjustments,
-    }[metric];
-    const key = Object.keys(labels).length > 0 ? labelsKey(labels) : 'total=all';
-    target.values.set(key, (target.values.get(key) ?? 0) + 1);
   }
 
   incSchedulerSkipped(job: string): void {

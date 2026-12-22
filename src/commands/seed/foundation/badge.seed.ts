@@ -19,6 +19,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'bronze',
     name: 'First Steps',
     description: 'Complete your first quiz.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1507842217343-583bb7270b66?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -35,6 +37,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'bronze',
     name: 'Getting Started',
     description: 'Complete 5 quizzes.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -51,6 +55,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'silver',
     name: 'Quiz Enthusiast',
     description: 'Complete 10 quizzes.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -67,6 +73,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'gold',
     name: 'Quiz Master',
     description: 'Complete 100 quizzes.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1567427017947-545c5f8d16ad?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -84,6 +92,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'bronze',
     name: 'Passer',
     description: 'Pass your first quiz on the first attempt.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1513151233558-d860c5398176?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -100,6 +110,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'silver',
     name: 'Consistent Performer',
     description: 'Pass 5 quizzes.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1454165804606-c3d57bc86b40?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -117,6 +129,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'bronze',
     name: 'On a Roll',
     description: 'Maintain a 3-day learning streak.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -133,6 +147,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'silver',
     name: 'Week Warrior',
     description: 'Maintain a 7-day learning streak.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1504608524841-42fe6f032b4b?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -149,6 +165,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'gold',
     name: 'Monthly Champion',
     description: 'Maintain a 30-day learning streak.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -166,6 +184,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'bronze',
     name: 'Point Collector',
     description: 'Earn 100 XP total.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1579546929518-9e396f3cc809?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -182,6 +202,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'silver',
     name: 'XP Master',
     description: 'Earn 1,000 XP total.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1550684848-fac1c5b4e853?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -198,6 +220,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'gold',
     name: 'XP Legend',
     description: 'Earn 5,000 XP total.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1419242902214-272b3f66ee7a?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -208,39 +232,6 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
       },
     ],
   },
-  // Tournament badges
-  {
-    slug: 'tournament-win',
-    category: 'tournament',
-    type: 'gold',
-    name: 'Champion',
-    description: 'Win a tournament.',
-    isActive: true,
-    rules: [
-      {
-        ruleId: '70000000-0000-7000-8000-000000000013',
-        ruleType: 'tournament_win',
-        priority: 0,
-        config: { metric: 'tournaments_won', threshold: 1, operator: '>=' },
-      },
-    ],
-  },
-  {
-    slug: 'tournament-three-wins',
-    category: 'tournament',
-    type: 'platinum',
-    name: 'Tournament Veteran',
-    description: 'Win 3 tournaments.',
-    isActive: true,
-    rules: [
-      {
-        ruleId: '70000000-0000-7000-8000-000000000014',
-        ruleType: 'tournament_win',
-        priority: 0,
-        config: { metric: 'tournaments_won', threshold: 3, operator: '>=' },
-      },
-    ],
-  },
   // Perfect score badges
   {
     slug: 'perfect-score',
@@ -248,6 +239,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'platinum',
     name: 'Perfectionist',
     description: 'Get a perfect score on any quiz.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -264,6 +257,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'diamond',
     name: 'Perfectionist Elite',
     description: 'Get 10 perfect scores.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -281,6 +276,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'silver',
     name: 'Expert',
     description: 'Reach Top 100 globally.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -297,6 +294,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'gold',
     name: 'Elite',
     description: 'Reach Top 10 globally.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1533227268428-f9ed0900fb3b?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -313,6 +312,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'diamond',
     name: 'Champion',
     description: 'Reach rank #1 globally.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {
@@ -330,6 +331,8 @@ const BADGE_SEEDS: readonly RawBadgeSeed[] = [
     type: 'gold',
     name: 'Weekly Champion',
     description: 'Reach Top 10 in weekly rankings.',
+    iconUrl:
+      'https://images.unsplash.com/photo-1519834785169-98be25ec3f84?auto=format&fit=crop&w=400&q=80',
     isActive: true,
     rules: [
       {

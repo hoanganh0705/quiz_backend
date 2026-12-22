@@ -1,4 +1,13 @@
-import { Controller, Get, Optional, Query, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  NotFoundException,
+  Optional,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger';
 
 import { AuditLogService } from '@/common/audit/audit-log.service';
@@ -6,7 +15,7 @@ import { Permissions } from '@/common/authorization/decorators/permissions.decor
 import { Permission } from '@/common/authorization/permissions';
 import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiResponse } from '@/common/responses/api-response';
-import { ApiOkResourceList } from '@/common/swagger/api-ok';
+import { ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 
 import {
   AdminAuditSearchService,
@@ -81,5 +90,19 @@ export class AdminAuditController {
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.send(formatAuditRowsAsCsv(rows));
+  }
+
+  @Get(':id')
+  @Permissions(Permission.AUDIT_READ)
+  @ApiOperation({ summary: 'Fetch a single audit log row by ID.' })
+  @ApiOkResource(AdminAuditRowDto, {
+    description: 'Single audit log entry.',
+  })
+  async getAuditEntry(@Param('id', new ParseUUIDPipe()) id: string) {
+    const row = await this.search.findById(id);
+    if (!row) {
+      throw new NotFoundException('Audit log entry not found');
+    }
+    return ApiResponse.ok(row);
   }
 }

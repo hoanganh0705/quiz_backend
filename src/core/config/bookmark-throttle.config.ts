@@ -13,7 +13,6 @@ export const BOOKMARK_THROTTLE_VALUES = {
   getBookmarkStatus: { limit: 120, ttl: 60_000 },
   listCollections: { limit: 60, ttl: 60_000 },
   listBookmarksInCollection: { limit: 60, ttl: 60_000 },
-  getCollectionAnalytics: { limit: 60, ttl: 60_000 },
   getMyBookmarkStats: { limit: 30, ttl: 60_000 },
 } as const;
 

@@ -1,6 +1,7 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 import { CursorPagination } from '@/common/responses/pagination';
+import { DailyChallengeStreakFreezeDto } from './daily-challenge-response.dto';
 
 export class DailyChallengeHistoryItemDto {
   @ApiProperty({
@@ -81,4 +82,44 @@ export class DailyChallengeAnswerResponseDto {
     nullable: true,
   })
   scorePercent!: number | null;
+
+  @ApiPropertyOptional({
+    description: 'Optional overall explanation for the answered question',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  explanation?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Optional explanation for the specific option the user selected',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  selectedOptionExplanation?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Optional explanation for the correct answer option',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  correctOptionExplanation?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Updated Daily Challenge streak (populated when `completed === true`)',
+    type: Number,
+    nullable: true,
+    example: 3,
+  })
+  streak?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Updated Streak Freeze inventory and newly earned milestone (populated when `completed === true`)',
+    type: () => DailyChallengeStreakFreezeDto,
+    nullable: true,
+  })
+  streakFreeze?: DailyChallengeStreakFreezeDto | null;
 }

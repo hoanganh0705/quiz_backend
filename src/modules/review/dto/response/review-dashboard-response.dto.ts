@@ -12,18 +12,6 @@ export class ReviewDashboardFavoriteCategoryDto {
   name!: string;
 }
 
-export class ReviewDashboardFavoriteTagDto {
-  @ApiProperty({
-    description: 'Tag identifier',
-    format: 'uuid',
-    example: '880e8400-e29b-71d4-a716-446655440000',
-  })
-  tagId!: string;
-
-  @ApiProperty({ description: 'Tag display name', example: 'Biology' })
-  name!: string;
-}
-
 export class ReviewDashboardResponseDto {
   @ApiProperty({
     description: 'Total number of reviews created by the authenticated user',
@@ -40,13 +28,6 @@ export class ReviewDashboardResponseDto {
     nullable: true,
   })
   favoriteCategory!: ReviewDashboardFavoriteCategoryDto | null;
-
-  @ApiPropertyOptional({
-    description: 'Most reviewed tag across the authenticated user reviews',
-    type: () => ReviewDashboardFavoriteTagDto,
-    nullable: true,
-  })
-  favoriteTag!: ReviewDashboardFavoriteTagDto | null;
 
   @ApiPropertyOptional({
     description:

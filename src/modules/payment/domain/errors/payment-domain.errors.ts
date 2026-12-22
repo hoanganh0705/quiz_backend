@@ -50,16 +50,6 @@ export class PaymentOrderNotCancellableError extends PaymentDomainError {
   }
 }
 
-export class PaymentWalletCapExceededError extends PaymentDomainError {
-  readonly code = 'PAYMENT_WALLET_CAP_EXCEEDED';
-
-  constructor(currentBalance: number, grantCoins: number, maxBalance: number) {
-    super(
-      `Crediting ${grantCoins} coins to current balance ${currentBalance} would exceed the maximum wallet cap of ${maxBalance}.`,
-    );
-  }
-}
-
 export class PaymentTooManyPendingOrdersError extends PaymentDomainError {
   readonly code = 'PAYMENT_TOO_MANY_PENDING_ORDERS';
 
@@ -133,16 +123,6 @@ export class PaymentRefundAmountExceededError extends PaymentDomainError {
 
   constructor(requested: number, remaining: number) {
     super(`Requested refund amount ${requested} exceeds remaining refundable amount ${remaining}.`);
-  }
-}
-
-export class PaymentRefundInsufficientCoinsError extends PaymentDomainError {
-  readonly code = 'PAYMENT_REFUND_INSUFFICIENT_COINS';
-
-  constructor(walletBalance: number, requiredClawback: number) {
-    super(
-      `User wallet balance (${walletBalance}) is less than required coin clawback (${requiredClawback}). Pass allowPartialClawback=true for an audited override.`,
-    );
   }
 }
 

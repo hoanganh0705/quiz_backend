@@ -27,7 +27,7 @@ export class WinnerSummaryDto {
   avatarUrl!: string | null;
 
   @ApiProperty({
-    description: 'Tournament title the user won',
+    description: 'Event or quiz title the user won',
     example: 'Spring Open 2026',
   })
   quizTitle!: string;

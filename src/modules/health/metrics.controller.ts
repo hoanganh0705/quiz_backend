@@ -105,20 +105,6 @@ export class MetricsController {
     } catch {
       this.metrics.setBullmqQueueDepth('email', -1);
     }
-
-    if (typeof this.queueProbe.probeTournamentQueueWithStatus === 'function') {
-      try {
-        const tournamentProbe = await this.queueProbe.probeTournamentQueueWithStatus();
-        if (tournamentProbe !== null) {
-          this.metrics.setBullmqQueueDepth(
-            'tournament-events',
-            tournamentProbe.ok ? tournamentProbe.depth : -1,
-          );
-        }
-      } catch {
-        this.metrics.setBullmqQueueDepth('tournament-events', -1);
-      }
-    }
   }
 
   private refreshTracingGauge(): void {

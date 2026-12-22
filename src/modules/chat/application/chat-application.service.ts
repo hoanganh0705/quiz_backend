@@ -7,7 +7,11 @@ import { ChatService } from '../domain/services/chat.service';
 
 import type { PaginatedResult } from '@/common/responses/paginated-result';
 import type { ChatRealtimePort } from '../domain/ports';
-import type { ConversationSummary, DirectMessageItem } from '../domain/types';
+import type {
+  ConversationSummary,
+  DirectMessageItem,
+  DirectMessageReaction,
+} from '../domain/types';
 
 @Injectable()
 export class ChatApplicationService {
@@ -105,6 +109,28 @@ export class ChatApplicationService {
       conversationId: result.conversationId,
       messageId: result.messageId,
       deletedAt: result.deletedAt,
+    };
+  }
+
+  async toggleReaction(
+    userId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<{
+    conversationId: string;
+    messageId: string;
+    reactions: DirectMessageReaction[];
+  }> {
+    const result = await this.chatService.toggleReaction(userId, messageId, emoji);
+    this.realtime.emitReaction([result.peerId, userId], {
+      conversationId: result.conversationId,
+      messageId: result.messageId,
+      reactions: result.reactions,
+    });
+    return {
+      conversationId: result.conversationId,
+      messageId: result.messageId,
+      reactions: result.reactions,
     };
   }
 

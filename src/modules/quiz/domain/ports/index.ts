@@ -10,7 +10,6 @@ export {
   type QuizRecordRow,
   type QuizRepositoryPort,
   type QuizStatsRow,
-  type QuizTagRow,
   type QuizWithPublishedVersionRow,
   type VersionQuestionCountRow,
 } from './quiz-repository.port';

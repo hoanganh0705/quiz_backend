@@ -15,7 +15,8 @@ export class CreateInstanceDto {
   quizId!: string;
 
   @ApiPropertyOptional({
-    description: 'Maximum number of players (2–100, defaults to unlimited)',
+    description:
+      'Maximum number of players (2–30 for Free, up to 100 for VIP; defaults to plan limit)',
     minimum: 2,
     maximum: 100,
     default: null,

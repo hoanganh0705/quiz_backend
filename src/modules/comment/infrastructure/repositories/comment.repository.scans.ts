@@ -14,6 +14,7 @@
 import { and, desc, eq, inArray, isNull, sql, asc, type SQL } from 'drizzle-orm';
 import type { DrizzleDB } from '@/core/database/database.module';
 import { commentRows, commentReports, quizzes, userProfiles, users } from '@/core/database/schema';
+import { isVipActiveAt } from '@/modules/vip/vip.constants';
 import type {
   AuthorView,
   CommentCursor,
@@ -66,6 +67,7 @@ async function joinAuthorById(db: DrizzleDB, userId: string): Promise<AuthorView
       username: users.username,
       displayName: userProfiles.displayName,
       avatarUrl: userProfiles.avatarUrl,
+      vipExpiresAt: users.vipExpiresAt,
     })
     .from(users)
     .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
@@ -78,6 +80,7 @@ async function joinAuthorById(db: DrizzleDB, userId: string): Promise<AuthorView
     username: row.username,
     displayName: row.displayName,
     avatarUrl: row.avatarUrl,
+    isVip: isVipActiveAt(row.vipExpiresAt),
   };
 }
 
@@ -98,6 +101,7 @@ async function joinAuthorsByIds(
       username: users.username,
       displayName: userProfiles.displayName,
       avatarUrl: userProfiles.avatarUrl,
+      vipExpiresAt: users.vipExpiresAt,
     })
     .from(users)
     .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
@@ -110,6 +114,7 @@ async function joinAuthorsByIds(
       username: row.username,
       displayName: row.displayName,
       avatarUrl: row.avatarUrl,
+      isVip: isVipActiveAt(row.vipExpiresAt),
     });
   }
   return map;

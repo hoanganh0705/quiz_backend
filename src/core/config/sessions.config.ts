@@ -19,7 +19,6 @@ export const sessionsConfig = registerAs('sessions', () => ({
   ),
   authSessionInvalidationChannel:
     process.env.AUTH_SESSION_INVALIDATION_CHANNEL ?? 'auth:session:invalidate',
-  tournamentQueueConcurrency: Number(process.env.TOURNAMENT_QUEUE_CONCURRENCY ?? 5),
 }));
 
 export type SessionsConfig = ConfigType<typeof sessionsConfig>;

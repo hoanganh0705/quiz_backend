@@ -37,14 +37,6 @@ export class UpdatePreferencesDto {
   achievementEnabled?: boolean;
 
   @ApiPropertyOptional({
-    description: 'Enable or disable tournament-related notifications',
-    example: true,
-  })
-  @IsOptional()
-  @IsBoolean()
-  tournamentEnabled?: boolean;
-
-  @ApiPropertyOptional({
     description: 'Enable or disable rank change notifications',
     example: true,
   })

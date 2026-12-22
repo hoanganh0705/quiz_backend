@@ -1,7 +1,23 @@
+export type ResendOtpQuotaResult =
+  | { allowed: true; count: number }
+  | {
+      allowed: false;
+      reason: 'cooldown' | 'hourly_limit' | 'unavailable';
+      retryAfterSeconds?: number;
+    };
+
 export interface CacheProvider {
   incrementWindowCounter(key: string, windowMs: number): Promise<number>;
 
   setIfNotExistsWithTtlSeconds(key: string, value: string, ttlSeconds: number): Promise<boolean>;
+
+  acquireResendOtpQuota(
+    cooldownKey: string,
+    hourlyKey: string,
+    cooldownSeconds: number,
+    hourlyLimit: number,
+    hourlyWindowSeconds: number,
+  ): Promise<ResendOtpQuotaResult>;
 
   incrementCounterWithInitialTtlSeconds(key: string, ttlSeconds: number): Promise<number>;
 
@@ -42,7 +58,7 @@ export interface CacheProvider {
    * (fail-open) and emits no upstream traffic.
    *
    * Callers should pass a sufficiently-specific pattern (e.g.
-   * `quiz:list:v1:*`) to bound the scan; pass a `batchSize` to
+   * `quiz:list:v2:*`) to bound the scan; pass a `batchSize` to
    * trade memory vs round-trips when the candidate set is
    * expected to be large.
    */
@@ -173,7 +189,7 @@ export interface CacheProvider {
    * resumed from inside the critical section from accidentally deleting
    * another replica's lock.
    *
-   * @param key   Lock identifier (e.g. `tournament:cron:registration-open`).
+   * @param key   Lock identifier (e.g. `analytics:cron:reconciliation`).
    * @param ttlMs Lock auto-release time. Must be longer than the expected
    *              maximum execution time of the critical section to prevent
    *              a crashed replica from holding the lock indefinitely.

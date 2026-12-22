@@ -12,7 +12,18 @@
  */
 
 import { QuizCacheService, QUIZ_LIST_CACHE_TTL_MS } from './quiz-cache.service';
+import { QuizCacheInvalidationHandler } from './quiz-cache-invalidation.handler';
+import {
+  QuizCreatedEvent,
+  QuizUpdatedEvent,
+  QuizDeletedEvent,
+  QuizVersionPublishedEvent,
+} from '../domain/events/quiz-domain.events';
+
 import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { MetricsRegistry } from '@/core/observability/metrics.registry';
+import type { PinoLogger } from 'nestjs-pino';
+import type { QuizDomainEventBusPort } from '../domain/ports/quiz-domain-event-bus.port';
 
 class InMemoryCache {
   readonly store = new Map<string, string>();
@@ -94,7 +105,7 @@ describe('QuizCacheService', () => {
 
   describe('list cache', () => {
     it('builds a deterministic key for the same filter tuple', () => {
-      const filters = { difficulty: 'easy', categoryId: 'c1', tagIds: ['a', 'b'] };
+      const filters = { difficulty: 'easy', categoryId: 'c1' };
       const keyA = service.buildListCacheKey({ filters, cursor: null, limit: 20 });
       const keyB = service.buildListCacheKey({ filters, cursor: null, limit: 20 });
       expect(keyA).toBe(keyB);
@@ -130,7 +141,7 @@ describe('QuizCacheService', () => {
 
     it('runs the fetcher on cache miss', async () => {
       const fetcher = jest.fn().mockResolvedValue({ items: [] });
-      const result = await service.getOrSetList('quiz:list:v1:abc', fetcher);
+      const result = await service.getOrSetList('quiz:list:v2:abc', fetcher);
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ items: [] });
     });
@@ -138,43 +149,43 @@ describe('QuizCacheService', () => {
     it('does not run the fetcher on cache hit', async () => {
       // Pre-populate the cache.
       cache.setNow(0);
-      await service.getOrSetList('quiz:list:v1:abc', async () => ({ items: [] }));
+      await service.getOrSetList('quiz:list:v2:abc', async () => ({ items: [] }));
       cache.setNow(1_000);
 
       const fetcher = jest.fn().mockResolvedValue({ items: ['fresh'] });
-      const result = await service.getOrSetList('quiz:list:v1:abc', fetcher);
+      const result = await service.getOrSetList('quiz:list:v2:abc', fetcher);
       expect(fetcher).not.toHaveBeenCalled();
       expect(result).toEqual({ items: [] });
     });
 
     it('expires after the TTL', async () => {
       cache.setNow(0);
-      await service.getOrSetList('quiz:list:v1:abc', async () => ({ items: ['first'] }));
+      await service.getOrSetList('quiz:list:v2:abc', async () => ({ items: ['first'] }));
       cache.setNow(QUIZ_LIST_CACHE_TTL_MS + 1_000);
 
       const fetcher = jest.fn().mockResolvedValue({ items: ['second'] });
-      const result = await service.getOrSetList('quiz:list:v1:abc', fetcher);
+      const result = await service.getOrSetList('quiz:list:v2:abc', fetcher);
       expect(fetcher).toHaveBeenCalledTimes(1);
       expect(result).toEqual({ items: ['second'] });
     });
 
     it('invalidateList wipes every list key under the namespace', async () => {
       cache.setNow(0);
-      await service.getOrSetList('quiz:list:v1:a', async () => ({ items: [1] }));
-      await service.getOrSetList('quiz:list:v1:b', async () => ({ items: [2] }));
+      await service.getOrSetList('quiz:list:v2:a', async () => ({ items: [1] }));
+      await service.getOrSetList('quiz:list:v2:b', async () => ({ items: [2] }));
       // A key in a different namespace must survive.
       await service.getOrSetStats('quiz-1', async () => ({ views: 5 }));
 
       await service.invalidateList();
 
       const fetcherA = jest.fn().mockResolvedValue({ items: ['fresh-a'] });
-      await expect(service.getOrSetList('quiz:list:v1:a', fetcherA)).resolves.toEqual({
+      await expect(service.getOrSetList('quiz:list:v2:a', fetcherA)).resolves.toEqual({
         items: ['fresh-a'],
       });
       expect(fetcherA).toHaveBeenCalledTimes(1);
 
       const fetcherB = jest.fn().mockResolvedValue({ items: ['fresh-b'] });
-      await expect(service.getOrSetList('quiz:list:v1:b', fetcherB)).resolves.toEqual({
+      await expect(service.getOrSetList('quiz:list:v2:b', fetcherB)).resolves.toEqual({
         items: ['fresh-b'],
       });
       expect(fetcherB).toHaveBeenCalledTimes(1);
@@ -186,13 +197,13 @@ describe('QuizCacheService', () => {
 
     it('invalidateList leaves no list keys behind', async () => {
       cache.setNow(0);
-      await service.getOrSetList('quiz:list:v1:one', async () => ({ items: [1] }));
-      await service.getOrSetList('quiz:list:v1:two', async () => ({ items: [2] }));
+      await service.getOrSetList('quiz:list:v2:one', async () => ({ items: [1] }));
+      await service.getOrSetList('quiz:list:v2:two', async () => ({ items: [2] }));
 
       await service.invalidateList();
 
       const allKeys = Array.from(cache.store.keys());
-      const listKeys = allKeys.filter((k) => k.startsWith('quiz:list:v1:'));
+      const listKeys = allKeys.filter((k) => k.startsWith('quiz:list:v2:'));
       expect(listKeys).toEqual([]);
     });
   });
@@ -423,5 +434,117 @@ describe('QuizCacheService', () => {
       const cached2 = await service.getOrSetAggregate('quiz-1', 'vhash2', fetcher);
       expect(cached2).toEqual({ version: 2 });
     });
+
+    it('uses a new namespace so cached list items cannot retain removed tag fields', () => {
+      expect(service.buildListCacheKey({ filters: {}, cursor: null, limit: 20 })).toMatch(
+        /^quiz:list:v2:/,
+      );
+    });
+  });
+
+  it('does not reuse cached detail payloads from the previous response version', async () => {
+    cache.store.set('quiz:quiz-1:v:hash-1', JSON.stringify({ tags: ['old-tag'] }));
+
+    const result = await service.getOrSetQuiz('quiz-1', 'hash-1', async () => ({ title: 'Fresh' }));
+
+    expect(result).toEqual({ title: 'Fresh' });
+    expect(cache.store.has('quiz:v2:quiz-1:v:hash-1')).toBe(true);
+  });
+
+  it('does not reuse featured quiz payloads from the previous response version', async () => {
+    cache.store.set('quiz:featured:v1', JSON.stringify([{ tags: ['old-tag'] }]));
+
+    const result = await service.getOrSetFeatured(async () => [{ title: 'Fresh' }]);
+
+    expect(result).toEqual([{ title: 'Fresh' }]);
+    expect(cache.store.has('quiz:featured:v2')).toBe(true);
+  });
+});
+
+describe('QuizCacheInvalidationHandler', () => {
+  let handlers: Array<(event: unknown) => void>;
+  let bus: QuizDomainEventBusPort & { emit(event: unknown): void };
+  let cacheMock: Record<
+    | 'invalidateList'
+    | 'invalidateStats'
+    | 'invalidateFeatured'
+    | 'invalidateTrending'
+    | 'invalidatePopular'
+    | 'invalidateAggregate',
+    jest.Mock
+  >;
+  let metrics: MetricsRegistry;
+  let logger: PinoLogger;
+  let handler: QuizCacheInvalidationHandler;
+
+  beforeEach(() => {
+    handlers = [];
+    bus = {
+      subscribe: (fn: (event: unknown) => void) => {
+        handlers.push(fn);
+        return () => {
+          handlers = handlers.filter((h) => h !== fn);
+        };
+      },
+      emit: (event: unknown) => {
+        for (const fn of handlers) fn(event);
+      },
+      emitQuizCreated: jest.fn(),
+      emitQuizUpdated: jest.fn(),
+      emitQuizDeleted: jest.fn(),
+      emitQuizVersionCreated: jest.fn(),
+      emitQuizVersionPublished: jest.fn(),
+    };
+    cacheMock = {
+      invalidateList: jest.fn().mockResolvedValue(undefined),
+      invalidateStats: jest.fn().mockResolvedValue(undefined),
+      invalidateFeatured: jest.fn().mockResolvedValue(undefined),
+      invalidateTrending: jest.fn().mockResolvedValue(undefined),
+      invalidatePopular: jest.fn().mockResolvedValue(undefined),
+      invalidateAggregate: jest.fn().mockResolvedValue(undefined),
+    };
+    metrics = { incCacheInvalidationFailed: jest.fn() } as unknown as MetricsRegistry;
+    logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as PinoLogger;
+    handler = new QuizCacheInvalidationHandler(
+      bus,
+      cacheMock as unknown as QuizCacheService,
+      metrics,
+      logger,
+    );
+  });
+
+  it('invalidates list, stats, featured, trending, popular, and aggregate caches on quiz mutations and version publish', () => {
+    handler.onModuleInit();
+
+    bus.emit(new QuizCreatedEvent('q1', 'u1', 'slug-1', '2026-01-01T00:00:00.000Z'));
+    bus.emit(new QuizUpdatedEvent('q1', 'u1', '2026-01-01T00:00:00.000Z'));
+    bus.emit(new QuizDeletedEvent('q1', 'u1', '2026-01-01T00:00:00.000Z'));
+    bus.emit(new QuizVersionPublishedEvent('v1', 'q1', 'u1', 2, '2026-01-01T00:00:00.000Z'));
+
+    expect(cacheMock.invalidateList).toHaveBeenCalledTimes(4);
+    expect(cacheMock.invalidateStats).toHaveBeenCalledWith('q1');
+    expect(cacheMock.invalidateFeatured).toHaveBeenCalled();
+    expect(cacheMock.invalidateTrending).toHaveBeenCalled();
+    expect(cacheMock.invalidatePopular).toHaveBeenCalled();
+    expect(cacheMock.invalidateAggregate).toHaveBeenCalledWith('q1');
+
+    handler.onModuleDestroy();
+    expect(handlers).toHaveLength(0);
+  });
+
+  it('ignores unrelated events and swallows cache invalidation errors without throwing', async () => {
+    handler.onModuleInit();
+    bus.emit({ kind: 'quiz.viewed', quizId: 'q1' });
+    bus.emit(null);
+    expect(cacheMock.invalidateList).not.toHaveBeenCalled();
+
+    cacheMock.invalidateList.mockRejectedValueOnce(new Error('redis down'));
+    expect(() =>
+      bus.emit(new QuizUpdatedEvent('q1', 'u1', '2026-01-01T00:00:00.000Z')),
+    ).not.toThrow();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(metrics.incCacheInvalidationFailed).toHaveBeenCalledWith('quiz-list');
+    expect(logger.warn).toHaveBeenCalled();
   });
 });

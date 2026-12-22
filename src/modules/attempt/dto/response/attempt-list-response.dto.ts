@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AttemptSummaryResponseDto } from './attempt-summary-response.dto';
 
 export class AttemptPaginationResponseDto {
@@ -30,4 +30,18 @@ export class AttemptListResponseDto {
     type: AttemptPaginationResponseDto,
   })
   pagination!: AttemptPaginationResponseDto;
+
+  @ApiPropertyOptional({
+    description: 'Active attempt history lookback window in days (null = unlimited VIP history)',
+    type: Number,
+    nullable: true,
+    example: 30,
+  })
+  historyWindowDays?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'True when the user has additional attempts older than the Free 30-day window',
+    example: false,
+  })
+  hasOlderHistory?: boolean;
 }

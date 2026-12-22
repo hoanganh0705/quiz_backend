@@ -13,6 +13,9 @@ export interface BlockedUser {
   blockedId: string;
   reason: string | null;
   createdAt: string;
+  username?: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface FriendRequest {
@@ -22,6 +25,9 @@ export interface FriendRequest {
   requesterUsername: string;
   requesterDisplayName: string | null;
   requesterAvatarUrl: string | null;
+  addresseeUsername?: string;
+  addresseeDisplayName?: string | null;
+  addresseeAvatarUrl?: string | null;
   createdAt: string;
 }
 

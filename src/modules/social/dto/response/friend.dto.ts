@@ -40,6 +40,27 @@ export class FriendRequestDto {
   })
   requesterAvatarUrl!: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Username of the addressee (recipient)',
+    example: 'bob_builder',
+  })
+  addresseeUsername?: string;
+
+  @ApiPropertyOptional({
+    description: 'Display name of the addressee (recipient)',
+    example: 'Bob',
+    nullable: true,
+  })
+  addresseeDisplayName?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Avatar URL of the addressee (recipient)',
+    format: 'uri',
+    example: 'https://example.com/avatars/bob.jpg',
+    nullable: true,
+  })
+  addresseeAvatarUrl?: string | null;
+
   @ApiProperty({
     description: 'Timestamp when the request was sent (ISO 8601)',
     example: '2025-06-01T10:00:00.000Z',

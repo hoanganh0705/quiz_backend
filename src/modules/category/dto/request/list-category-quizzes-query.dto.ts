@@ -1,18 +1,5 @@
-import { Transform, Type } from 'class-transformer';
-import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  ArrayUnique,
-  IsArray,
-  IsIn,
-  IsInt,
-  IsOptional,
-  IsString,
-  IsUUID,
-  Max,
-  MaxLength,
-  Min,
-} from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { QUIZ_DIFFICULTIES, type QuizDifficulty } from '@/modules/quiz/types/quiz.types';
 
@@ -60,32 +47,4 @@ export class ListCategoryQuizzesQueryDto {
   @IsOptional()
   @IsIn(QUIZ_DIFFICULTIES)
   difficulty?: QuizDifficulty;
-
-  @ApiPropertyOptional({
-    description:
-      'Optional list of tag UUIDs to further narrow the category quizzes (OR semantics — quiz matches if it has at least one of the given tags)',
-    type: String,
-    isArray: true,
-    format: 'uuid',
-    maxItems: 50,
-    example: ['770e8400-e29b-71d4-a716-446655440000'],
-    nullable: true,
-  })
-  @IsOptional()
-  @Transform(({ value }: { value: unknown }) => {
-    // Query string `?tagIds=<uuid>` parses as a single string; wrap it so
-    // the existing `@IsArray()` contract accepts both forms (single value
-    // and repeated `?tagIds=<uuid>&tagIds=<uuid>`) without changing the
-    // OpenAPI surface.
-    if (value === undefined || value === null) return value;
-    if (Array.isArray(value)) return value as string[];
-    if (typeof value === 'string') return [value];
-    return value;
-  })
-  @IsArray()
-  @ArrayMaxSize(50)
-  @ArrayMinSize(1)
-  @ArrayUnique()
-  @IsUUID('7', { each: true })
-  tagIds?: string[];
 }

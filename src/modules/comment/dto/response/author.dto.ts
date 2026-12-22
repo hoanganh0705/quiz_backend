@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
  * Wire-shape projection of a comment author. Same shape as the
@@ -29,4 +29,10 @@ export class AuthorDto {
     example: 'https://cdn.example.com/avatars/alice.png',
   })
   avatarUrl!: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Whether the author currently holds an active VIP pass',
+    example: false,
+  })
+  isVip?: boolean;
 }

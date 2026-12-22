@@ -5,7 +5,7 @@ import { IsInt, IsString, Max, MaxLength, Min, MinLength } from 'class-validator
 
 export class SearchQueryDto {
   @ApiProperty({
-    description: 'Search term used across users, quizzes, comments, categories, and tags',
+    description: 'Search term used across users, quizzes, comments, and categories',
     example: 'nestjs advanced',
     minLength: 2,
     maxLength: 100,

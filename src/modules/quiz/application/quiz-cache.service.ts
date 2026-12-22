@@ -10,12 +10,12 @@ export const QUIZ_TRENDING_CACHE_TTL_MS = 10 * 60_000;
 export const QUIZ_POPULAR_CACHE_TTL_MS = 10 * 60_000;
 export const QUIZ_FEATURED_CACHE_TTL_MS = 30 * 60_000;
 
-export const QUIZ_LIST_CACHE_NAMESPACE = 'quiz:list:v1';
+export const QUIZ_LIST_CACHE_NAMESPACE = 'quiz:list:v2';
 export const QUIZ_STATS_CACHE_NAMESPACE = 'quiz:stats:v1';
-export const QUIZ_SINGLE_CACHE_NAMESPACE = 'quiz';
+export const QUIZ_SINGLE_CACHE_NAMESPACE = 'quiz:v2';
 export const QUIZ_TRENDING_CACHE_KEY = 'quiz:trending:v1';
 export const QUIZ_POPULAR_CACHE_KEY = 'quiz:popular:v1';
-export const QUIZ_FEATURED_CACHE_KEY = 'quiz:featured:v1';
+export const QUIZ_FEATURED_CACHE_KEY = 'quiz:featured:v2';
 export const QUIZ_AGGREGATE_CACHE_TTL_MS = 5 * 60_000;
 
 const STAMPEDE_LOCK_TTL_MS = 5_000;
@@ -76,7 +76,7 @@ export class QuizCacheService {
   }
 
   /**
-   * Wipe every list-cache entry under `quiz:list:v1:*`. Called on
+   * Wipe every list-cache entry under `quiz:list:v2:*`. Called on
    * `QuizCreatedEvent` / `QuizUpdatedEvent` / `QuizDeletedEvent`.
    *
    * The catalog is small enough that a `SCAN` + `UNLINK` sweep is
@@ -225,17 +225,17 @@ export class QuizCacheService {
   }
 
   async invalidateAggregate(quizId: string): Promise<void> {
-    await this.cache.unlinkByPattern(`quiz:aggregate:${quizId}:v:*`);
+    await this.cache.unlinkByPattern(`quiz:aggregate:v2:${quizId}:v:*`);
     this.logger.debug({ event: 'quiz_aggregate_cache_invalidated', quizId });
   }
 
   private aggregateKey(quizId: string, versionHash: string): string {
-    return `quiz:aggregate:${quizId}:v:${versionHash}`;
+    return `quiz:aggregate:v2:${quizId}:v:${versionHash}`;
   }
 
   // ─── Profile bundle cache ─────────────────────────────────────────────
   //
-  // The `user:profile-bundle:v1:*` keys are owned by
+  // The `user:profile-bundle:v2:*` keys are owned by
   // `UserProfileBundleService`. This service only knows about list /
   // stats; the user module is responsible for invalidating the
   // profile bundle on profile / settings / streak updates.

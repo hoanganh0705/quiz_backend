@@ -33,6 +33,18 @@ export class UpdateQuizQuestionDto {
   questionText!: string;
 
   @ApiPropertyOptional({
+    description: 'Optional overall explanation or rationale shown after completing the attempt',
+    type: String,
+    maxLength: 2000,
+    nullable: true,
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => trimStringToNullIfBlank(value))
+  @IsString()
+  @MaxLength(2000)
+  explanation?: string | null;
+
+  @ApiPropertyOptional({
     description: 'Optional image URL associated with the question',
     type: String,
     maxLength: 2048,

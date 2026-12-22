@@ -64,7 +64,7 @@ For local development without external credentials, set `STORAGE_ADAPTER=fake` a
 ## 4. Conventions for Contributors & AI Agents
 
 ### Adding or Modifying a Module
-Follow `src/modules/tag/` as the reference structure:
+Follow `src/modules/category/` as the reference structure:
 ```text
 src/modules/<name>/
 ├── domain/         # ports (Symbol tokens), errors (BaseDomainException), events, pure domain services

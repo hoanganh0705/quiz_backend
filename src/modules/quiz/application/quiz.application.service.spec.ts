@@ -78,19 +78,17 @@ class FakeCommandService {
     publishedVersionArchivedAt: null,
     publishedVersionUpdatedAt: null,
   };
-  tags: object[] = [];
-
   async createQuiz(_user: JwtPayload, command: object) {
     this.createdWith.push(command);
-    return { row: this.createdRow, tags: this.tags };
+    return this.createdRow;
   }
   async updateQuiz(_quizId: string, _user: JwtPayload, command: object) {
     this.updatedWith.push(command);
-    return { row: this.createdRow, tags: this.tags };
+    return this.createdRow;
   }
   async adminUpdatePrivilegedFields(_quizId: string, command: object) {
     this.updatedWith.push(command);
-    return { row: this.createdRow, tags: this.tags };
+    return this.createdRow;
   }
   async softDeleteQuizById() {
     return { message: 'deleted' };
@@ -117,7 +115,6 @@ function makeService() {
       findQuizCoverPublicIdById: async () => 'quiz-app/quizzes/u1/old',
       getAuthorSummaries: async () => new Map(),
       getCategorySummaries: async () => new Map(),
-      getTagsForQuizIds: async () => new Map(),
       getAggregatesForQuizzes: async () => new Map(),
       getQuestionCountsForVersionIds: async () => new Map(),
     } as unknown as QuizRepositoryPort,
@@ -128,7 +125,7 @@ function makeService() {
       invalidateList: async () => undefined,
       invalidateStats: async () => undefined,
       buildListCacheKey: ({ filters, cursor, limit }) =>
-        `quiz:list:v1:${JSON.stringify({ filters, cursor, limit })}`,
+        `quiz:list:v2:${JSON.stringify({ filters, cursor, limit })}`,
     } as unknown as QuizCacheService,
     {
       countCommentsForQuiz: async () => 0,

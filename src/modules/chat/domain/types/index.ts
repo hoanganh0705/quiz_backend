@@ -11,6 +11,7 @@ export {
 export type {
   ChatMessageDeletedEventPayload,
   ChatMessageEventPayload,
+  ChatMessageReactionEventPayload,
   ChatPeerSummary,
   ChatPresenceEventPayload,
   ChatReadEventPayload,
@@ -19,5 +20,6 @@ export type {
   ConversationCursorPayload,
   ConversationSummary,
   DirectMessageItem,
+  DirectMessageReaction,
   MessageCursorPayload,
 } from './chat.types';

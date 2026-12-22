@@ -12,7 +12,6 @@ import {
   bookmarkCollections,
   quizInstances,
   quizInstancePlayers,
-  tournamentParticipants,
   userProfiles,
   userProfileSettings,
   userActivityEvents,
@@ -24,11 +23,7 @@ import {
   notifications,
   notificationPreferences,
   categoryFollows,
-  tagFollows,
-  userWallets,
-  coinTransactions,
-  userFlairSlots,
-  userQuizSuppressions,
+  vipEntitlements,
 } from '..';
 
 export const usersRelations = relations(users, ({ many, one }) => ({
@@ -45,8 +40,6 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   bookmarkCollections: many(bookmarkCollections),
   quizInstances: many(quizInstances),
   quizInstancePlayers: many(quizInstancePlayers),
-  // Tournament domain
-  tournamentParticipants: many(tournamentParticipants),
   // Auth domain (self)
   userSessions: many(userSessions),
   oauthAccounts: many(oauthAccounts),
@@ -67,11 +60,8 @@ export const usersRelations = relations(users, ({ many, one }) => ({
   notificationPreferences: one(notificationPreferences),
   // Taxonomy domain
   categoryFollows: many(categoryFollows),
-  tagFollows: many(tagFollows),
-  userWallet: one(userWallets),
-  coinTransactions: many(coinTransactions),
-  userFlairSlots: many(userFlairSlots),
-  userQuizSuppressions: many(userQuizSuppressions),
+  // VIP domain
+  vipEntitlements: many(vipEntitlements),
 }));
 
 export const userSessionsRelations = relations(userSessions, ({ one }) => ({

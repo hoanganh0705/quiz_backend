@@ -68,7 +68,7 @@ export class AdminCreateRefundDto {
   @Min(1)
   amountMinor!: number;
 
-  @ApiProperty({ example: 'Customer requested cancellation before spending coins' })
+  @ApiProperty({ example: 'Customer requested cancellation' })
   @IsString()
   @IsNotEmpty()
   @Matches(/\S/, { message: 'reason must not be blank' })
@@ -82,15 +82,6 @@ export class AdminCreateRefundDto {
   @IsOptional()
   @IsIn(PAYMENT_REFUND_METHODS)
   refundMethod?: PaymentRefundMethod;
-
-  @ApiPropertyOptional({
-    default: false,
-    description:
-      'Audited override: if user already spent coins, claw back available balance down to 0 and record deficit.',
-  })
-  @IsOptional()
-  @IsBoolean()
-  allowPartialClawback?: boolean;
 }
 
 export class AdminCompleteRefundDto {
@@ -103,7 +94,7 @@ export class AdminCompleteRefundDto {
 }
 
 export class AdminUpsertPaymentProductDto {
-  @ApiProperty({ example: 'coin_pack_holiday_vnd' })
+  @ApiProperty({ example: 'vip_pass_monthly_vnd' })
   @IsString()
   @IsNotEmpty()
   @Matches(/\S/, { message: 'sku must not be blank' })
@@ -114,7 +105,7 @@ export class AdminUpsertPaymentProductDto {
   @IsIn(PAYMENT_PRODUCT_TYPES)
   productType!: PaymentProductType;
 
-  @ApiProperty({ example: 'Holiday Coin Pack' })
+  @ApiProperty({ example: 'VIP Monthly Pass' })
   @IsString()
   @IsNotEmpty()
   @Matches(/\S/, { message: 'name must not be blank' })
@@ -138,7 +129,7 @@ export class AdminUpsertPaymentProductDto {
   @Min(1)
   amountMinor!: number;
 
-  @ApiProperty({ example: { coinAmount: 3000, bonusCoins: 500 } })
+  @ApiProperty({ example: { passDays: 30, planCode: 'vip_monthly' } })
   @IsObject()
   grantConfig!: Record<string, unknown>;
 

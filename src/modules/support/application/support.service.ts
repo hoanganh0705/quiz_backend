@@ -27,13 +27,13 @@ const FAQ_DATA: FaqCategoryDto[] = [
         id: 'what-is-quizhub',
         question: 'What is QuizHub?',
         answer:
-          'QuizHub is an interactive multiplayer quiz and learning platform where users can play quizzes, compete in live tournaments, track global rankings, and earn achievements.',
+          'QuizHub is an interactive multiplayer quiz and learning platform where users can play quizzes, join live quiz sessions, track global rankings, and earn achievements.',
       },
       {
         id: 'how-to-get-started',
         question: 'How do I get started?',
         answer:
-          'Simply sign up for an account, verify your email, and start exploring thousands of quizzes across diverse categories, or jump right into a live tournament.',
+          'Simply sign up for an account, verify your email, and start exploring thousands of quizzes across diverse categories, or jump right into a live quiz session.',
       },
       {
         id: 'mobile-availability',
@@ -62,7 +62,7 @@ const FAQ_DATA: FaqCategoryDto[] = [
         id: 'change-username-or-avatar',
         question: 'Can I customize my profile and avatar?',
         answer:
-          'Yes, navigate to your Profile or Settings page. You can upload an avatar image, edit your bio, and equip custom badges or flairs you have unlocked.',
+          'Yes, navigate to your Profile or Settings page. You can upload an avatar image, edit your bio, and view badges you have unlocked.',
       },
       {
         id: 'delete-account',
@@ -80,13 +80,7 @@ const FAQ_DATA: FaqCategoryDto[] = [
         id: 'pricing-and-tiers',
         question: 'Is QuizHub free or paid?',
         answer:
-          'QuizHub is free to play for everyone. We also offer premium features, custom cosmetics, and advanced tournament analytics.',
-      },
-      {
-        id: 'quiz-coins',
-        question: 'What are Quiz Coins used for?',
-        answer:
-          'Coins can be earned through tournaments, daily challenges, and streak achievements. They can be redeemed for avatar cosmetics and exclusive flairs.',
+          'QuizHub is free to play for everyone. We also offer premium VIP features and advanced performance analytics.',
       },
     ],
   },
@@ -98,31 +92,13 @@ const FAQ_DATA: FaqCategoryDto[] = [
         id: 'create-quiz-steps',
         question: 'How do I create a new quiz?',
         answer:
-          'Click the "Create Quiz" button in the navigation header. Provide a title, choose a category, add optional tags, and construct multiple-choice questions with answers and explanations.',
+          'Click the "Create Quiz" button in the navigation header. Provide a title, choose a category, and construct multiple-choice questions with answers and explanations.',
       },
       {
         id: 'quiz-visibility',
         question: 'Can I make my quiz private?',
         answer:
           'Yes. Quizzes can be saved as drafts, published publicly to the discovery catalogue, or shared via direct link with invited participants.',
-      },
-    ],
-  },
-  {
-    id: 'tournaments',
-    title: 'Tournaments',
-    faqs: [
-      {
-        id: 'how-tournaments-work',
-        question: 'How do tournaments work?',
-        answer:
-          'Tournaments are multi-player competitive events that run across scheduled rounds. Scores and response times dictate your position on the tournament leaderboard.',
-      },
-      {
-        id: 'tournament-registration',
-        question: 'How do I enter a tournament?',
-        answer:
-          'Browse the Tournaments page, select an upcoming or open tournament, and click "Join". Make sure you are present before the countdown concludes.',
       },
     ],
   },
@@ -174,7 +150,7 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     icon: 'book-open',
     slug: 'getting-started-with-quizhub',
     content:
-      'Welcome to QuizHub! This guide walks you through finding quizzes, competing in tournaments, tracking your mastery stats, and configuring your account settings.',
+      'Welcome to QuizHub! This guide walks you through finding quizzes, joining live sessions, tracking your mastery stats, and configuring your account settings.',
     tags: ['beginner', 'setup', 'introduction'],
     updatedAt: '2026-08-01',
     difficulty: 'Beginner',
@@ -203,7 +179,7 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     icon: 'credit-card',
     slug: 'managing-your-subscription',
     content:
-      'A comprehensive guide to billing cycles, managing subscription tiers, viewing coin transactions, and downloading past invoices.',
+      'A comprehensive guide to billing cycles, managing subscription tiers, and downloading past invoices.',
     tags: ['billing', 'subscription', 'payment'],
     updatedAt: '2026-07-20',
     difficulty: 'Beginner',
@@ -221,20 +197,6 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     tags: ['quiz', 'creation', 'basics'],
     updatedAt: '2026-08-05',
     difficulty: 'Beginner',
-  },
-  {
-    id: '5',
-    category: 'Tournaments',
-    title: 'Creating Your First Tournament',
-    excerpt: 'Learn how to set up, configure, and launch a successful quiz tournament.',
-    readTime: '6 min read',
-    icon: 'trophy',
-    slug: 'creating-your-first-tournament',
-    content:
-      'Configure participant limits, scheduled start times, round transitions, and prize pools for an unforgettable tournament experience.',
-    tags: ['tournament', 'competition', 'setup'],
-    updatedAt: '2026-07-15',
-    difficulty: 'Intermediate',
   },
   {
     id: '6',
@@ -279,20 +241,6 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     difficulty: 'Beginner',
   },
   {
-    id: '9',
-    category: 'Tournaments',
-    title: 'Tournament Moderation Tools',
-    excerpt: 'Master the tools available for moderating and managing tournament participants.',
-    readTime: '7 min read',
-    icon: 'shield',
-    slug: 'tournament-moderation-tools',
-    content:
-      'Organizers can review live participant standings, disqualify disruptive players, and maintain a competitive, fair environment.',
-    tags: ['tournament', 'moderation', 'management'],
-    updatedAt: '2026-05-22',
-    difficulty: 'Advanced',
-  },
-  {
     id: '10',
     category: 'Billing',
     title: 'Understanding Pricing Plans',
@@ -300,8 +248,7 @@ const ARTICLES_DATA: SupportArticleDto[] = [
     readTime: '4 min read',
     icon: 'credit-card',
     slug: 'understanding-pricing-plans',
-    content:
-      'Detailed overview of free vs premium features, coin bundles, and volume educator plans.',
+    content: 'Detailed overview of free vs VIP features and volume educator plans.',
     tags: ['pricing', 'plans', 'comparison'],
     updatedAt: '2026-07-01',
     difficulty: 'Beginner',

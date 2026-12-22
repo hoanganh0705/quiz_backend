@@ -67,7 +67,6 @@ export type UserAttemptStatsRow = {
   totalTimeTakenMs: number;
   lastAttemptAt: string | null;
   favoriteCategory: { categoryId: string; name: string } | null;
-  favoriteTag: { tagId: string; name: string } | null;
 };
 
 export interface AttemptRepositoryPort {
@@ -87,11 +86,12 @@ export interface AttemptRepositoryPort {
     status?: AttemptStatus;
     quizId?: string;
     categoryId?: string;
-    tagId?: string;
     fromDate?: string;
     toDate?: string;
     sortBy: AttemptListSortField;
   }): Promise<AttemptListRow[]>;
+
+  hasAttemptsBefore(userId: string, beforeIso: string): Promise<boolean>;
 
   createAttempt(params: {
     userId: string;
@@ -146,10 +146,13 @@ export interface AttemptRepositoryPort {
 
   /**
    * Returns aggregated attempt statistics for a user.
-   * Includes status counts, average score, total time, and favorite category/tag.
+   * Includes status counts, average score, total time, and favorite category.
    * All aggregation logic lives in the repository query.
    */
-  getUserAttemptStats(userId: string): Promise<UserAttemptStatsRow>;
+  getUserAttemptStats(
+    userId: string,
+    options?: { readonly fromDate?: string },
+  ): Promise<UserAttemptStatsRow>;
 }
 
 export const ATTEMPT_REPOSITORY_PORT = Symbol('ATTEMPT_REPOSITORY_PORT');

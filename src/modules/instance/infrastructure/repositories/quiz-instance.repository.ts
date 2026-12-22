@@ -8,6 +8,7 @@ import {
   isPostgresUniqueViolation,
 } from '@/common/utils/db-error.util';
 import { QuizVersionNotFoundError } from '@/modules/quiz/domain/errors';
+import { isVipActiveAt } from '@/modules/vip/vip.constants';
 import {
   InstanceFullCapacityError,
   InstanceNotFoundError,
@@ -591,6 +592,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
           username: users.username,
           displayName: userProfiles.displayName,
           avatarUrl: userProfiles.avatarUrl,
+          vipExpiresAt: users.vipExpiresAt,
           scorePercent: sql<number | null>`${quizAttempts.scorePercent}::double precision`.as(
             'score_percent',
           ),
@@ -638,6 +640,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         username: ranked.username,
         displayName: ranked.displayName,
         avatarUrl: ranked.avatarUrl,
+        vipExpiresAt: ranked.vipExpiresAt,
         scorePercent: ranked.scorePercent,
         correctCount: ranked.correctCount,
         answeredCount: ranked.answeredCount,
@@ -666,6 +669,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         username: row.username,
         displayName: row.displayName,
         avatarUrl: row.avatarUrl,
+        isVip: isVipActiveAt(row.vipExpiresAt),
         scorePercent: row.scorePercent,
         correctCount: row.correctCount,
         answeredCount: row.answeredCount ?? 0,
@@ -775,6 +779,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         username: users.username,
         displayName: userProfiles.displayName,
         avatarUrl: userProfiles.avatarUrl,
+        vipExpiresAt: users.vipExpiresAt,
         status: quizInstancePlayers.status,
         attemptId: quizInstancePlayers.attemptId,
         joinedAt: quizInstancePlayers.joinedAt,
@@ -787,7 +792,19 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       )
       .limit(1);
 
-    return row ?? null;
+    if (!row) return null;
+    return {
+      instancePlayerId: row.instancePlayerId,
+      instanceId: row.instanceId,
+      userId: row.userId,
+      username: row.username,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      isVip: isVipActiveAt(row.vipExpiresAt),
+      status: row.status,
+      attemptId: row.attemptId,
+      joinedAt: row.joinedAt,
+    };
   }
 
   async listInstances(params: {
@@ -905,6 +922,7 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
         username: users.username,
         displayName: userProfiles.displayName,
         avatarUrl: userProfiles.avatarUrl,
+        vipExpiresAt: users.vipExpiresAt,
         status: quizInstancePlayers.status,
         attemptId: quizInstancePlayers.attemptId,
         joinedAt: quizInstancePlayers.joinedAt,
@@ -918,9 +936,19 @@ export class QuizInstanceRepository implements QuizInstanceRepositoryPort {
       .limit(params.limit + 1);
 
     const hasNextPage = rows.length > params.limit;
-    const items = (
-      hasNextPage ? rows.slice(0, params.limit) : rows
-    ) as import('@/modules/instance/domain/ports').InstancePlayerWithProfile[];
+    const sliced = hasNextPage ? rows.slice(0, params.limit) : rows;
+    const items = sliced.map((row) => ({
+      instancePlayerId: row.instancePlayerId,
+      instanceId: row.instanceId,
+      userId: row.userId,
+      username: row.username,
+      displayName: row.displayName,
+      avatarUrl: row.avatarUrl,
+      isVip: isVipActiveAt(row.vipExpiresAt),
+      status: row.status,
+      attemptId: row.attemptId,
+      joinedAt: row.joinedAt,
+    })) as import('@/modules/instance/domain/ports').InstancePlayerWithProfile[];
 
     return { items, hasNextPage };
   }

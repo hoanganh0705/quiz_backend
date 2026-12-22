@@ -1,15 +1,24 @@
-import { IsString, MaxLength, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+
+import { IsEmail, IsString, Matches, MaxLength } from 'class-validator';
 
 export class VerifyEmailDto {
   @ApiProperty({
-    description: 'Email verification token from the verification link',
-    minLength: 32,
-    maxLength: 512,
-    example: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+    description: 'Email address that was used during registration',
+    maxLength: 255,
+    format: 'email',
+    example: 'alice@example.com',
+  })
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+
+  @ApiProperty({
+    description: '6-digit numeric one-time verification code sent to the email address',
+    pattern: '^\\d{6}$',
+    example: '042819',
   })
   @IsString()
-  @MinLength(32)
-  @MaxLength(512)
-  token!: string;
+  @Matches(/^\d{6}$/, { message: 'Verification code must be exactly 6 numeric digits' })
+  otp!: string;
 }

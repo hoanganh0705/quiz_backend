@@ -16,8 +16,6 @@ import {
   quizVersions,
   userProfiles,
   categories,
-  quizTags,
-  tags,
   reviewHelpfulVotes,
 } from '@/core/database/schema';
 import type {
@@ -407,25 +405,7 @@ export class ReviewRepository implements ReviewRepositoryPort {
       .orderBy(sql`COUNT(*) DESC`, categories.name)
       .limit(1);
 
-    const favoriteTagQuery = this.db
-      .select({
-        tagId: tags.tagId,
-        name: tags.name,
-      })
-      .from(quizReviews)
-      .innerJoin(quizTags, eq(quizReviews.quizId, quizTags.quizId))
-      .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-      .innerJoin(quizzes, eq(quizReviews.quizId, quizzes.quizId))
-      .where(visibleQuizWhere)
-      .groupBy(tags.tagId, tags.name)
-      .orderBy(sql`COUNT(*) DESC`, tags.name)
-      .limit(1);
-
-    const [summaryRow, favoriteCategory, favoriteTag] = await Promise.all([
-      summaryQuery,
-      favoriteCategoryQuery,
-      favoriteTagQuery,
-    ]);
+    const [summaryRow, favoriteCategory] = await Promise.all([summaryQuery, favoriteCategoryQuery]);
 
     const [summaryFirst] = summaryRow;
 
@@ -433,7 +413,6 @@ export class ReviewRepository implements ReviewRepositoryPort {
       totalReviews: Number(summaryFirst?.totalReviews ?? 0),
       averageRatingGiven: Number(summaryFirst?.averageRatingGiven ?? 0),
       favoriteCategory: favoriteCategory[0] ?? null,
-      favoriteTag: favoriteTag[0] ?? null,
       lastUpdated: summaryFirst?.lastUpdated ?? null,
     };
   }

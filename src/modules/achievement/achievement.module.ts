@@ -5,7 +5,6 @@ import { DatabaseModule } from '@/core/database/database.module';
 import { AttemptModule } from '@/modules/attempt/attempt.module';
 import { NotificationModule } from '@/modules/notification/notification.module';
 import { RankingModule } from '@/modules/ranking/ranking.module';
-import { TournamentModule } from '@/modules/tournament/tournament.module';
 import { UserModule } from '@/modules/user/user.module';
 
 import { AchievementHistoryService } from './application/achievement-history.service';
@@ -21,7 +20,6 @@ import { RuleEngineService } from './domain/services/rule-engine.service';
 import { AchievementNotificationListener } from './infrastructure/adapters/achievement-notification-listener.adapter';
 import { AchievementAttemptEventListenerAdapter } from './infrastructure/adapters/attempt-listener.adapter';
 import { RankingEventAchievementListenerAdapter } from './infrastructure/adapters/ranking-event-listener.adapter';
-import { AchievementTournamentEventListenerAdapter } from './infrastructure/adapters/tournament-listener.adapter';
 import { UserAchievementListenerAdapter } from './infrastructure/adapters/user-achievement-listener.adapter';
 import { UserActivityListenerAdapter } from './infrastructure/adapters/user-activity-listener.adapter';
 import { AchievementCacheService } from './infrastructure/cache/achievement-cache.service';
@@ -44,7 +42,6 @@ import { AchievementPresenter } from './transport/presenters/achievement.present
     forwardRef(() => RankingModule),
     forwardRef(() => NotificationModule),
     forwardRef(() => AttemptModule),
-    forwardRef(() => TournamentModule),
   ],
   controllers: [AchievementController, AchievementAdminController],
   providers: [
@@ -76,7 +73,6 @@ import { AchievementPresenter } from './transport/presenters/achievement.present
     ScheduledEvaluationService,
 
     AchievementAttemptEventListenerAdapter,
-    AchievementTournamentEventListenerAdapter,
     UserActivityListenerAdapter,
     UserAchievementListenerAdapter,
     AchievementNotificationListener,

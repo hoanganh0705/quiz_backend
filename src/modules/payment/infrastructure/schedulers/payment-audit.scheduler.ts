@@ -34,7 +34,7 @@ export class PaymentAuditScheduler {
 
     try {
       const summary = await this.reconciliationService.runDailyIntegrityAudit();
-      if (summary.missingCoinLedgerCount > 0 || summary.refundSumDriftCount > 0) {
+      if (summary.refundSumDriftCount > 0) {
         this.logger.warn({
           event: 'payment_audit_completed_with_drift',
           ...summary,

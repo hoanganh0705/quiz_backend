@@ -40,7 +40,6 @@ export class PaymentReceiptEmailHandler implements EmailJobHandler<SendPaymentRe
       productName: data.productName,
       amountMinor: data.amountMinor,
       currency: data.currency,
-      coinsDelta: data.coinsDelta,
       occurredAt: data.occurredAt,
     });
 

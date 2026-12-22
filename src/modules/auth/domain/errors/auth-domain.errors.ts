@@ -132,6 +132,40 @@ export class InvalidTokenError extends AuthDomainError {
 }
 
 /**
+ * Thrown when an email-verification OTP is invalid, already used, or does not
+ * match an active unverified account. 400 Bad Request.
+ */
+export class InvalidOtpError extends AuthDomainError {
+  readonly code = 'AUTH_INVALID_OTP';
+  constructor(message = 'Invalid verification code') {
+    super(message);
+  }
+}
+
+/**
+ * Thrown when an email-verification OTP has expired. 400 Bad Request.
+ */
+export class OtpExpiredError extends AuthDomainError {
+  readonly code = 'AUTH_OTP_EXPIRED';
+  constructor(message = 'Verification code has expired. Please request a new code.') {
+    super(message);
+  }
+}
+
+/**
+ * Thrown when an email-verification OTP has reached its maximum failed
+ * attempts and been invalidated. 400 Bad Request.
+ */
+export class OtpMaxAttemptsExceededError extends AuthDomainError {
+  readonly code = 'AUTH_OTP_MAX_ATTEMPTS';
+  constructor(
+    message = 'Too many incorrect verification attempts. Please request a new verification code.',
+  ) {
+    super(message);
+  }
+}
+
+/**
  * Thrown when a change-password request supplies a wrong current password.
  * 401 Unauthorized.
  */

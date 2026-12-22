@@ -23,6 +23,7 @@ type QuestionJoinRow = {
   quizVersionId: string;
   position: number;
   questionText: string;
+  explanation?: string | null;
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -30,6 +31,7 @@ type QuestionJoinRow = {
   optionPosition: number | null;
   optionValue: string | null;
   optionIsCorrect: boolean | null;
+  optionExplanation?: string | null;
   optionCreatedAt: string | null;
 };
 
@@ -172,10 +174,9 @@ export class AttemptResponseMapper {
           position: o.position,
           value: o.value,
           isCorrect: o.isCorrect,
+          explanation: o.explanation,
         })),
-        // Extensibility hooks — populated by future features (per-option
-        // rationale, topic tags, per-question difficulty). Null today.
-        explanation: null,
+        explanation: q.explanation,
         topicTags: null,
         difficulty: null,
       };
@@ -212,6 +213,7 @@ export class AttemptResponseMapper {
     quizVersionId: string;
     position: number;
     questionText: string;
+    explanation: string | null;
     imageUrl: string | null;
     createdAt: string;
     updatedAt: string;
@@ -220,6 +222,7 @@ export class AttemptResponseMapper {
       position: number;
       value: string;
       isCorrect: boolean;
+      explanation: string | null;
       createdAt: string;
     }>;
   }> {
@@ -230,6 +233,7 @@ export class AttemptResponseMapper {
         quizVersionId: string;
         position: number;
         questionText: string;
+        explanation: string | null;
         imageUrl: string | null;
         createdAt: string;
         updatedAt: string;
@@ -238,6 +242,7 @@ export class AttemptResponseMapper {
           position: number;
           value: string;
           isCorrect: boolean;
+          explanation: string | null;
           createdAt: string;
         }>;
       }
@@ -251,6 +256,7 @@ export class AttemptResponseMapper {
           quizVersionId: row.quizVersionId,
           position: row.position,
           questionText: row.questionText,
+          explanation: row.explanation ?? null,
           imageUrl: row.imageUrl,
           createdAt: row.createdAt,
           updatedAt: row.updatedAt,
@@ -270,6 +276,7 @@ export class AttemptResponseMapper {
           position: row.optionPosition,
           value: row.optionValue,
           isCorrect: row.optionIsCorrect,
+          explanation: row.optionExplanation ?? null,
           createdAt: row.optionCreatedAt,
         });
       }
@@ -293,7 +300,6 @@ export class AttemptResponseMapper {
       averageScore: Number(row.averageScore.toFixed(2)),
       totalTimeSpentSeconds: Number((row.totalTimeTakenMs / 1000).toFixed(2)),
       favoriteCategory: row.favoriteCategory,
-      favoriteTag: row.favoriteTag,
       lastAttemptAt: row.lastAttemptAt,
     };
   }

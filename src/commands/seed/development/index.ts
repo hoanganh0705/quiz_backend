@@ -1,6 +1,5 @@
 export * from './quiz.seed';
 export * from './attempt.seed';
-export * from './wallet.seed';
 export * from './social.seed';
 export * from './daily-challenge.seed';
 export * from './bookmark.seed';

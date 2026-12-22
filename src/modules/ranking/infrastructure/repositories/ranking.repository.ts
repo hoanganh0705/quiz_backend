@@ -365,6 +365,14 @@ export class RankingRepository implements RankingRepositoryPort {
     return this.rankHistory.getUserRankingHistory(params);
   }
 
+  async getTopRankedForSnapshot(params: {
+    period: RankingPeriod;
+    snapshotDate: Date;
+    limit: number;
+  }): Promise<Array<{ userId: string; rank: number; xp: number }>> {
+    return this.rankHistory.getTopRankedForSnapshot(params);
+  }
+
   async getLatestRankSnapshots(params: {
     userId: string;
     period: RankingPeriod;
@@ -407,8 +415,12 @@ export class RankingRepository implements RankingRepositoryPort {
   // Period Reset Operations
   // ============================================
 
-  async resetPeriod(period: RankingPeriod, resetAt: Date): Promise<number> {
-    return this.periodReset.resetPeriod(period, resetAt);
+  async resetPeriod(
+    period: RankingPeriod,
+    resetAt: Date,
+    options?: { force?: boolean },
+  ): Promise<number> {
+    return this.periodReset.resetPeriod(period, resetAt, options);
   }
 
   async getUsersWithRanking(): Promise<string[]> {

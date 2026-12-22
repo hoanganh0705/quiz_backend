@@ -35,15 +35,15 @@ type UserRankingSeed = {
   weeklyXp: number;
   monthlyXp: number;
   dailyXp: number;
-  allTimeRank: number;
-  weeklyRank: number;
-  monthlyRank: number;
-  dailyRank: number;
-  peakAllTimeRank: number;
-  peakWeeklyRank: number;
-  peakMonthlyRank: number;
-  peakDailyRank: number;
-  lastActivityDaysAgo: number;
+  allTimeRank: number | null;
+  weeklyRank: number | null;
+  monthlyRank: number | null;
+  dailyRank: number | null;
+  peakAllTimeRank: number | null;
+  peakWeeklyRank: number | null;
+  peakMonthlyRank: number | null;
+  peakDailyRank: number | null;
+  lastActivityDaysAgo: number | null;
   history: RankHistorySeed[];
   milestones: RankingMilestoneRowSeed[];
 };
@@ -133,35 +133,17 @@ const USER_RANKING_SEEDS: readonly UserRankingSeed[] = [
     weeklyXp: 0,
     monthlyXp: 0,
     dailyXp: 0,
-    allTimeRank: 3,
-    weeklyRank: 3,
-    monthlyRank: 3,
-    dailyRank: 3,
-    peakAllTimeRank: 3,
-    peakWeeklyRank: 3,
-    peakMonthlyRank: 3,
-    peakDailyRank: 3,
-    lastActivityDaysAgo: 2,
-    history: [
-      {
-        historyId: '33333333-3333-7333-8333-333333333331',
-        period: 'weekly',
-        daysAgo: 7,
-        rank: 1,
-        xp: 0,
-      },
-      {
-        historyId: '33333333-3333-7333-8333-333333333332',
-        period: 'monthly',
-        daysAgo: 30,
-        rank: 3,
-        xp: 0,
-      },
-    ],
-    milestones: [
-      { id: '43333333-3333-7333-8333-333333333331', milestone: 'TOP_10', rank: 3, daysAgo: 3 },
-      { id: '43333333-3333-7333-8333-333333333332', milestone: 'TOP_3', rank: 3, daysAgo: 3 },
-    ],
+    allTimeRank: null,
+    weeklyRank: null,
+    monthlyRank: null,
+    dailyRank: null,
+    peakAllTimeRank: null,
+    peakWeeklyRank: null,
+    peakMonthlyRank: null,
+    peakDailyRank: null,
+    lastActivityDaysAgo: null,
+    history: [],
+    milestones: [],
   },
   {
     username: 'admin_master',
@@ -169,15 +151,15 @@ const USER_RANKING_SEEDS: readonly UserRankingSeed[] = [
     weeklyXp: 0,
     monthlyXp: 0,
     dailyXp: 0,
-    allTimeRank: 4,
-    weeklyRank: 4,
-    monthlyRank: 4,
-    dailyRank: 4,
-    peakAllTimeRank: 4,
-    peakWeeklyRank: 4,
-    peakMonthlyRank: 4,
-    peakDailyRank: 4,
-    lastActivityDaysAgo: 2,
+    allTimeRank: null,
+    weeklyRank: null,
+    monthlyRank: null,
+    dailyRank: null,
+    peakAllTimeRank: null,
+    peakWeeklyRank: null,
+    peakMonthlyRank: null,
+    peakDailyRank: null,
+    lastActivityDaysAgo: null,
     history: [],
     milestones: [],
   },
@@ -187,15 +169,15 @@ const USER_RANKING_SEEDS: readonly UserRankingSeed[] = [
     weeklyXp: 0,
     monthlyXp: 0,
     dailyXp: 0,
-    allTimeRank: 5,
-    weeklyRank: 5,
-    monthlyRank: 5,
-    dailyRank: 5,
-    peakAllTimeRank: 5,
-    peakWeeklyRank: 5,
-    peakMonthlyRank: 5,
-    peakDailyRank: 5,
-    lastActivityDaysAgo: 2,
+    allTimeRank: null,
+    weeklyRank: null,
+    monthlyRank: null,
+    dailyRank: null,
+    peakAllTimeRank: null,
+    peakWeeklyRank: null,
+    peakMonthlyRank: null,
+    peakDailyRank: null,
+    lastActivityDaysAgo: null,
     history: [],
     milestones: [],
   },
@@ -227,7 +209,14 @@ export const createRankingDomain = (): SeedDomain => ({
 
     for (const seed of USER_RANKING_SEEDS) {
       const userId = await lookup.userIdByUsername(seed.username);
-      const activityIso = new Date(nowMs - seed.lastActivityDaysAgo * DAY_MS).toISOString();
+      const activityIso =
+        seed.lastActivityDaysAgo !== null
+          ? new Date(nowMs - seed.lastActivityDaysAgo * DAY_MS).toISOString()
+          : null;
+      const peakAllTimeRankAchievedAt = seed.peakAllTimeRank !== null ? activityIso : null;
+      const peakWeeklyRankAchievedAt = seed.peakWeeklyRank !== null ? activityIso : null;
+      const peakMonthlyRankAchievedAt = seed.peakMonthlyRank !== null ? activityIso : null;
+      const peakDailyRankAchievedAt = seed.peakDailyRank !== null ? activityIso : null;
 
       const [touched] = await tx
         .insert(userRanking)
@@ -246,13 +235,13 @@ export const createRankingDomain = (): SeedDomain => ({
           lastMonthlyResetAt: monthStartIso,
           lastDailyResetAt: todayStartIso,
           peakAllTimeRank: seed.peakAllTimeRank,
-          peakAllTimeRankAchievedAt: activityIso,
+          peakAllTimeRankAchievedAt,
           peakWeeklyRank: seed.peakWeeklyRank,
-          peakWeeklyRankAchievedAt: activityIso,
+          peakWeeklyRankAchievedAt,
           peakMonthlyRank: seed.peakMonthlyRank,
-          peakMonthlyRankAchievedAt: activityIso,
+          peakMonthlyRankAchievedAt,
           peakDailyRank: seed.peakDailyRank,
-          peakDailyRankAchievedAt: activityIso,
+          peakDailyRankAchievedAt,
           lastActivityAt: activityIso,
           isDirty: false,
         })
@@ -272,13 +261,13 @@ export const createRankingDomain = (): SeedDomain => ({
             lastMonthlyResetAt: monthStartIso,
             lastDailyResetAt: todayStartIso,
             peakAllTimeRank: seed.peakAllTimeRank,
-            peakAllTimeRankAchievedAt: activityIso,
+            peakAllTimeRankAchievedAt,
             peakWeeklyRank: seed.peakWeeklyRank,
-            peakWeeklyRankAchievedAt: activityIso,
+            peakWeeklyRankAchievedAt,
             peakMonthlyRank: seed.peakMonthlyRank,
-            peakMonthlyRankAchievedAt: activityIso,
+            peakMonthlyRankAchievedAt,
             peakDailyRank: seed.peakDailyRank,
-            peakDailyRankAchievedAt: activityIso,
+            peakDailyRankAchievedAt,
             lastActivityAt: activityIso,
             isDirty: false,
           },
@@ -330,7 +319,7 @@ export const createRankingDomain = (): SeedDomain => ({
       }
 
       logger.info(
-        `Ranking seeded for ${seed.username}: allTimeRank=${seed.allTimeRank} xp=${seed.allTimeXp}`,
+        `Ranking seeded for ${seed.username}: allTimeRank=${seed.allTimeRank ?? 'unranked'} xp=${seed.allTimeXp}`,
       );
 
       recorder.record({
@@ -338,11 +327,11 @@ export const createRankingDomain = (): SeedDomain => ({
         id: seed.username,
         fields: {
           username: seed.username,
-          allTimeRank: String(seed.allTimeRank),
+          allTimeRank: String(seed.allTimeRank ?? 'unranked'),
           allTimeXp: String(seed.allTimeXp),
           weeklyXp: String(seed.weeklyXp),
           monthlyXp: String(seed.monthlyXp),
-          peakAllTimeRank: String(seed.peakAllTimeRank),
+          peakAllTimeRank: String(seed.peakAllTimeRank ?? 'none'),
         },
         details: {
           userId,

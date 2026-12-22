@@ -189,10 +189,10 @@ export class RankingController {
   @Public()
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @ApiOperation({
-    summary: 'Get recent tournament winners',
+    summary: 'Get recent leaderboard winners',
     description:
-      'Returns the 10 most-recent tournament winners (the source rows are ' +
-      'the `tournament_won` entries in `user_activity_events`).',
+      'Returns the 10 most-recent leaderboard winners (the source rows are ' +
+      'the `rank_milestone` entries in `user_activity_events`).',
   })
   @ApiOkResource(RecentWinnersResponseDto, { description: 'Recent winners returned' })
   async getRecentWinners() {

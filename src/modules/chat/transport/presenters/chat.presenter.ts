@@ -5,6 +5,7 @@ import { ApiResponse } from '@/common/responses/api-response';
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 import type { PaginatedResult } from '@/common/responses/paginated-result';
 import type { ConversationSummary, DirectMessageItem } from '../../domain/types';
+import { DirectMessageReaction } from '../../domain/types/chat.types';
 
 @Injectable()
 export class ChatPresenter {
@@ -21,6 +22,11 @@ export class ChatPresenter {
     conversationId: string;
     messageId: string;
     deletedAt: string;
+  }>;
+  readonly toggleReaction = ChatPresenter.ok<{
+    conversationId: string;
+    messageId: string;
+    reactions: DirectMessageReaction[];
   }>;
   readonly getUnreadCount = ChatPresenter.ok<{ totalUnread: number }>;
 }

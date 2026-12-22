@@ -1,59 +1,64 @@
-import { sql } from 'drizzle-orm';
-import {
-  assertUniqueBy,
-  recorder,
-  type PaymentProductSeed,
-  type SeedContext,
-  type SeedDomain,
-  type SeedSummary,
-  type SeedTx,
-} from '../infrastructure';
+import { eq } from 'drizzle-orm';
+
 import { paymentProducts } from '@/core/database/schema';
+
+import { assertUniqueBy, recorder } from '../infrastructure';
+
+import type {
+  PaymentProductSeed,
+  SeedContext,
+  SeedDomain,
+  SeedSummary,
+  SeedTx,
+} from '../infrastructure';
 
 const PAYMENT_PRODUCT_SEEDS: readonly PaymentProductSeed[] = [
   {
-    sku: 'coin_pack_starter_vnd',
-    productType: 'coin_pack',
-    name: 'Starter Coin Pack',
-    description: '500 QuizHub coins for profile flair, tips, and perks.',
+    sku: 'vip_pass_30d_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Pass — 1 Month',
+    description:
+      '30 days of QuizHub VIP: up to 100-player live rooms, unlimited bookmark collections, full attempt history, Practice Missed Questions, and VIP badge.',
     currency: 'VND',
-    amountMinor: 20_000,
-    grantConfig: { coinAmount: 500, bonusCoins: 0 },
+    amountMinor: 10_000,
+    grantConfig: { durationDays: 30 },
     isActive: true,
     sortOrder: 10,
   },
   {
-    sku: 'coin_pack_popular_vnd',
-    productType: 'coin_pack',
-    name: 'Popular Coin Pack',
-    description: '1,500 QuizHub coins plus 150 bonus coins (+10%).',
+    sku: 'vip_pass_90d_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Pass — 3 Months',
+    description:
+      '90 days of QuizHub VIP (save 17%): up to 100-player live rooms, unlimited bookmark collections, full attempt history, Practice Missed Questions, and VIP badge.',
     currency: 'VND',
-    amountMinor: 50_000,
-    grantConfig: { coinAmount: 1_500, bonusCoins: 150 },
+    amountMinor: 25_000,
+    grantConfig: { durationDays: 90 },
     isActive: true,
     sortOrder: 20,
   },
   {
-    sku: 'coin_pack_pro_vnd',
-    productType: 'coin_pack',
-    name: 'Champion Coin Pack',
-    description: '5,000 QuizHub coins plus 750 bonus coins (+15%).',
+    sku: 'vip_pass_365d_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Pass — 1 Year',
+    description:
+      '365 days of QuizHub VIP (save 26%): up to 100-player live rooms, unlimited bookmark collections, full attempt history, Practice Missed Questions, and VIP badge.',
     currency: 'VND',
-    amountMinor: 150_000,
-    grantConfig: { coinAmount: 5_000, bonusCoins: 750 },
+    amountMinor: 89_000,
+    grantConfig: { durationDays: 365 },
     isActive: true,
     sortOrder: 30,
   },
   {
-    sku: 'coin_pack_canary_vnd',
-    productType: 'coin_pack',
-    name: 'Canary Smoke Pack',
-    description: 'Internal 2,000 VND smoke-test coin pack (inactive by default).',
+    sku: 'vip_pass_canary_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Canary Smoke Pass',
+    description: 'Internal 1-day VIP canary SKU for live PayOS VietQR verification.',
     currency: 'VND',
     amountMinor: 2_000,
-    grantConfig: { coinAmount: 50, bonusCoins: 0 },
+    grantConfig: { durationDays: 1 },
     isActive: false,
-    sortOrder: 999,
+    sortOrder: 99,
   },
 ];
 
@@ -64,52 +69,55 @@ export const createPaymentProductsDomain = (): SeedDomain => ({
   run: async (tx: SeedTx, ctx: SeedContext): Promise<SeedSummary[]> => {
     assertUniqueBy(PAYMENT_PRODUCT_SEEDS, (seed) => seed.sku, 'payment product sku');
 
-    const touchedRows = await tx
-      .insert(paymentProducts)
-      .values(
-        PAYMENT_PRODUCT_SEEDS.map((seed) => ({
-          sku: seed.sku,
-          productType: seed.productType,
-          name: seed.name,
-          description: seed.description,
-          currency: seed.currency,
-          amountMinor: seed.amountMinor,
-          grantConfig: seed.grantConfig,
-          isActive: seed.isActive,
-          sortOrder: seed.sortOrder,
-          updatedAt: ctx.nowIso,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: paymentProducts.sku,
-        set: {
-          name: sql`excluded.name`,
-          description: sql`excluded.description`,
-          amountMinor: sql`excluded.amount_minor`,
-          grantConfig: sql`excluded.grant_config`,
-          sortOrder: sql`excluded.sort_order`,
-          updatedAt: ctx.nowIso,
-        },
-        setWhere: sql`true`,
-      })
-      .returning({
-        productId: paymentProducts.productId,
-        sku: paymentProducts.sku,
-        name: paymentProducts.name,
-        currency: paymentProducts.currency,
-        amountMinor: paymentProducts.amountMinor,
-        isActive: paymentProducts.isActive,
-        createdAt: paymentProducts.createdAt,
-        updatedAt: paymentProducts.updatedAt,
-        inserted: sql<boolean>`xmax = 0`,
-      });
-
-    const rowBySku = new Map(touchedRows.map((row) => [row.sku, row]));
-    const insertedCount = touchedRows.filter((row) => row.inserted).length;
-    const updatedCount = touchedRows.length - insertedCount;
+    let inserted = 0;
+    let updated = 0;
 
     for (const seed of PAYMENT_PRODUCT_SEEDS) {
-      const row = rowBySku.get(seed.sku);
+      const [existing] = await tx
+        .select({ productId: paymentProducts.productId })
+        .from(paymentProducts)
+        .where(eq(paymentProducts.sku, seed.sku))
+        .limit(1);
+
+      let productId: string;
+
+      if (existing) {
+        const [row] = await tx
+          .update(paymentProducts)
+          .set({
+            productType: seed.productType,
+            name: seed.name,
+            description: seed.description,
+            currency: seed.currency,
+            amountMinor: seed.amountMinor,
+            grantConfig: seed.grantConfig,
+            isActive: seed.isActive,
+            sortOrder: seed.sortOrder,
+            updatedAt: ctx.nowIso,
+          })
+          .where(eq(paymentProducts.productId, existing.productId))
+          .returning({ productId: paymentProducts.productId });
+        productId = row.productId;
+        updated += 1;
+      } else {
+        const [row] = await tx
+          .insert(paymentProducts)
+          .values({
+            sku: seed.sku,
+            productType: seed.productType,
+            name: seed.name,
+            description: seed.description,
+            currency: seed.currency,
+            amountMinor: seed.amountMinor,
+            grantConfig: seed.grantConfig,
+            isActive: seed.isActive,
+            sortOrder: seed.sortOrder,
+          })
+          .returning({ productId: paymentProducts.productId });
+        productId = row.productId;
+        inserted += 1;
+      }
+
       recorder.record({
         kind: 'PaymentProducts',
         id: seed.sku,
@@ -117,19 +125,17 @@ export const createPaymentProductsDomain = (): SeedDomain => ({
           sku: seed.sku,
           name: seed.name,
           price: `${seed.amountMinor} ${seed.currency}`,
-          active: String(row?.isActive ?? seed.isActive),
-          productId: row?.productId ?? '',
+          active: String(seed.isActive),
+          productId,
         },
         details: {
-          productId: row?.productId ?? null,
+          productId,
           sku: seed.sku,
           productType: seed.productType,
           amountMinor: seed.amountMinor,
           currency: seed.currency,
           grantConfig: seed.grantConfig,
-          isActive: row?.isActive ?? seed.isActive,
-          createdAt: row?.createdAt ?? null,
-          updatedAt: row?.updatedAt ?? null,
+          isActive: seed.isActive,
         },
       });
     }
@@ -137,8 +143,8 @@ export const createPaymentProductsDomain = (): SeedDomain => ({
     return [
       {
         domain: 'payment_products',
-        inserted: insertedCount,
-        updated: updatedCount,
+        inserted,
+        updated,
         skipped: 0,
       },
     ];

@@ -22,6 +22,6 @@ Concise, code-verified documentation for contributors and AI agents. Everything 
 
 - **Runtime:** NestJS 12 (`@nestjs/core ^12.1.1`) on Express 5, TypeScript, compiled with SWC (`pnpm build`).
 - **Database:** PostgreSQL 18 + Drizzle ORM (`src/core/database/`), UUIDv7 primary keys.
-- **Cache / Realtime / Queues:** Redis 8 (`ioredis`), Socket.IO with `@socket.io/redis-adapter`, BullMQ (`email` and `tournament` queues).
+- **Cache / Realtime / Queues:** Redis 8 (`ioredis`), Socket.IO with `@socket.io/redis-adapter`, BullMQ (`email` queue).
 - **External Services:** Cloudflare R2 (`@aws-sdk/client-s3`) for image storage, Resend for email, PayOS for VietQR payments, Google OAuth.
 - **API Prefix & Docs:** All HTTP endpoints are served under `/api/v1`; Swagger UI is at `/api/v1/docs` and OpenAPI JSON at `/api/v1/docs/openapi.json`.

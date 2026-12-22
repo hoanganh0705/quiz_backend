@@ -3,7 +3,6 @@ import { ApiResponse } from '@/common/responses/api-response';
 import type { ApiResponseEnvelope } from '@/common/responses/api-response';
 import type { AccountSecurityDto } from '../../dto/response/account-security.dto';
 import type { ChangePasswordResponseDto } from '../../dto/response/change-password-response.dto';
-import type { CheckEmailResponseDto } from '../../dto/response/check-email-response.dto';
 import type { CheckUsernameResponseDto } from '../../dto/response/check-username-response.dto';
 import type { CurrentUserResponseDto } from '../../dto/response/current-user-response.dto';
 import type { DeleteAccountResponseDto } from '../../dto/response/delete-account-response.dto';
@@ -45,7 +44,6 @@ export class AuthPresenter {
   readonly resetPassword = AuthPresenter.ok<ResetPasswordResponseDto>;
   readonly changePassword = AuthPresenter.ok<ChangePasswordResponseDto>;
   readonly getCurrentUser = AuthPresenter.ok<CurrentUserResponseDto>;
-  readonly checkEmail = AuthPresenter.ok<CheckEmailResponseDto>;
   readonly checkUsername = AuthPresenter.ok<CheckUsernameResponseDto>;
   readonly verifyPassword = AuthPresenter.ok<VerifyPasswordResponseDto>;
   readonly deleteAccount = AuthPresenter.ok<DeleteAccountResponseDto>;

@@ -9,7 +9,6 @@ export class BookmarkStatsResponseMapper {
       totalCollections: row.totalCollections,
       totalBookmarks: row.totalBookmarks,
       favoriteCategory: row.favoriteCategory,
-      favoriteTag: row.favoriteTag,
     };
   }
 }

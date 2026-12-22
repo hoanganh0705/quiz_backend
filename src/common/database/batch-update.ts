@@ -19,12 +19,11 @@
  *
  * ## Why this lives in `common/database`
  *
- * Several aggregates — ranking rank updates, peak-rank promotion, and
- * tournament-finalize rank materialization — share the same write
- * shape: a single key, a small set of scalar columns, no need for the
- * ORM's relational mapping. A thin SQL helper centralises the wire
- * format so each consumer stays a few lines and the EXPLAIN plan is
- * easy to keep stable.
+ * Several aggregates — ranking rank updates and peak-rank promotion —
+ * share the same write shape: a single key, a small set of scalar
+ * columns, no need for the ORM's relational mapping. A thin SQL helper
+ * centralises the wire format so each consumer stays a few lines and
+ * the EXPLAIN plan is easy to keep stable.
  *
  * ## Caveats
  *

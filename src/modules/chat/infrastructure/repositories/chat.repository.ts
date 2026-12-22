@@ -1,11 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
 
-import { and, desc, eq, ilike, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import {
   conversationParticipants,
   conversations,
+  directMessageReactions,
   directMessages,
   userProfiles,
   users,
@@ -22,6 +23,7 @@ import type {
 import type {
   ConversationCursorPayload,
   DirectMessageItem,
+  DirectMessageReaction,
   MessageCursorPayload,
 } from '../../domain/types';
 
@@ -211,7 +213,7 @@ export class ChatRepository implements ChatRepositoryPort {
       );
     }
 
-    return this.db
+    const rows = await this.db
       .select({
         messageId: directMessages.messageId,
         conversationId: directMessages.conversationId,
@@ -225,6 +227,82 @@ export class ChatRepository implements ChatRepositoryPort {
       .where(and(...conditions))
       .orderBy(desc(directMessages.createdAt), desc(directMessages.messageId))
       .limit(params.limit + 1);
+
+    if (rows.length === 0) {
+      return [];
+    }
+
+    const messageIds = rows.map((row) => row.messageId);
+    const reactionRows = await this.db
+      .select({
+        messageId: directMessageReactions.messageId,
+        userId: directMessageReactions.userId,
+        emoji: directMessageReactions.emoji,
+        createdAt: directMessageReactions.createdAt,
+      })
+      .from(directMessageReactions)
+      .where(inArray(directMessageReactions.messageId, messageIds))
+      .orderBy(asc(directMessageReactions.createdAt));
+
+    const reactionsByMessage = new Map<string, DirectMessageReaction[]>();
+    for (const r of reactionRows) {
+      const list = reactionsByMessage.get(r.messageId) ?? [];
+      list.push({
+        emoji: r.emoji,
+        userId: r.userId,
+        createdAt: r.createdAt,
+      });
+      reactionsByMessage.set(r.messageId, list);
+    }
+
+    return rows.map((row) => ({
+      ...row,
+      reactions: reactionsByMessage.get(row.messageId) ?? [],
+    }));
+  }
+
+  async toggleMessageReaction(params: {
+    messageId: string;
+    userId: string;
+    emoji: string;
+  }): Promise<{ reactions: DirectMessageReaction[]; added: boolean }> {
+    return this.db.transaction(async (tx) => {
+      const deleted = await tx
+        .delete(directMessageReactions)
+        .where(
+          and(
+            eq(directMessageReactions.messageId, params.messageId),
+            eq(directMessageReactions.userId, params.userId),
+            eq(directMessageReactions.emoji, params.emoji),
+          ),
+        )
+        .returning({ messageId: directMessageReactions.messageId });
+
+      let added = false;
+      if (deleted.length === 0) {
+        await tx
+          .insert(directMessageReactions)
+          .values({
+            messageId: params.messageId,
+            userId: params.userId,
+            emoji: params.emoji,
+          })
+          .onConflictDoNothing();
+        added = true;
+      }
+
+      const reactions = await tx
+        .select({
+          emoji: directMessageReactions.emoji,
+          userId: directMessageReactions.userId,
+          createdAt: directMessageReactions.createdAt,
+        })
+        .from(directMessageReactions)
+        .where(eq(directMessageReactions.messageId, params.messageId))
+        .orderBy(asc(directMessageReactions.createdAt));
+
+      return { reactions, added };
+    });
   }
 
   async createMessage(params: {

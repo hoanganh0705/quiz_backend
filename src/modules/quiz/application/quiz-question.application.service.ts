@@ -7,7 +7,11 @@ import { CreateQuizQuestionDto } from '../dto/request/create-quiz-question.dto';
 import { CreateQuizQuestionsDto } from '../dto/request/create-quiz-questions.dto';
 import { UpdateQuizQuestionDto } from '../dto/request/update-quiz-question.dto';
 import { QuizQuestionAuthorResponseMapper } from '../mappers/quiz-question-author-response.mapper';
-import { QUIZ_QUESTION_TEXT_MAX_LENGTH } from '../quiz.constants';
+import {
+  QUIZ_OPTION_EXPLANATION_MAX_LENGTH,
+  QUIZ_QUESTION_EXPLANATION_MAX_LENGTH,
+  QUIZ_QUESTION_TEXT_MAX_LENGTH,
+} from '../quiz.constants';
 
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type { QuizValidationErrorCode } from '../domain/errors/quiz-domain.errors';
@@ -52,11 +56,13 @@ export class QuizQuestionApplicationService {
       quizVersionId,
       position: dto.position,
       questionText: dto.questionText,
+      explanation: dto.explanation ?? null,
       imageUrl: dto.imageUrl ?? null,
       answerOptions: dto.answerOptions.map((option) => ({
         position: option.position,
         value: option.value,
         isCorrect: option.isCorrect,
+        explanation: option.explanation ?? null,
       })),
     };
     try {
@@ -87,11 +93,13 @@ export class QuizQuestionApplicationService {
       questions: dto.questions.map((question) => ({
         position: question.position,
         questionText: question.questionText,
+        explanation: question.explanation ?? null,
         imageUrl: question.imageUrl ?? null,
         answerOptions: question.answerOptions.map((option) => ({
           position: option.position,
           value: option.value,
           isCorrect: option.isCorrect,
+          explanation: option.explanation ?? null,
         })),
       })),
     };
@@ -118,11 +126,13 @@ export class QuizQuestionApplicationService {
 
     const command: UpdateQuizQuestionCommand = {
       questionText: dto.questionText,
+      explanation: dto.explanation ?? null,
       imageUrl: dto.imageUrl ?? null,
       answerOptions: dto.answerOptions.map((option) => ({
         position: option.position,
         value: option.value,
         isCorrect: option.isCorrect,
+        explanation: option.explanation ?? null,
       })),
     };
     try {
@@ -160,8 +170,13 @@ export class QuizQuestionApplicationService {
   private assertValidPayload(
     dto: {
       questionText?: string;
+      explanation?: string | null;
       position?: number;
-      answerOptions: Array<{ value?: string; isCorrect: boolean }>;
+      answerOptions: Array<{
+        value?: string;
+        isCorrect: boolean;
+        explanation?: string | null;
+      }>;
     },
     requirePosition: boolean = true,
   ): void {
@@ -174,6 +189,14 @@ export class QuizQuestionApplicationService {
       fieldErrors.push({
         field: 'questionText',
         message: `Question text cannot exceed ${QUIZ_QUESTION_TEXT_MAX_LENGTH} characters`,
+      });
+    }
+
+    const questionExplanation = dto.explanation?.trim() ?? '';
+    if (questionExplanation.length > QUIZ_QUESTION_EXPLANATION_MAX_LENGTH) {
+      fieldErrors.push({
+        field: 'explanation',
+        message: `Explanation cannot exceed ${QUIZ_QUESTION_EXPLANATION_MAX_LENGTH} characters`,
       });
     }
 
@@ -193,6 +216,16 @@ export class QuizQuestionApplicationService {
       fieldErrors.push({
         field: 'answerOptions',
         message: 'All answer options must have text',
+      });
+    }
+
+    const oversizedOptionExplanations = dto.answerOptions.filter(
+      (o) => (o.explanation?.trim().length ?? 0) > QUIZ_OPTION_EXPLANATION_MAX_LENGTH,
+    );
+    if (oversizedOptionExplanations.length > 0) {
+      fieldErrors.push({
+        field: 'answerOptions',
+        message: `Option explanations cannot exceed ${QUIZ_OPTION_EXPLANATION_MAX_LENGTH} characters`,
       });
     }
 

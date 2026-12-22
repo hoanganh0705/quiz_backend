@@ -19,13 +19,19 @@ import { CurrentUser } from '@/common/decorators/current-user.decorator';
 import { ApiCreatedResource, ApiOkResource, ApiOkResourceList } from '@/common/swagger/api-ok';
 
 import { ChatApplicationService } from '../../application/chat-application.service';
-import { ListConversationsQueryDto, ListMessagesQueryDto, SendMessageDto } from '../../dto/request';
+import {
+  ListConversationsQueryDto,
+  ListMessagesQueryDto,
+  SendMessageDto,
+  ToggleReactionDto,
+} from '../../dto/request';
 import {
   ChatUnreadCountDto,
   ConversationSummaryDto,
   DeleteMessageResponseDto,
   DirectMessageDto,
   MarkReadResponseDto,
+  ToggleReactionResponseDto,
 } from '../../dto/response';
 import { ChatPresenter } from '../presenters/chat.presenter';
 
@@ -143,6 +149,23 @@ export class ChatController {
   ) {
     const result = await this.chatService.deleteMessage(user.sub, messageId);
     return this.presenter.deleteMessage(result);
+  }
+
+  @throttle('sendMessage')
+  @Post('messages/:messageId/reactions')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Toggle an emoji reaction on a direct message' })
+  @ApiParam({ name: 'messageId', format: 'uuid' })
+  @ApiOkResource(ToggleReactionResponseDto, {
+    description: 'Reaction toggled',
+  })
+  async toggleReaction(
+    @CurrentUser() user: JwtPayload,
+    @Param('messageId', ParseUUIDPipe) messageId: string,
+    @Body() dto: ToggleReactionDto,
+  ) {
+    const result = await this.chatService.toggleReaction(user.sub, messageId, dto.emoji);
+    return this.presenter.toggleReaction(result);
   }
 
   @throttle('getUnreadCount')

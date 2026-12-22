@@ -22,12 +22,10 @@ export const setupSwagger = (app: INestApplication, config: SwaggerDocumentOptio
     .addTag('auth', 'Registration, login, logout, and email verification')
     .addTag('users', 'Authenticated user profile management')
     .addTag('categories', 'Quiz category browsing and management')
-    .addTag('tags', 'Quiz tag browsing and management')
     .addTag('quizzes', 'Quiz CRUD, versioning, and question management')
     .addTag('attempts', 'Quiz attempt lifecycle (start, answer, abandon, complete)')
     .addTag('bookmarks', 'Bookmark collections and saved quizzes')
     .addTag('reviews', 'Quiz ratings and reviews')
-    .addTag('tournaments', 'Tournament management and leaderboard')
     .addTag('instances', 'Live quiz instance management');
 
   for (const server of config.servers) {

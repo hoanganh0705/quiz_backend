@@ -432,11 +432,25 @@ export class SocialService {
     });
   }
 
-  async getBlockedUsers(
-    blockerId: string,
-  ): Promise<{ blockedId: string; reason: string | null }[]> {
+  async getBlockedUsers(blockerId: string): Promise<
+    {
+      blockedId: string;
+      username?: string;
+      displayName?: string | null;
+      avatarUrl?: string | null;
+      reason: string | null;
+      createdAt?: string;
+    }[]
+  > {
     const blocked = await this.blockRepository.getBlockedUsers(blockerId);
-    return blocked.map((b) => ({ blockedId: b.blockedId, reason: b.reason }));
+    return blocked.map((b) => ({
+      blockedId: b.blockedId,
+      username: b.username,
+      displayName: b.displayName ?? null,
+      avatarUrl: b.avatarUrl ?? null,
+      reason: b.reason,
+      createdAt: b.createdAt,
+    }));
   }
 
   async getMutualFriends(

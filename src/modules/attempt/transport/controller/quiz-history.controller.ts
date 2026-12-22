@@ -26,7 +26,7 @@ export class QuizHistoryController {
     description:
       'Returns aggregated stats for the authenticated user: total attempts, ' +
       'completed / abandoned counts, average score, total time spent, favorite ' +
-      'category and tag, and the last attempt timestamp.',
+      'category, and the last attempt timestamp.',
   })
   @ApiOkResource(UserAttemptStatsResponseDto, {
     description: 'Quiz history stats returned',

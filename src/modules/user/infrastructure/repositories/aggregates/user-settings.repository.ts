@@ -28,7 +28,6 @@ export class UserSettingsRepository {
     showAchievements: boolean;
     showActivity: boolean;
     showRankImprovement: boolean;
-    showTournamentActivity: boolean;
   } | null> {
     const [row] = await this.db
       .select({
@@ -37,7 +36,6 @@ export class UserSettingsRepository {
         showAchievements: userProfileSettings.showAchievements,
         showActivity: userProfileSettings.showActivity,
         showRankImprovement: userProfileSettings.showRankImprovement,
-        showTournamentActivity: userProfileSettings.showTournamentActivity,
       })
       .from(userProfileSettings)
       .where(eq(userProfileSettings.userId, userId))
@@ -106,7 +104,6 @@ export class UserSettingsRepository {
       showAchievements?: boolean;
       showActivity?: boolean;
       showRankImprovement?: boolean;
-      showTournamentActivity?: boolean;
     },
     nowIso: string,
     fetchUserMe: (userId: string) => Promise<UserMeRow | null>,
@@ -122,8 +119,6 @@ export class UserSettingsRepository {
       set.showActivity = flags.showActivity;
     if ('showRankImprovement' in flags && flags.showRankImprovement !== undefined)
       set.showRankImprovement = flags.showRankImprovement;
-    if ('showTournamentActivity' in flags && flags.showTournamentActivity !== undefined)
-      set.showTournamentActivity = flags.showTournamentActivity;
 
     if (Object.keys(set).length === 1) {
       // No flags supplied — pure no-op read; skip the UPSERT and do not

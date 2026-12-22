@@ -9,7 +9,7 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator';
  * consistent API behavior across the backend.
  *
  * Default limit is 20, which is consistent with most other modules
- * in the codebase (category, quiz, review, tag, notification, etc.).
+ * in the codebase (category, quiz, review, notification, etc.).
  */
 export class PaginationQueryDto {
   @ApiPropertyOptional({

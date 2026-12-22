@@ -28,7 +28,7 @@ export const QUIZ_SLUG_INVALID_MESSAGE =
 
 export const QUIZ_SLUG_CONFLICT_MESSAGE = 'Quiz slug already exists';
 
-export const QUIZ_LINK_IDS_INVALID_MESSAGE = 'One or more category IDs or tag IDs do not exist';
+export const QUIZ_LINK_IDS_INVALID_MESSAGE = 'One or more category IDs do not exist';
 
 export const QUIZ_VERSION_CONFLICT_MESSAGE = 'Quiz version already exists';
 
@@ -52,3 +52,5 @@ export const MIN_QUESTIONS_TO_PUBLISH = 5;
 export const QUIZ_INSUFFICIENT_QUESTIONS_MESSAGE = `Quiz version must contain at least ${MIN_QUESTIONS_TO_PUBLISH} questions before publishing`;
 
 export const QUIZ_QUESTION_TEXT_MAX_LENGTH = 2000;
+export const QUIZ_QUESTION_EXPLANATION_MAX_LENGTH = 2000;
+export const QUIZ_OPTION_EXPLANATION_MAX_LENGTH = 1000;

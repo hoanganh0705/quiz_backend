@@ -7,12 +7,13 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'javascript-fundamentals',
     title: 'JavaScript Fundamentals',
+    imageUrl:
+      'https://images.unsplash.com/photo-1555066931-4365d14bab8c?auto=format&fit=crop&w=1200&q=80',
     description: 'Test your knowledge of core JavaScript concepts.',
     creatorUsername: 'content_author',
     isFeatured: true,
     isHidden: false,
     categorySlug: 'technology',
-    tagSlugs: ['programming'],
     versions: [
       {
         versionNumber: 1,
@@ -81,12 +82,13 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'system-design-v2',
     title: 'System Design Essentials',
+    imageUrl:
+      'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=1200&q=80',
     description: 'Design scalable distributed systems.',
     creatorUsername: 'content_author',
     isFeatured: false,
     isHidden: false,
     categorySlug: 'technology',
-    tagSlugs: ['programming', 'algorithms'],
     versions: [
       {
         versionNumber: 1,
@@ -285,6 +287,8 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'data-structures-primer',
     title: 'Data Structures Primer',
+    imageUrl:
+      'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?auto=format&fit=crop&w=1200&q=80',
     description: 'Introduction to fundamental data structures.',
     creatorUsername: 'content_author',
     isFeatured: false,
@@ -350,12 +354,13 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'algorithms-advanced',
     title: 'Advanced Algorithms',
+    imageUrl:
+      'https://images.unsplash.com/photo-1635070041078-e363dbe005cb?auto=format&fit=crop&w=1200&q=80',
     description: 'Deep dive into complex algorithmic problems.',
     creatorUsername: 'admin_master',
     isFeatured: false,
     isHidden: false,
     categorySlug: 'mathematics',
-    tagSlugs: ['algorithms', 'programming'],
     versions: [
       {
         versionNumber: 1,
@@ -368,51 +373,147 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
           {
             position: 1,
             questionText: 'What is the time complexity of merge sort in the average case?',
+            explanation:
+              'Merge sort splits the array in half log₂(n) times and performs O(n) merging work at every level, giving O(n log n) in best, average, and worst cases.',
             answerOptions: [
-              { position: 1, value: 'O(n)', isCorrect: false },
-              { position: 2, value: 'O(n log n)', isCorrect: true },
-              { position: 3, value: 'O(n^2)', isCorrect: false },
-              { position: 4, value: 'O(log n)', isCorrect: false },
+              {
+                position: 1,
+                value: 'O(n)',
+                isCorrect: false,
+                explanation:
+                  'Linear time is only possible for non-comparison sorts like counting or radix sort under constrained keys.',
+              },
+              {
+                position: 2,
+                value: 'O(n log n)',
+                isCorrect: true,
+                explanation:
+                  'Dividing into log n levels with O(n) merge work per level produces O(n log n).',
+              },
+              {
+                position: 3,
+                value: 'O(n^2)',
+                isCorrect: false,
+                explanation:
+                  'O(n^2) applies to quadratic sorts like bubble, insertion, or worst-case quicksort — not merge sort.',
+              },
+              {
+                position: 4,
+                value: 'O(log n)',
+                isCorrect: false,
+                explanation:
+                  'Sorting must inspect every element at least once, so O(log n) is impossible.',
+              },
             ],
           },
           {
             position: 2,
             questionText:
               'Which algorithm finds the shortest path in a weighted graph with non-negative edges?',
+            explanation:
+              'Dijkstra’s algorithm greedily settles the closest unvisited vertex using a priority queue, which is optimal when all edge weights are non-negative.',
             answerOptions: [
-              { position: 1, value: 'Bellman-Ford', isCorrect: false },
-              { position: 2, value: "Dijkstra's algorithm", isCorrect: true },
-              { position: 3, value: 'Floyd-Warshall only', isCorrect: false },
-              { position: 4, value: 'DFS', isCorrect: false },
+              {
+                position: 1,
+                value: 'Bellman-Ford',
+                isCorrect: false,
+                explanation:
+                  'Bellman-Ford handles negative edge weights too, but runs slower at O(VE) compared to Dijkstra.',
+              },
+              {
+                position: 2,
+                value: "Dijkstra's algorithm",
+                isCorrect: true,
+                explanation:
+                  'Dijkstra’s algorithm is the standard single-source shortest path algorithm for non-negative edge weights.',
+              },
+              {
+                position: 3,
+                value: 'Floyd-Warshall only',
+                isCorrect: false,
+                explanation:
+                  'Floyd-Warshall computes all-pairs shortest paths in O(V^3), not the canonical single-source choice here.',
+              },
+              {
+                position: 4,
+                value: 'DFS',
+                isCorrect: false,
+                explanation:
+                  'Depth-First Search ignores edge weights and does not guarantee shortest paths even in unweighted graphs.',
+              },
             ],
           },
           {
             position: 3,
             questionText:
               'What is the space complexity of a recursive implementation of merge sort?',
+            explanation:
+              'Standard top-down merge sort allocates an auxiliary buffer of size O(n) for merging, which dominates the O(log n) recursion stack.',
             answerOptions: [
-              { position: 1, value: 'O(1)', isCorrect: false },
-              { position: 2, value: 'O(log n)', isCorrect: false },
-              { position: 3, value: 'O(n)', isCorrect: true },
-              { position: 4, value: 'O(n^2)', isCorrect: false },
+              {
+                position: 1,
+                value: 'O(1)',
+                isCorrect: false,
+                explanation:
+                  'Standard merge sort is not in-place because merging subarrays requires auxiliary storage.',
+              },
+              {
+                position: 2,
+                value: 'O(log n)',
+                isCorrect: false,
+                explanation:
+                  'O(log n) accounts only for the recursion call stack, omitting the O(n) merge buffer.',
+              },
+              {
+                position: 3,
+                value: 'O(n)',
+                isCorrect: true,
+                explanation:
+                  'The temporary merge array needs O(n) extra space, which dominates the O(log n) call stack.',
+              },
+              {
+                position: 4,
+                value: 'O(n^2)',
+                isCorrect: false,
+                explanation:
+                  'Reusing or freeing buffers per merge level keeps total auxiliary memory linear, not quadratic.',
+              },
             ],
           },
           {
             position: 4,
             questionText:
               'In the context of dynamic programming, what does "optimal substructure" mean?',
+            explanation:
+              'Dynamic programming relies on two properties: optimal substructure and overlapping subproblems.',
             answerOptions: [
-              { position: 1, value: 'All subproblems are equally sized', isCorrect: false },
+              {
+                position: 1,
+                value: 'All subproblems are equally sized',
+                isCorrect: false,
+                explanation:
+                  'Subproblems can vary widely in size and still exhibit optimal substructure.',
+              },
               {
                 position: 2,
                 value: 'Optimal solution can be built from optimal solutions of subproblems',
                 isCorrect: true,
+                explanation:
+                  'A global optimum can be constructed directly by combining optimal solutions to smaller subproblems.',
               },
-              { position: 3, value: 'All solutions must be stored', isCorrect: false },
+              {
+                position: 3,
+                value: 'All solutions must be stored',
+                isCorrect: false,
+                explanation:
+                  'Storing subproblem results is memoization/tabulation, not the definition of optimal substructure.',
+              },
               {
                 position: 4,
                 value: 'The problem has no overlapping subproblems',
                 isCorrect: false,
+                explanation:
+                  'Dynamic programming specifically benefits when subproblems DO overlap.',
               },
             ],
           },
@@ -420,21 +521,73 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
             position: 5,
             questionText:
               'Which technique transforms a recursive solution into an iterative one using a stack?',
+            explanation:
+              'Replacing implicit call-stack frames with an explicit heap-allocated stack avoids stack overflow while preserving traversal order.',
             answerOptions: [
-              { position: 1, value: 'Memoization', isCorrect: false },
-              { position: 2, value: 'Tabulation', isCorrect: false },
-              { position: 3, value: 'Stack emulation', isCorrect: true },
-              { position: 4, value: 'Tail call optimization', isCorrect: false },
+              {
+                position: 1,
+                value: 'Memoization',
+                isCorrect: false,
+                explanation:
+                  'Memoization caches recursive return values without eliminating recursion.',
+              },
+              {
+                position: 2,
+                value: 'Tabulation',
+                isCorrect: false,
+                explanation:
+                  'Tabulation fills a bottom-up DP table rather than simulating call frames with a stack.',
+              },
+              {
+                position: 3,
+                value: 'Stack emulation',
+                isCorrect: true,
+                explanation:
+                  'Explicit stack emulation mirrors the runtime call stack inside an iterative loop.',
+              },
+              {
+                position: 4,
+                value: 'Tail call optimization',
+                isCorrect: false,
+                explanation:
+                  'Tail call optimization is a compiler transformation for tail-recursive functions that reuses a single frame.',
+              },
             ],
           },
           {
             position: 6,
             questionText: 'What is the time complexity of binary search on a sorted array?',
+            explanation:
+              'Binary search compares the middle element and discards half of the remaining sorted range on each step.',
             answerOptions: [
-              { position: 1, value: 'O(n)', isCorrect: false },
-              { position: 2, value: 'O(log n)', isCorrect: true },
-              { position: 3, value: 'O(n log n)', isCorrect: false },
-              { position: 4, value: 'O(1)', isCorrect: false },
+              {
+                position: 1,
+                value: 'O(n)',
+                isCorrect: false,
+                explanation:
+                  'O(n) is linear search, which checks elements one by one without exploiting sorted order.',
+              },
+              {
+                position: 2,
+                value: 'O(log n)',
+                isCorrect: true,
+                explanation:
+                  'Halving n elements until 1 remains takes at most ⌊log₂(n)⌋ + 1 comparisons.',
+              },
+              {
+                position: 3,
+                value: 'O(n log n)',
+                isCorrect: false,
+                explanation:
+                  'O(n log n) is the cost of sorting the array, not searching an already-sorted one.',
+              },
+              {
+                position: 4,
+                value: 'O(1)',
+                isCorrect: false,
+                explanation:
+                  'O(1) is only the best case (when the target happens to be at the midpoint) or hash-table lookup.',
+              },
             ],
           },
         ],
@@ -446,13 +599,14 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'world-history-chronicles',
     title: 'World History Chronicles',
+    imageUrl:
+      'https://images.unsplash.com/photo-1552832230-c0197dd311b5?auto=format&fit=crop&w=1200&q=80',
     description:
       'Test your knowledge of major world civilizations, revolutions, and historic leaders.',
     creatorUsername: 'content_author',
     isFeatured: true,
     isHidden: false,
     categorySlug: 'history',
-    tagSlugs: ['world-history', 'general-knowledge'],
     versions: [
       {
         versionNumber: 1,
@@ -522,12 +676,13 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'world-geography-explorer',
     title: 'World Geography Explorer',
+    imageUrl:
+      'https://images.unsplash.com/photo-1451187580459-43490279c0fa?auto=format&fit=crop&w=1200&q=80',
     description: 'Explore world capitals, highest mountain peaks, and iconic rivers.',
     creatorUsername: 'content_author',
     isFeatured: true,
     isHidden: false,
     categorySlug: 'geography',
-    tagSlugs: ['general-knowledge'],
     versions: [
       {
         versionNumber: 1,
@@ -596,12 +751,13 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'modern-science-wonders',
     title: 'Wonders of Modern Science',
+    imageUrl:
+      'https://images.unsplash.com/photo-1462331940025-496dfbfc7564?auto=format&fit=crop&w=1200&q=80',
     description: 'Discover the laws of physics, chemical elements, and mysteries of the cosmos.',
     creatorUsername: 'content_author',
     isFeatured: true,
     isHidden: false,
     categorySlug: 'science',
-    tagSlugs: ['physics', 'chemistry', 'biology'],
     versions: [
       {
         versionNumber: 1,
@@ -670,13 +826,14 @@ export const QUIZ_SEEDS: readonly QuizSeed[] = [
   {
     slug: 'global-sports-trivia',
     title: 'Global Sports & Athletic Trivia',
+    imageUrl:
+      'https://images.unsplash.com/photo-1579952363873-27f3bade9f55?auto=format&fit=crop&w=1200&q=80',
     description:
       'Test your knowledge of the Olympics, world soccer, basketball records, and rules.',
     creatorUsername: 'content_author',
     isFeatured: true,
     isHidden: false,
     categorySlug: 'sports',
-    tagSlugs: ['general-knowledge'],
     versions: [
       {
         versionNumber: 1,

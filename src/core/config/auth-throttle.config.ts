@@ -29,6 +29,7 @@ export const AUTH_RATE_LIMIT_BUCKETS = {
     windowMs: AUTH_THROTTLE_VALUES.refreshToken.ttl,
   },
   refresh_user: { limit: limitOrDisabled(20), windowMs: 60_000 },
+  verify_email_account: { limit: limitOrDisabled(10), windowMs: 15 * 60_000 },
 } as const;
 
 export const authThrottleConfig = registerAs('authThrottle', () => AUTH_THROTTLE_VALUES);

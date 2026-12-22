@@ -15,6 +15,7 @@ import { AttemptDomainEventBus } from './domain/events/attempt-domain.event-bus'
 import { ATTEMPT_DOMAIN_EVENT_BUS } from './domain/events/attempt-domain-event-bus.port';
 import { AttemptDomainEventBootstrapService } from './domain/events/attempt-domain-event-bootstrap.service';
 import { QuizModule } from '@/modules/quiz/quiz.module';
+import { VipModule } from '@/modules/vip/vip.module';
 import {
   ATTEMPT_OUTBOX_PORT,
   AttemptOutboxAdapter,
@@ -24,7 +25,7 @@ import { AttemptXpOutboxSchedulerService } from './infrastructure/outbox/attempt
 import { AttemptEventsCleanupScheduler } from './infrastructure/scheduler/attempt-events-cleanup.scheduler';
 
 @Module({
-  imports: [DatabaseModule, forwardRef(() => QuizModule)],
+  imports: [DatabaseModule, forwardRef(() => QuizModule), VipModule],
   providers: [
     // Application
     AttemptApplicationService,

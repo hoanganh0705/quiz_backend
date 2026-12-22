@@ -13,7 +13,6 @@ import {
   createBadgesDomain,
   createCategoriesDomain,
   createPaymentProductsDomain,
-  createTagsDomain,
   createUserProfilesDomain,
   createUsersDomain,
 } from './foundation';
@@ -29,9 +28,8 @@ import {
   createReviewDomain,
   createSocialDomain,
   createUserBadgeDomain,
-  createWalletDomain,
 } from './development';
-import { createInstanceDomain, createTournamentDomain } from './scenarios';
+import { createInstanceDomain } from './scenarios';
 
 export type SeedTarget = 'foundation' | 'development' | 'scenarios' | 'all';
 
@@ -77,14 +75,12 @@ const FOUNDATION_DOMAINS: readonly SeedDomain[] = [
   createUsersDomain(),
   createUserProfilesDomain(),
   createCategoriesDomain(),
-  createTagsDomain(),
   createPaymentProductsDomain(),
 ];
 
 const DEVELOPMENT_DOMAINS: readonly SeedDomain[] = [
   createQuizDomain(),
   createAttemptDomain(),
-  createWalletDomain(),
   createSocialDomain(),
   createDailyChallengeDomain(),
   createRankingDomain(),
@@ -96,7 +92,7 @@ const DEVELOPMENT_DOMAINS: readonly SeedDomain[] = [
   createQuizStatsReconcileDomain(),
 ];
 
-const SCENARIO_DOMAINS: readonly SeedDomain[] = [createTournamentDomain(), createInstanceDomain()];
+const SCENARIO_DOMAINS: readonly SeedDomain[] = [createInstanceDomain()];
 
 const main = async (): Promise<void> => {
   const target = parseSeedTarget(process.argv[2]);

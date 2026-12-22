@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
-import { blockedUsers } from '@/core/database/schema';
+import { blockedUsers, userProfiles, users } from '@/core/database/schema';
 import type { BlockExecutor, BlockRepositoryPort } from '../../domain/ports/block-ports';
 import type { BlockedUser } from '../../domain/types/social.types';
 import { eq, and, desc, count, sql } from 'drizzle-orm';
@@ -122,8 +122,19 @@ export class BlockRepository implements BlockRepositoryPort {
 
   async getBlockedUsers(blockerId: string): Promise<BlockedUser[]> {
     const rows = await this.db
-      .select()
+      .select({
+        blockId: blockedUsers.blockId,
+        blockerId: blockedUsers.blockerId,
+        blockedId: blockedUsers.blockedId,
+        reason: blockedUsers.reason,
+        createdAt: blockedUsers.createdAt,
+        username: users.username,
+        displayName: userProfiles.displayName,
+        avatarUrl: userProfiles.avatarUrl,
+      })
       .from(blockedUsers)
+      .innerJoin(users, eq(blockedUsers.blockedId, users.userId))
+      .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
       .where(and(eq(blockedUsers.blockerId, blockerId), notDeleted(blockedUsers.deletedAt)))
       .orderBy(desc(blockedUsers.createdAt));
 

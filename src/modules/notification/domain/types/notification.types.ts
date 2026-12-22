@@ -25,7 +25,6 @@ export interface NotificationPreferencesRow {
   emailEnabled: boolean;
   pushEnabled: boolean;
   achievementEnabled: boolean;
-  tournamentEnabled: boolean;
   rankEnabled: boolean;
   friendEnabled: boolean;
   commentEnabled: boolean;
@@ -63,7 +62,6 @@ export interface UpdatePreferencesParams {
   emailEnabled?: boolean;
   pushEnabled?: boolean;
   achievementEnabled?: boolean;
-  tournamentEnabled?: boolean;
   rankEnabled?: boolean;
   friendEnabled?: boolean;
   commentEnabled?: boolean;
@@ -112,4 +110,4 @@ export const RANK_NOTIFICATION_BODIES: Record<string, string> = {
 
 export const NOTIFICATION_TYPE_VALUES = notificationType.enumValues;
 export const NOTIFICATION_CHANNEL_VALUES = notificationChannel.enumValues;
-export type NotificationCategory = 'badge' | 'comment' | 'social' | 'ranking' | 'tournament';
+export type NotificationCategory = 'badge' | 'comment' | 'social' | 'ranking';

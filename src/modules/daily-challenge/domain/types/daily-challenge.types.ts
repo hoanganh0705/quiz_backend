@@ -50,3 +50,18 @@ export type DailyChallengeHistoryItem = {
   scorePercent: string | null;
   completedAt: string | null;
 };
+
+export type StreakFreezeBalanceRow = {
+  freezeCount: number;
+  lastMilestoneAwarded: number;
+};
+
+export type DailyChallengeStreakFreezeSnapshot = {
+  count: number;
+  maxCount: number;
+  milestones: readonly [3, 7, 14];
+  nextMilestone: 3 | 7 | 14 | null;
+  justEarnedMilestone: 3 | 7 | 14 | null;
+  freezeAppliedForDate: string | null;
+  frozenDates: string[];
+};

@@ -31,7 +31,7 @@ core (Drizzle client, ioredis, Pino, S3Client, env config)
 ```
 
 - **Ports & Adapters:** Domain and application layers never depend directly on Drizzle, `ioredis`, or AWS SDK. Cross-layer and cross-module dependencies are declared as `Symbol(...)` DI tokens (e.g., `QUIZ_REPOSITORY_PORT`, `QUIZ_LISTING_PORT`, `CACHE_PROVIDER`, `STORAGE_PORT`) and bound in the module's `providers` array.
-- **Reference module:** `src/modules/tag/` follows the canonical internal folder layout (`domain/`, `application/`, `infrastructure/`, `mappers/`, `dto/`, `transport/`, `tag.module.ts`).
+- **Reference module:** `src/modules/category/` follows the canonical internal folder layout (`domain/`, `application/`, `infrastructure/`, `mappers/`, `dto/`, `transport/`, `category.module.ts`).
 
 ---
 
@@ -39,34 +39,38 @@ core (Drizzle client, ioredis, Pino, S3Client, env config)
 
 Registered in `src/app.module.ts` (plus `TransactionalInterceptor` in `src/common/common.module.ts`):
 
-| Kind | Provider | Responsibility |
-| --- | --- | --- |
-| `APP_GUARD` #1 | `ThrottlerGuard` | Redis-backed rate limiting (100 req/min default; skips `/internal`) |
-| `APP_GUARD` #2 | `JwtGuard` | Verifies `Authorization: Bearer` HS256 JWT + session revocation (skips `ws` and `@Public()`) |
-| `APP_GUARD` #3 | `PermissionsGuard` | Checks `@Permissions(...)` against `ROLE_PERMISSIONS[user.role]` (**OR** semantics) |
-| `APP_INTERCEPTOR` | `TransactionalInterceptor` | Wraps requests in an `AsyncLocalStorage` `TransactionalContext` scope (`src/common/common.module.ts`) |
-| `APP_INTERCEPTOR` | `ResponseFormatInterceptor` | Wraps responses in `{ data, meta }` (bypassed via `@SkipResponseEnvelope()`) |
-| `APP_INTERCEPTOR` | `CorrelationInterceptor` | Reads/generates `x-correlation-id` and binds it to Pino logs |
-| `APP_INTERCEPTOR` | `HttpTracingInterceptor` | Propagates W3C `traceparent` and records HTTP spans/metrics |
-| `APP_FILTER` | `GlobalExceptionFilter` | Maps domain & HTTP exceptions to RFC 7807 problem-detail payloads |
-| Global Pipe | `ValidationPipe` | `whitelist: true`, `forbidNonWhitelisted: true`, `transform: true` (`src/main.ts`) |
+| Kind              | Provider                    | Responsibility                                                                                        |
+| ----------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `APP_GUARD` #1    | `ThrottlerGuard`            | Redis-backed rate limiting (100 req/min default; skips `/internal`)                                   |
+| `APP_GUARD` #2    | `JwtGuard`                  | Verifies `Authorization: Bearer` HS256 JWT + session revocation (skips `ws` and `@Public()`)          |
+| `APP_GUARD` #3    | `PermissionsGuard`          | Checks `@Permissions(...)` against `ROLE_PERMISSIONS[user.role]` (**OR** semantics)                   |
+| `APP_INTERCEPTOR` | `TransactionalInterceptor`  | Wraps requests in an `AsyncLocalStorage` `TransactionalContext` scope (`src/common/common.module.ts`) |
+| `APP_INTERCEPTOR` | `ResponseFormatInterceptor` | Wraps responses in `{ data, meta }` (bypassed via `@SkipResponseEnvelope()`)                          |
+| `APP_INTERCEPTOR` | `CorrelationInterceptor`    | Reads/generates `x-correlation-id` and binds it to Pino logs                                          |
+| `APP_INTERCEPTOR` | `HttpTracingInterceptor`    | Propagates W3C `traceparent` and records HTTP spans/metrics                                           |
+| `APP_FILTER`      | `GlobalExceptionFilter`     | Maps domain & HTTP exceptions to RFC 7807 problem-detail payloads                                     |
+| Global Pipe       | `ValidationPipe`            | `whitelist: true`, `forbidNonWhitelisted: true`, `transform: true` (`src/main.ts`)                    |
 
 ---
 
 ## 3. Wire Contracts
 
 ### Success Envelope
+
 Every standard HTTP response is wrapped by `ResponseFormatInterceptor` (`src/common/interceptors/response-format.interceptor.ts`) using `ApiResponse` (`src/common/responses/api-response.ts`):
+
 - Single resource: `{ "data": <T>, "meta": { "timestamp": "<ISO-8601>" } }`
 - Paginated list: `{ "data": { "items": [...], "pagination": { ... } }, "meta": { "timestamp": "<ISO-8601>" } }`
 - Raw endpoints (webhooks, Prometheus `/api/v1/metrics`, 204 No Content) opt out with `@SkipResponseEnvelope()`.
 
 ### Pagination
+
 - **Cursor pagination** is the default for browsable/unbounded lists (`encodeBase64JsonCursor` / `decodeBase64JsonCursor` in `src/common/utils/cursor.util.ts`).
 - **Offset pagination** (`OffsetPagination` in `src/common/responses/pagination.ts`) is reserved for ranked/tabular views without a stable cursor key (e.g., leaderboards, admin audit tables).
 - Application services return transport-agnostic `PaginatedResult<T>` (`src/common/responses/paginated-result.ts`).
 
 ### Error Handling (RFC 7807)
+
 - Domain errors extend `BaseDomainException` (`src/common/errors/base-domain.exception.ts`) and declare a stable `readonly code = '<MODULE>_<ENTITY>_<CONDITION>'` — no HTTP status codes in domain code.
 - `GlobalExceptionFilter` resolves `code` through `PROBLEM_CODE_MAP` (`src/common/errors/problem-code-mapping.ts` + per-module files in `src/common/errors/problem-code-mappings/`) to `{ type, title, status, detail, code, instance, timestamp, correlationId }`.
 - Unmapped domain codes log `unknown_error_code` and return HTTP `500` so missing mappings are caught immediately.
@@ -81,7 +85,7 @@ Every standard HTTP response is wrapped by `ResponseFormatInterceptor` (`src/com
 - **Soft Delete:** Entities with `deletedAt` filter active rows using the shared `notDeleted(table.deletedAt)` helper (`src/common/database/soft-delete.helper.ts`) and enforce uniqueness via partial unique indexes (`WHERE deleted_at IS NULL`). Note: ephemeral/join/child rows (e.g., bookmarks, notifications, draft answers) may still use physical `.delete()`.
 - **Transactions:** `TransactionalInterceptor` establishes an `AsyncLocalStorage` scope (`TransactionalContext` in `src/common/interceptors/transactional-context.ts`). Services/repositories open `db.transaction(...)` and run within `TransactionalContext` so nested repository calls share the same transaction executor.
 - **Optimistic Locking:** High-contention state machines (e.g., `quiz_instances`) use a `version` column (`WHERE id = $1 AND version = $2`), surfacing conflicts as `409 Conflict`.
-- **Counter Reconciliation:** Denormalized counters (quiz/comment/coin/ranking stats) are maintained incrementally and reconciled by scheduled jobs (`acquireAdvisoryLock` via `src/core/redis/scheduler-lock.helper.ts`).
+- **Counter Reconciliation:** Denormalized counters (quiz/comment/ranking stats) are maintained incrementally and reconciled by scheduled jobs (`acquireAdvisoryLock` via `src/core/redis/scheduler-lock.helper.ts`).
 
 ---
 

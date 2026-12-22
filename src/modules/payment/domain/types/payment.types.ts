@@ -34,11 +34,6 @@ export type PaymentRefundStatus = (typeof PAYMENT_REFUND_STATUSES)[number];
 
 export type PaymentWebhookStatus = (typeof PAYMENT_WEBHOOK_STATUSES)[number];
 
-export type CoinPackGrantConfig = {
-  coinAmount: number;
-  bonusCoins: number;
-};
-
 export type SubscriptionPassGrantConfig = {
   passDays: number;
   planCode: string;
@@ -174,9 +169,6 @@ export type PaymentRefundRow = {
   status: PaymentRefundStatus;
   reason: string;
   externalReference: string | null;
-  coinClawbackTxId: string | null;
-  clawbackCoins: number;
-  unrecoveredCoins: number;
   initiatedByUserId: string;
   completedByUserId: string | null;
   metadata: Record<string, unknown>;

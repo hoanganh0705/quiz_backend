@@ -36,6 +36,30 @@ export class RankHistoryRepository {
     return await this.db.execute(query);
   }
 
+  async getTopRankedForSnapshot(params: {
+    period: RankingPeriod;
+    snapshotDate: Date;
+    limit: number;
+  }): Promise<Array<{ userId: string; rank: number; xp: number }>> {
+    const rows = await this.db
+      .select({
+        userId: rankHistory.userId,
+        rank: rankHistory.rank,
+        xp: rankHistory.xp,
+      })
+      .from(rankHistory)
+      .where(
+        and(
+          eq(rankHistory.period, params.period),
+          eq(rankHistory.snapshotDate, params.snapshotDate.toISOString()),
+        ),
+      )
+      .orderBy(asc(rankHistory.rank))
+      .limit(params.limit);
+
+    return rows;
+  }
+
   async createRankHistory(params: {
     userId: string;
     period: RankingPeriod;

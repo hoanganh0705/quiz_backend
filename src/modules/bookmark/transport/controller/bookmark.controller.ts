@@ -35,7 +35,6 @@ import {
   ApiBulkAddBookmarksResponse,
   ApiBulkRemoveBookmarksResponse,
   ApiBookmarkQuizIdParam,
-  ApiCollectionAnalyticsResponse,
   ApiCollectionIdParam,
   ApiCreateCollectionResponse,
   ApiDeleteCollectionResponse,
@@ -137,20 +136,6 @@ export class BookmarkController {
       user,
     );
     return this.presenter.listBookmarksInCollection(result);
-  }
-
-  @Get('collections/:collectionId/analytics')
-  @Throttle({ default: BOOKMARK_THROTTLE.getCollectionAnalytics })
-  @ApiAuth()
-  @ApiCollectionAnalyticsResponse()
-  @ApiCollectionIdParam()
-  @ApiOperation({ summary: 'Get collection analytics' })
-  async getCollectionAnalytics(
-    @Param('collectionId', new ParseUUIDPipe({ version: '7' })) collectionId: string,
-    @CurrentUser() user: JwtPayload,
-  ) {
-    const result = await this.bookmarkApplicationService.getCollectionAnalytics(collectionId, user);
-    return this.presenter.getCollectionAnalytics(result);
   }
 
   @Post('collections/:collectionId/quizzes')

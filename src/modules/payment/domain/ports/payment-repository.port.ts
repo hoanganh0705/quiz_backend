@@ -1,4 +1,6 @@
-import type { CoinTx } from '@/modules/coins/domain/ports/coin-repository.port';
+import type { ExtractTablesWithRelations } from 'drizzle-orm';
+import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core';
+import type * as schema from '@/core/database/schema';
 import type {
   CheckoutInstruction,
   PaymentAttemptRow,
@@ -19,7 +21,11 @@ import type {
 
 export const PAYMENT_REPOSITORY_PORT = Symbol('PAYMENT_REPOSITORY_PORT');
 
-export type PaymentTx = CoinTx;
+export type PaymentTx = PgTransaction<
+  PgQueryResultHKT,
+  typeof schema,
+  ExtractTablesWithRelations<typeof schema>
+>;
 
 export type ReserveCheckoutOrderParams = {
   userId: string;
@@ -76,9 +82,6 @@ export type CreateRefundRowParams = {
   status: PaymentRefundStatus;
   reason: string;
   externalReference?: string | null;
-  coinClawbackTxId?: string | null;
-  clawbackCoins: number;
-  unrecoveredCoins: number;
   initiatedByUserId: string;
   metadata?: Record<string, unknown>;
 };
@@ -240,15 +243,9 @@ export interface PaymentRepositoryPort {
   getRefundAggregatesInTx(
     tx: PaymentTx,
     orderId: string,
-  ): Promise<{ committedRefundMinor: number; clawedBackCoins: number }>;
+  ): Promise<{ committedRefundMinor: number }>;
 
   insertRefundInTx(tx: PaymentTx, params: CreateRefundRowParams): Promise<PaymentRefundRow>;
-
-  attachRefundClawbackTxInTx(
-    tx: PaymentTx,
-    refundId: string,
-    coinClawbackTxId: string,
-  ): Promise<void>;
 
   findRefundByIdInTx(tx: PaymentTx, refundId: string): Promise<PaymentRefundRow | null>;
 
@@ -276,8 +273,6 @@ export interface PaymentRepositoryPort {
     expiredSinceIso: string;
     limit: number;
   }): Promise<PaymentAttemptRow[]>;
-
-  findFulfilledOrdersMissingCoinLedger(): Promise<Array<{ orderId: string; userId: string }>>;
 
   findOrdersWithRefundSumDrift(): Promise<
     Array<{ orderId: string; storedRefundedMinor: number; expectedRefundedMinor: number }>

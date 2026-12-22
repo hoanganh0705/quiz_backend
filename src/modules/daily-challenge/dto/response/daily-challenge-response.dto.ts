@@ -16,6 +16,53 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
  * `status` to decide whether to render the "play" CTA, the
  * "play again" recap, or the "expired" placeholder.
  */
+export class DailyChallengeStreakFreezeDto {
+  @ApiProperty({ description: 'Current stored streak freezes available', example: 1 })
+  count!: number;
+
+  @ApiProperty({ description: 'Maximum streak freezes a player can bank at once', example: 3 })
+  maxCount!: number;
+
+  @ApiProperty({
+    description: 'Daily Challenge streak day milestones that earn +1 streak freeze',
+    type: [Number],
+    example: [3, 7, 14],
+  })
+  milestones!: readonly [3, 7, 14];
+
+  @ApiPropertyOptional({
+    description:
+      'Next streak milestone that awards a freeze (null once 14-day milestone is earned)',
+    type: Number,
+    nullable: true,
+    example: 7,
+  })
+  nextMilestone!: 3 | 7 | 14 | null;
+
+  @ApiPropertyOptional({
+    description: 'Milestone just reached on this completion (3, 7, or 14), if any',
+    type: Number,
+    nullable: true,
+    example: null,
+  })
+  justEarnedMilestone!: 3 | 7 | 14 | null;
+
+  @ApiPropertyOptional({
+    description: 'UTC date automatically protected by a freeze on this visit (YYYY-MM-DD)',
+    type: String,
+    nullable: true,
+    example: null,
+  })
+  freezeAppliedForDate!: string | null;
+
+  @ApiProperty({
+    description: 'Recent UTC dates protected by a streak freeze (newest first)',
+    type: [String],
+    example: ['2026-08-09'],
+  })
+  frozenDates!: string[];
+}
+
 export class DailyChallengeResponseDto {
   @ApiProperty({
     description: 'Challenge date (YYYY-MM-DD, UTC)',
@@ -107,4 +154,12 @@ export class DailyChallengeResponseDto {
     nullable: true,
   })
   streak?: number | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Earned Streak Freeze inventory and 3/7/14-day milestone progress for the authenticated viewer.',
+    type: () => DailyChallengeStreakFreezeDto,
+    nullable: true,
+  })
+  streakFreeze?: DailyChallengeStreakFreezeDto | null;
 }

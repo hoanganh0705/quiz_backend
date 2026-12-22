@@ -2,7 +2,6 @@ import type { QuizWithPublishedVersionRow } from '../../ports';
 
 export type ScoredQuizRow = QuizWithPublishedVersionRow & {
   categoryMatchCount: number;
-  tagMatchCount: number;
   popularityScore: number;
   trendingScore: number;
 };

@@ -1,4 +1,5 @@
-import { isNull } from 'drizzle-orm';
+import { friendships } from '@/core/database/schema';
+
 import {
   logger,
   type SeedContext,
@@ -7,7 +8,6 @@ import {
   type SeedTx,
 } from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
-import { friendships } from '@/core/database/schema';
 
 export const createSocialDomain = (): SeedDomain => ({
   domain: 'friendships',
@@ -38,10 +38,7 @@ export const createSocialDomain = (): SeedDomain => ({
           updatedAt: ctx.nowIso,
         })),
       )
-      .onConflictDoNothing({
-        target: [friendships.requesterId, friendships.addresseeId],
-        where: isNull(friendships.deletedAt),
-      })
+      .onConflictDoNothing()
       .returning({ friendshipId: friendships.friendshipId });
 
     const skipped = friendshipPairs.length - inserted.length;

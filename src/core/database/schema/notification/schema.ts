@@ -82,7 +82,6 @@ export const notificationPreferences = pgTable(
     emailEnabled: boolean('email_enabled').default(true).notNull(),
     pushEnabled: boolean('push_enabled').default(true).notNull(),
     achievementEnabled: boolean('achievement_enabled').default(true).notNull(),
-    tournamentEnabled: boolean('tournament_enabled').default(true).notNull(),
     rankEnabled: boolean('rank_enabled').default(true).notNull(),
     friendEnabled: boolean('friend_enabled').default(true).notNull(),
     commentEnabled: boolean('comment_enabled').default(true).notNull(),

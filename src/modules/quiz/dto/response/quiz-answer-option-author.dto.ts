@@ -1,11 +1,11 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 /**
- * Author-facing answer option DTO. Includes the `isCorrect` flag so quiz
- * authors can verify the correct answer for each option.
+ * Author-facing answer option DTO. Includes the `isCorrect` flag and optional
+ * `explanation` so quiz authors can verify and edit each option's rationale.
  *
  * For player-facing endpoints, use `QuizAnswerOptionPlayerDto` instead — it
- * omits `isCorrect` to prevent spoilers before/during a quiz attempt.
+ * omits `isCorrect` and `explanation` to prevent spoilers before/during a quiz attempt.
  */
 export class QuizAnswerOptionAuthorDto {
   @ApiProperty({
@@ -22,6 +22,14 @@ export class QuizAnswerOptionAuthorDto {
 
   @ApiProperty({ description: 'Whether this is the correct answer', example: true })
   isCorrect!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Optional explanation for why this answer option is correct or incorrect',
+    type: String,
+    nullable: true,
+    example: 'console.log writes messages to the standard output console.',
+  })
+  explanation!: string | null;
 
   @ApiProperty({
     description: 'Creation timestamp',

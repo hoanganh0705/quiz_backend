@@ -1,4 +1,4 @@
-import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { encodeBase64JsonCursor } from '@/common/utils/cursor.util';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
@@ -31,6 +31,8 @@ import { INSTANCE_WS_EVENTS } from '../transport/gateway/instance-ws.events';
 import { InstanceResponseMapper } from '../mappers/instance-response.mapper';
 import type { LeaderboardCursorPayload } from '../domain/ports';
 import { AttemptApplicationService } from '@/modules/attempt/application/attempt.application.service';
+import { EntitlementService } from '@/modules/vip/application/entitlement.service';
+import { VipRequiredLargeRoomError } from '@/modules/vip/domain/errors/vip-domain.errors';
 import {
   CloseInstanceResponseDto,
   CreateInstanceResponseDto,
@@ -128,6 +130,8 @@ export class InstanceApplicationService implements OnModuleDestroy {
     @InjectPinoLogger(InstanceApplicationService.name)
     private readonly logger: PinoLogger,
     private readonly attemptApplicationService: AttemptApplicationService,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {
     this.subscribeToDomainEvents();
   }
@@ -204,7 +208,20 @@ export class InstanceApplicationService implements OnModuleDestroy {
     user: JwtPayload;
     maxPlayers: number | null;
   }): Promise<{ instanceId: string; hostUserId: string }> {
-    return this.instanceService.createInstance(params);
+    let effectiveMaxPlayers = params.maxPlayers;
+
+    if (this.entitlementService) {
+      const { limits } = await this.entitlementService.getUserEntitlement(params.user.sub);
+      effectiveMaxPlayers = params.maxPlayers ?? limits.maxLiveRoomPlayers;
+      if (effectiveMaxPlayers > limits.maxLiveRoomPlayers) {
+        throw new VipRequiredLargeRoomError(limits.maxLiveRoomPlayers, effectiveMaxPlayers);
+      }
+    }
+
+    return this.instanceService.createInstance({
+      ...params,
+      maxPlayers: effectiveMaxPlayers,
+    });
   }
 
   async joinInstance(instanceId: string, user: JwtPayload): Promise<{ message: string }> {

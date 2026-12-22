@@ -1,9 +1,9 @@
 /**
  * Attempt XP Outbox Scheduler
  *
- * Drains `attempt.xp_to_publish` outbox rows every 15 seconds. Mirrors
- * `TournamentOutboxSchedulerService` so the attempt XP publish path
- * recovers automatically from Redis outages without manual intervention.
+ * Drains `attempt.xp_to_publish` outbox rows every 15 seconds so the
+ * attempt XP publish path recovers automatically from Redis outages
+ * without manual intervention.
  */
 
 import { Inject, Injectable, OnModuleDestroy } from '@nestjs/common';

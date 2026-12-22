@@ -58,8 +58,6 @@ import {
 import { AccountSecurityDto } from '../../dto/response/account-security.dto';
 import { CurrentUserResponseDto } from '../../dto/response/current-user-response.dto';
 import { VerifyPasswordResponseDto } from '../../dto/response/verify-password-response.dto';
-import { CheckEmailDto } from '../../dto/request/check-email.dto';
-import { CheckEmailResponseDto } from '../../dto/response/check-email-response.dto';
 import { CheckUsernameDto } from '../../dto/request/check-username.dto';
 import { CheckUsernameResponseDto } from '../../dto/response/check-username-response.dto';
 import { DeleteAccountDto } from '../../dto/request/delete-account.dto';
@@ -189,32 +187,20 @@ export class AuthController {
   @Post('verify-email')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Verify email address',
+    summary: 'Verify email address with 6-digit OTP',
     description:
-      'Confirms an email address using the token from the verification email. ' +
-      'Returns the same generic acknowledgement message regardless of whether ' +
-      'the token is valid, expired, or unknown — this prevents account/token enumeration. ' +
-      'Clients should treat a 201 response as "your request was received" and ' +
-      'verify the email through other means (e.g., attempting to log in).',
+      'Confirms an email address using the 6-digit OTP sent to the user. ' +
+      'Returns 200 when valid, 400 (AUTH_INVALID_OTP / AUTH_OTP_EXPIRED / AUTH_OTP_MAX_ATTEMPTS) ' +
+      'when invalid, expired, or locked after too many attempts, and 429 when rate-limited.',
   })
   @ApiOkResource(VerifyEmailResponseDto, {
-    description:
-      'Generic acknowledgement — the same message is returned for valid, expired, and unknown tokens to prevent enumeration.',
+    description: 'Email verified successfully.',
     examples: {
-      validToken: {
-        summary: 'Valid, unexpired token',
+      validOtp: {
+        summary: 'Valid, unexpired 6-digit OTP',
         value: {
           data: {
-            message: 'Verification processed. If valid, your email is now verified.',
-          },
-          meta: { timestamp: '2026-07-14T01:23:45.000Z' },
-        },
-      },
-      unknownOrExpiredToken: {
-        summary: 'Unknown or expired token (anti-enumeration)',
-        value: {
-          data: {
-            message: 'Verification processed. If valid, your email is now verified.',
+            message: 'Email verified successfully. You can now sign in.',
           },
           meta: { timestamp: '2026-07-14T01:23:45.000Z' },
         },
@@ -226,7 +212,8 @@ export class AuthController {
   @ApiInternalError()
   async verifyEmail(@Body() verifyEmailDto: VerifyEmailDto) {
     const command: VerifyEmailCommand = {
-      token: verifyEmailDto.token,
+      email: verifyEmailDto.email,
+      otp: verifyEmailDto.otp,
     };
 
     const result = await this.authApplicationService.verifyEmail(command);
@@ -716,42 +703,6 @@ export class AuthController {
   }
 
   // ─── FEATURE 4: Availability Check ───────────────────────────────────────
-
-  @Public()
-  @Throttle({ default: AUTH_THROTTLE.checkAvailability })
-  @Get('check-email')
-  @ApiOperation({
-    summary: 'Check email availability',
-    description:
-      'Checks whether an email address is available for registration. ' +
-      'Rate-limited to mitigate automated account enumeration.',
-  })
-  @ApiOkResource(CheckEmailResponseDto, {
-    description: 'Email availability result.',
-    examples: {
-      available: {
-        summary: 'Email is available',
-        value: {
-          data: { available: true },
-          meta: { timestamp: '2026-07-14T01:23:45.000Z' },
-        },
-      },
-      registered: {
-        summary: 'Email is already registered',
-        value: {
-          data: { available: false },
-          meta: { timestamp: '2026-07-14T01:23:45.000Z' },
-        },
-      },
-    },
-  })
-  @ApiBadRequest()
-  @ApiTooManyRequests()
-  @ApiInternalError()
-  async checkEmail(@Query() dto: CheckEmailDto) {
-    const result = await this.authApplicationService.checkEmailAvailability(dto.email);
-    return this.presenter.checkEmail(result);
-  }
 
   @Public()
   @Throttle({ default: AUTH_THROTTLE.checkAvailability })

@@ -43,6 +43,12 @@ export class InstancePlayerResponseDto {
   })
   avatarUrl!: string | null;
 
+  @ApiPropertyOptional({
+    description: 'Whether the player currently holds an active VIP pass',
+    example: false,
+  })
+  isVip?: boolean;
+
   @ApiProperty({
     description: 'Player status in the instance',
     enum: INSTANCE_PLAYER_STATUSES,

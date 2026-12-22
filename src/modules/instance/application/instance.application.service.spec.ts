@@ -4,7 +4,11 @@ import { InstanceResponseMapper } from '../mappers/instance-response.mapper';
 import type { InstanceDomainEventBusPort } from '../domain/events';
 import type { SocketConnectionRegistryPort } from '../domain/ports';
 import { AttemptApplicationService } from '@/modules/attempt/application/attempt.application.service';
+import { VipRequiredLargeRoomError } from '@/modules/vip/domain/errors/vip-domain.errors';
+import { PLAN_LIMITS } from '@/modules/vip/vip.constants';
 import { PinoLogger } from 'nestjs-pino';
+
+import type { EntitlementService } from '@/modules/vip/application/entitlement.service';
 
 describe('InstanceApplicationService', () => {
   let service: InstanceApplicationService;
@@ -620,6 +624,68 @@ describe('InstanceApplicationService', () => {
         userId: 'guest-2',
       });
       expect(mockEventBus.emitPlayerDisconnected).toHaveBeenCalled();
+    });
+  });
+
+  describe('VIP live room capacity limits', () => {
+    const makeVipService = (tier: 'free' | 'vip') => {
+      mockInstanceService.createInstance = jest
+        .fn()
+        .mockResolvedValue({ instanceId: 'inst-new', hostUserId: 'host-1' });
+      const entitlementService = {
+        getUserEntitlement: jest.fn().mockResolvedValue({
+          tier,
+          isVip: tier === 'vip',
+          vipExpiresAt: tier === 'vip' ? '2026-07-01T00:00:00.000Z' : null,
+          daysRemaining: tier === 'vip' ? 30 : 0,
+          limits: PLAN_LIMITS[tier],
+        }),
+      } as unknown as EntitlementService;
+
+      return new InstanceApplicationService(
+        mockInstanceService as InstanceService,
+        mockMapper as InstanceResponseMapper,
+        mockEventBus as InstanceDomainEventBusPort,
+        mockSocketRegistry as SocketConnectionRegistryPort,
+        mockLogger as unknown as PinoLogger,
+        mockAttemptAppService as AttemptApplicationService,
+        entitlementService,
+      );
+    };
+
+    it('defaults omitted maxPlayers to 30 for free hosts and rejects capacities above 30', async () => {
+      const freeAppService = makeVipService('free');
+      const user = { sub: 'host-1', role: 'user' as const };
+
+      await freeAppService.createInstance({ quizId: 'quiz-1', user, maxPlayers: null });
+      expect(mockInstanceService.createInstance).toHaveBeenCalledWith({
+        quizId: 'quiz-1',
+        user,
+        maxPlayers: 30,
+      });
+
+      await expect(
+        freeAppService.createInstance({ quizId: 'quiz-1', user, maxPlayers: 31 }),
+      ).rejects.toThrow(VipRequiredLargeRoomError);
+    });
+
+    it('defaults omitted maxPlayers to 100 for VIP hosts and allows up to 100 players', async () => {
+      const vipAppService = makeVipService('vip');
+      const user = { sub: 'host-1', role: 'user' as const };
+
+      await vipAppService.createInstance({ quizId: 'quiz-1', user, maxPlayers: null });
+      expect(mockInstanceService.createInstance).toHaveBeenCalledWith({
+        quizId: 'quiz-1',
+        user,
+        maxPlayers: 100,
+      });
+
+      await vipAppService.createInstance({ quizId: 'quiz-1', user, maxPlayers: 100 });
+      expect(mockInstanceService.createInstance).toHaveBeenLastCalledWith({
+        quizId: 'quiz-1',
+        user,
+        maxPlayers: 100,
+      });
     });
   });
 });

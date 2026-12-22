@@ -43,8 +43,6 @@ export interface UserAnalyticsRawRow extends Record<string, unknown> {
   lastUpdated: string | null;
   favoriteCategoryId: string | null;
   favoriteCategoryName: string | null;
-  favoriteTagId: string | null;
-  favoriteTagName: string | null;
 }
 
 /**
@@ -59,6 +57,7 @@ export interface UpdatedUserCoreRow {
   email: string;
   currentStreak: number;
   longestStreak: number;
+  vipExpiresAt?: string | null;
   settings: unknown;
   createdAt: string;
   updatedAt: string;

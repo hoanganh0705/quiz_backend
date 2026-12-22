@@ -24,7 +24,6 @@ import {
   ParentCommentCrossThreadError,
   SelfVoteError,
   SelfReportError,
-  SelfParentError,
   DuplicateReportError,
   QuizNotFoundError,
   ReplyLimitExceededError,
@@ -148,36 +147,51 @@ export class CommentService {
     }
 
     const txResult = await this.repo.transactionally(async (tx) => {
-      let parent: CommentView | null = null;
+      let repliedToParent: CommentView | null = null;
+      let effectiveParentId: string | null = params.parentCommentId;
 
       if (params.parentCommentId !== null) {
-        parent = await this.repo.getCommentByIdForUpdate(params.parentCommentId, tx);
-        if (!parent) {
+        repliedToParent = await this.repo.getCommentByIdForUpdate(params.parentCommentId, tx);
+        if (!repliedToParent) {
           throw new CommentNotFoundError(params.parentCommentId);
         }
-        if (parent.quizId !== params.quizId) {
+        if (repliedToParent.quizId !== params.quizId) {
           throw new ParentCommentCrossThreadError();
         }
-        if (parent.parentCommentId !== null) {
-          throw new ParentCommentCrossThreadError();
-        }
-        if (parent.isHidden || parent.deletedAt !== null) {
+        if (repliedToParent.isHidden || repliedToParent.deletedAt !== null) {
           throw new CommentNotFoundError(params.parentCommentId);
-        }
-        if (parent.authorId === params.authorId) {
-          throw new SelfParentError();
         }
 
-        const replyCount = await this.repo.countReplies(params.parentCommentId, tx);
+        // Flatten replies to a 2-level thread: if replying to a child comment,
+        // walk up to the root top-level comment and attach the new reply there.
+        let rootParent = repliedToParent;
+        let hops = 0;
+        while (rootParent.parentCommentId !== null && hops < 10) {
+          const ancestor = await this.repo.getCommentByIdForUpdate(rootParent.parentCommentId, tx);
+          if (!ancestor || ancestor.quizId !== params.quizId) {
+            throw new CommentNotFoundError(rootParent.parentCommentId);
+          }
+          if (ancestor.isHidden || ancestor.deletedAt !== null) {
+            throw new CommentNotFoundError(rootParent.parentCommentId);
+          }
+          rootParent = ancestor;
+          hops += 1;
+        }
+        effectiveParentId = rootParent.id;
+
+        const replyCount = await this.repo.countReplies(effectiveParentId, tx);
         if (replyCount >= MAX_REPLIES_PER_COMMENT) {
           throw new ReplyLimitExceededError(MAX_REPLIES_PER_COMMENT);
         }
       }
 
-      const comment = await this.repo.createComment(params, tx);
+      const comment = await this.repo.createComment(
+        { ...params, parentCommentId: effectiveParentId },
+        tx,
+      );
 
-      if (params.parentCommentId !== null) {
-        await this.repo.incrementRepliesCount(params.parentCommentId, 1, tx);
+      if (effectiveParentId !== null) {
+        await this.repo.incrementRepliesCount(effectiveParentId, 1, tx);
       }
 
       const parsedMentions = this.parseMentionUsernames(params.body);
@@ -189,7 +203,10 @@ export class CommentService {
       return {
         comment,
         author: comment.author,
-        parentAuthorId: parent?.authorId ?? null,
+        parentAuthorId:
+          repliedToParent && repliedToParent.authorId !== params.authorId
+            ? repliedToParent.authorId
+            : null,
         mentionedUsers,
       };
     });

@@ -38,7 +38,6 @@ type NotificationPreferenceSeed = {
   emailEnabled: boolean;
   pushEnabled: boolean;
   achievementEnabled: boolean;
-  tournamentEnabled: boolean;
   rankEnabled: boolean;
   friendEnabled: boolean;
   commentEnabled: boolean;
@@ -147,7 +146,6 @@ const NOTIFICATION_PREFERENCE_SEEDS: readonly NotificationPreferenceSeed[] = [
     emailEnabled: true,
     pushEnabled: true,
     achievementEnabled: true,
-    tournamentEnabled: true,
     rankEnabled: true,
     friendEnabled: true,
     commentEnabled: true,
@@ -163,7 +161,6 @@ const NOTIFICATION_PREFERENCE_SEEDS: readonly NotificationPreferenceSeed[] = [
     emailEnabled: true,
     pushEnabled: false,
     achievementEnabled: true,
-    tournamentEnabled: true,
     rankEnabled: true,
     friendEnabled: true,
     commentEnabled: true,
@@ -179,7 +176,6 @@ const NOTIFICATION_PREFERENCE_SEEDS: readonly NotificationPreferenceSeed[] = [
     emailEnabled: true,
     pushEnabled: false,
     achievementEnabled: true,
-    tournamentEnabled: false,
     rankEnabled: true,
     friendEnabled: true,
     commentEnabled: true,
@@ -195,7 +191,6 @@ const NOTIFICATION_PREFERENCE_SEEDS: readonly NotificationPreferenceSeed[] = [
     emailEnabled: true,
     pushEnabled: true,
     achievementEnabled: true,
-    tournamentEnabled: true,
     rankEnabled: true,
     friendEnabled: true,
     commentEnabled: true,
@@ -228,7 +223,6 @@ export const createNotificationDomain = (): SeedDomain => ({
           emailEnabled: seed.emailEnabled,
           pushEnabled: seed.pushEnabled,
           achievementEnabled: seed.achievementEnabled,
-          tournamentEnabled: seed.tournamentEnabled,
           rankEnabled: seed.rankEnabled,
           friendEnabled: seed.friendEnabled,
           commentEnabled: seed.commentEnabled,
@@ -247,7 +241,6 @@ export const createNotificationDomain = (): SeedDomain => ({
             emailEnabled: seed.emailEnabled,
             pushEnabled: seed.pushEnabled,
             achievementEnabled: seed.achievementEnabled,
-            tournamentEnabled: seed.tournamentEnabled,
             rankEnabled: seed.rankEnabled,
             friendEnabled: seed.friendEnabled,
             commentEnabled: seed.commentEnabled,

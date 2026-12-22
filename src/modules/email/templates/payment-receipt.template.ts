@@ -8,7 +8,6 @@ export type PaymentReceiptTemplateParams = {
   productName: string;
   amountMinor: number;
   currency: string;
-  coinsDelta?: number;
   occurredAt: string;
 };
 
@@ -34,19 +33,12 @@ export const renderPaymentReceiptEmail = (
     : `[${params.fromName}] Payment Receipt — ${params.productName}`;
 
   const heading = isRefund ? 'Your refund has been completed' : 'Thank you for your purchase!';
-  const coinsLine =
-    typeof params.coinsDelta === 'number' && params.coinsDelta > 0
-      ? isRefund
-        ? `<p style="margin:8px 0;color:#475569;">Coins adjusted: <strong>-${params.coinsDelta.toLocaleString('en-US')} coins</strong></p>`
-        : `<p style="margin:8px 0;color:#059669;">Coins credited: <strong>+${params.coinsDelta.toLocaleString('en-US')} coins</strong></p>`
-      : '';
 
   const contentHtml = `                <h1 style="font-size:20px;margin:0 0 12px;color:#1a1a2e;">${heading}</h1>
                 <p style="margin:0 0 20px;color:#6b7280;font-size:15px;line-height:1.6;">Here is your transaction summary from ${safeFromName}.</p>
                 <div style="background:#f8fafc;border-radius:8px;padding:16px;margin-bottom:20px;color:#0f172a;">
                   <p style="margin:6px 0;"><strong>Item:</strong> ${safeProduct}</p>
                   <p style="margin:6px 0;"><strong>Amount:</strong> ${formattedAmount}</p>
-                  ${coinsLine}
                   <p style="margin:6px 0;"><strong>Order ID:</strong> <code>${safeOrderId}</code></p>
                   <p style="margin:6px 0;"><strong>Date:</strong> ${safeDate}</p>
                 </div>

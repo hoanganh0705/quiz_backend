@@ -1,4 +1,6 @@
+import 'dotenv/config';
 import { RedisSocketConnectionRegistry } from '@/modules/instance/infrastructure/repositories/redis-socket-connection.registry';
+import { RedisCircuitBreaker } from '@/core/redis/redis-circuit-breaker';
 import { RedisService } from '@/core/redis/redis.service';
 import { redisConfig } from '@/core/config';
 import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
@@ -38,7 +40,7 @@ const cleanupKeys = async (redis: RedisService, label: string) => {
         };
       }
     ).client;
-    const keys = await client.keys(`socket-connection:*`);
+    const keys = await client.keys(`*instance:socket:*`);
     if (keys.length > 0) await client.del(...keys);
   } catch (error) {
     void error; // optional cleanup
@@ -51,19 +53,23 @@ suite('RedisSocketConnectionRegistry', () => {
 
   beforeAll(() => {
     seedRedisUrl();
-    redis = new RedisService(redisConfig(), {
-      info: () => undefined,
-      warn: () => undefined,
-      error: () => undefined,
-      debug: () => undefined,
-    } as unknown as ConstructorParameters<typeof RedisService>[1]);
+    redis = new RedisService(
+      redisConfig(),
+      {
+        info: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+        debug: () => undefined,
+      } as unknown as ConstructorParameters<typeof RedisService>[1],
+      new RedisCircuitBreaker({ failureThreshold: 5, resetTimeoutMs: 10_000 }),
+    );
   }, 10_000);
 
   afterAll(async () => {
     if (redis) {
       await cleanupKeys(redis, 'afterAll');
       try {
-        await redis.onModuleDestroy();
+        await redis.onApplicationShutdown();
       } catch {
         /* ignore */
       }
@@ -110,7 +116,7 @@ suite('RedisSocketConnectionRegistry', () => {
     expect(registry.getTtlMs()).toBe(7_000);
   });
 
-  it('writes the canonical `socket-connection:` key prefix', async () => {
+  it('writes the canonical `instance:socket:` key prefix', async () => {
     if (!redis) throw new Error('Redis not initialized');
 
     const client = (
@@ -126,11 +132,7 @@ suite('RedisSocketConnectionRegistry', () => {
     const socketId = `sock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await registry.record(socketId, { instanceId: 'inst-3', userId: 'user-3' });
 
-    const keys = await client.keys(`socket-connection:${socketId}`);
-    expect(keys.length).toBe(1);
-    expect(keys[0]).toBe(`socket-connection:${socketId}`);
-
-    const raw = await client.get(`socket-connection:${socketId}`);
+    const raw = await client.get(`instance:socket:${socketId}`);
     expect(JSON.parse(raw!)).toEqual({ instanceId: 'inst-3', userId: 'user-3' });
 
     // Hygiene

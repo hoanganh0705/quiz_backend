@@ -20,13 +20,13 @@ export class PaymentProductResponseDto {
   @ApiProperty({ format: 'uuid' })
   productId!: string;
 
-  @ApiProperty({ example: 'coin_pack_popular_vnd' })
+  @ApiProperty({ example: 'vip_pass_monthly_vnd' })
   sku!: string;
 
   @ApiProperty({ enum: PAYMENT_PRODUCT_TYPES })
   productType!: PaymentProductType;
 
-  @ApiProperty({ example: 'Popular Coin Pack' })
+  @ApiProperty({ example: 'VIP Monthly Pass' })
   name!: string;
 
   @ApiPropertyOptional({ nullable: true })
@@ -81,10 +81,10 @@ export class PaymentOrderSummaryResponseDto {
   @ApiProperty({ format: 'uuid' })
   productId!: string;
 
-  @ApiProperty({ example: 'coin_pack_popular_vnd' })
+  @ApiProperty({ example: 'vip_pass_monthly_vnd' })
   productSku!: string;
 
-  @ApiProperty({ example: 'Popular Coin Pack' })
+  @ApiProperty({ example: 'VIP Monthly Pass' })
   productName!: string;
 
   @ApiProperty({ enum: PAYMENT_PRODUCT_TYPES })

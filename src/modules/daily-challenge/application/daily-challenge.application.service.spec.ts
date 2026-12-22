@@ -912,4 +912,155 @@ describe('DailyChallengeApplicationService', () => {
       expect(today.streak).toBe(1);
     });
   });
+
+  describe('earned streak freezes (3, 7, and 14-day milestones)', () => {
+    const utcOffsetDate = (daysAgo: number) =>
+      new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
+
+    it('auto-applies yesterday freeze on getToday when a single day was missed with a stored freeze', async () => {
+      const repo = new FakeRepository();
+      const todayUtc = utcOffsetDate(0);
+      const yesterdayUtc = utcOffsetDate(1);
+      const twoDaysAgoUtc = utcOffsetDate(2);
+      const threeDaysAgoUtc = utcOffsetDate(3);
+
+      repo.rows.push({
+        challengeId: 'dc-freeze-1',
+        challengeDate: todayUtc,
+        quizId: 'q-1',
+        quizVersionId: 'qv-1',
+        rewardXp: 100,
+        createdAt: `${todayUtc}T00:00:00.000Z`,
+        expiresAt: `${todayUtc}T23:59:59.000Z`,
+        quizTitle: 'Today Quiz',
+        quizSlug: 'today-quiz',
+        difficulty: 'easy',
+        totalQuestions: 1,
+        scorePercent: null,
+        completedAt: null,
+      });
+      repo.completedDatesDesc = [twoDaysAgoUtc, threeDaysAgoUtc];
+
+      const freezeRepo = Object.assign(repo, {
+        getStreakFreezeBalance: jest.fn().mockResolvedValue({
+          freezeCount: 1,
+          lastMilestoneAwarded: 0,
+        }),
+        getFrozenChallengeDatesDesc: jest.fn().mockResolvedValue([]),
+        consumeStreakFreezeForDate: jest.fn().mockResolvedValue({
+          applied: true,
+          freezeCount: 0,
+          lastMilestoneAwarded: 0,
+        }),
+        resetStreakFreezeMilestone: jest.fn().mockResolvedValue(undefined),
+      });
+
+      const mockQuestions = {
+        getQuestionByPosition: jest.fn().mockResolvedValue({
+          questionId: 'question-1',
+          optionId: 'opt-1',
+          optionIsCorrect: true,
+          explanation: null,
+          optionExplanation: null,
+        }),
+        getQuestionsByVersionId: jest.fn().mockResolvedValue([
+          { questionId: 'question-1', optionId: 'opt-1', optionIsCorrect: true },
+        ]),
+      } as unknown as QuizQuestionRepositoryPort;
+
+      const { service } = makeService(freezeRepo, mockQuestions);
+      const res = await service.getToday('user-1');
+
+      expect(freezeRepo.consumeStreakFreezeForDate).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: 'user-1', frozenDate: yesterdayUtc }),
+      );
+      expect(res.streak).toBe(2);
+      expect(res.streakFreeze).toEqual(
+        expect.objectContaining({
+          count: 0,
+          maxCount: 3,
+          milestones: [3, 7, 14],
+          nextMilestone: 3,
+          freezeAppliedForDate: yesterdayUtc,
+          frozenDates: [yesterdayUtc],
+        }),
+      );
+    });
+
+    it('awards +1 streak freeze when completing a 3-day streak on submitAnswer', async () => {
+      const repo = new FakeRepository();
+      const todayUtc = utcOffsetDate(0);
+      const yesterdayUtc = utcOffsetDate(1);
+      const twoDaysAgoUtc = utcOffsetDate(2);
+
+      repo.rows.push({
+        challengeId: 'dc-milestone-3',
+        challengeDate: todayUtc,
+        quizId: 'q1',
+        quizVersionId: 'qv1',
+        rewardXp: 100,
+        createdAt: `${todayUtc}T00:00:00.000Z`,
+        expiresAt: `${todayUtc}T23:59:59.000Z`,
+        quizTitle: 'Today Quiz',
+        quizSlug: 'today-quiz',
+        difficulty: 'easy',
+        totalQuestions: 1,
+        scorePercent: null,
+        completedAt: null,
+      });
+      repo.completedDatesDesc = [yesterdayUtc, twoDaysAgoUtc];
+
+      const freezeRepo = Object.assign(repo, {
+        getStreakFreezeBalance: jest.fn().mockResolvedValue({
+          freezeCount: 0,
+          lastMilestoneAwarded: 0,
+        }),
+        getFrozenChallengeDatesDesc: jest.fn().mockResolvedValue([]),
+        consumeStreakFreezeForDate: jest.fn(),
+        awardStreakFreezeMilestone: jest.fn().mockResolvedValue({
+          awarded: true,
+          freezeCount: 1,
+          lastMilestoneAwarded: 3,
+        }),
+        resetStreakFreezeMilestone: jest.fn(),
+      });
+
+      const mockQuestions = {
+        getQuestionByPosition: jest.fn().mockResolvedValue({
+          questionId: 'question-1',
+          optionId: 'opt-1',
+          optionIsCorrect: true,
+          explanation: null,
+          optionExplanation: null,
+        }),
+        getQuestionsByVersionId: jest.fn().mockResolvedValue([
+          { questionId: 'question-1', optionId: 'opt-1', optionIsCorrect: true },
+        ]),
+      } as unknown as QuizQuestionRepositoryPort;
+
+      const { service } = makeService(freezeRepo, mockQuestions);
+      const res = await service.submitAnswer('user-1', {
+        questionIndex: 0,
+        selectedOptionId: 'opt-1',
+      });
+
+      expect(res.completed).toBe(true);
+      expect(res.streak).toBe(3);
+      expect(freezeRepo.awardStreakFreezeMilestone).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-1',
+          milestone: 3,
+          maxFreezes: 3,
+        }),
+      );
+      expect(res.streakFreeze).toEqual(
+        expect.objectContaining({
+          count: 1,
+          maxCount: 3,
+          nextMilestone: 7,
+          justEarnedMilestone: 3,
+        }),
+      );
+    });
+  });
 });

@@ -1,10 +1,11 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 
 import { RedisService } from '@/core/redis/redis.service';
 
 const PRESENCE_KEY_PREFIX = 'chat:presence';
 const PRESENCE_TTL_SECONDS = 3_600;
 const PRESENCE_TTL_MS = PRESENCE_TTL_SECONDS * 1_000;
+const MAX_TRACKED_SOCKETS_PER_USER = 50;
 
 /**
  * Multi-replica chat socket presence tracker.
@@ -16,10 +17,34 @@ const PRESENCE_TTL_MS = PRESENCE_TTL_SECONDS * 1_000;
  * Falls back to an in-process Map when `RedisService` is unavailable (e.g. unit tests).
  */
 @Injectable()
-export class ChatPresenceService {
+export class ChatPresenceService implements OnModuleDestroy {
   private readonly localSockets = new Map<string, Set<string>>();
 
   constructor(@Optional() private readonly redis?: RedisService) {}
+
+  async onModuleDestroy(): Promise<void> {
+    if (!this.redis) {
+      this.localSockets.clear();
+      return;
+    }
+
+    const cleanups: Promise<unknown>[] = [];
+    for (const [userId, socketIds] of this.localSockets.entries()) {
+      const key = this.keyFor(userId);
+      for (const socketId of socketIds) {
+        cleanups.push(this.redis.zrem(key, socketId).catch(() => undefined));
+      }
+    }
+    this.localSockets.clear();
+    await Promise.all(cleanups);
+  }
+
+  async clearUserPresence(userId: string): Promise<void> {
+    this.localSockets.delete(userId);
+    if (this.redis) {
+      await this.redis.del(this.keyFor(userId)).catch(() => undefined);
+    }
+  }
 
   async registerSocket(
     userId: string,
@@ -37,7 +62,12 @@ export class ChatPresenceService {
     const now = Date.now();
     const minScore = now - PRESENCE_TTL_MS;
 
-    const existing = await this.redis.zrangeByScore(key, minScore, '+inf');
+    const existing = await this.redis.zrangeByScore(
+      key,
+      minScore,
+      '+inf',
+      MAX_TRACKED_SOCKETS_PER_USER,
+    );
     await this.redis.zaddByScore(key, now, socketId);
     await this.redis.expire(key, PRESENCE_TTL_SECONDS);
 
@@ -71,7 +101,12 @@ export class ChatPresenceService {
 
     const key = this.keyFor(userId);
     await this.redis.zrem(key, socketId);
-    const remaining = await this.redis.zrangeByScore(key, Date.now() - PRESENCE_TTL_MS, '+inf');
+    const remaining = await this.redis.zrangeByScore(
+      key,
+      Date.now() - PRESENCE_TTL_MS,
+      '+inf',
+      MAX_TRACKED_SOCKETS_PER_USER,
+    );
 
     return {
       wentOffline: remaining.length === 0,
@@ -87,6 +122,7 @@ export class ChatPresenceService {
       this.keyFor(userId),
       Date.now() - PRESENCE_TTL_MS,
       '+inf',
+      MAX_TRACKED_SOCKETS_PER_USER,
     );
     return entries.length;
   }
@@ -105,7 +141,7 @@ export class ChatPresenceService {
     const minScore = Date.now() - PRESENCE_TTL_MS;
     const checks = await Promise.all(
       userIds.map(async (userId) => {
-        const entries = await this.redis!.zrangeByScore(this.keyFor(userId), minScore, '+inf');
+        const entries = await this.redis!.zrangeByScore(this.keyFor(userId), minScore, '+inf', 1);
         return entries.length > 0 ? userId : null;
       }),
     );

@@ -31,7 +31,7 @@ export class ListPaymentProductsQueryDto {
 }
 
 export class CreatePaymentOrderDto {
-  @ApiProperty({ example: 'coin_pack_popular_vnd' })
+  @ApiProperty({ example: 'vip_pass_monthly_vnd' })
   @IsString()
   @IsNotEmpty()
   @MaxLength(100)
