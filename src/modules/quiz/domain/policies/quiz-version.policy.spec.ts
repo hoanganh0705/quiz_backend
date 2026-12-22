@@ -16,6 +16,7 @@ import type {
   QuizQuestionJoinRow,
   QuizQuestionRepositoryPort,
   QuizRepositoryPort,
+  QuizVersionDetailRow,
   QuizVersionRepositoryPort,
 } from '../ports';
 import type { PinoLogger } from 'nestjs-pino';
@@ -86,8 +87,8 @@ describe('Phase 1 Critical Security & Integrity Fixes', () => {
   describe('Q-02: QuizCommandService preserves categoryId when omitted', () => {
     it('passes categoryId: undefined when omitted on partial updateQuiz', async () => {
       const updateQuizWithLinks = jest.fn().mockResolvedValue({
-        row: { quizId: 'q1', creatorId: 'owner-1' },
-        tags: [],
+        quizId: 'q1',
+        creatorId: 'owner-1',
       });
       const quizRepository = {
         updateQuizWithLinks,
@@ -122,8 +123,8 @@ describe('Phase 1 Critical Security & Integrity Fixes', () => {
 
     it('passes categoryId: null when explicitly clearing categoryId on updateQuiz', async () => {
       const updateQuizWithLinks = jest.fn().mockResolvedValue({
-        row: { quizId: 'q1', creatorId: 'owner-1' },
-        tags: [],
+        quizId: 'q1',
+        creatorId: 'owner-1',
       });
       const quizRepository = {
         updateQuizWithLinks,
@@ -158,8 +159,7 @@ describe('Phase 1 Critical Security & Integrity Fixes', () => {
 
     it('does not pass categoryId on adminUpdatePrivilegedFields', async () => {
       const updateQuizWithLinks = jest.fn().mockResolvedValue({
-        row: { quizId: '01950000-0000-7000-8000-000000000001' },
-        tags: [],
+        quizId: '01950000-0000-7000-8000-000000000001',
       });
       const quizRepository = {
         updateQuizWithLinks,
@@ -319,6 +319,114 @@ describe('Phase 1 Critical Security & Integrity Fixes', () => {
         service.publishQuizVersion('q-1', 'v-1', makeUser('stranger-2')),
       ).rejects.toThrow(QuizForbiddenError);
       expect(versionRepo.getQuizVersionById).not.toHaveBeenCalled();
+    });
+
+    it('enforces draft-only & owner-only rules on version deletion and question mutations', async () => {
+      const draftVersion: QuizVersionDetailRow = {
+        quizVersionId: 'ver-1',
+        quizId: 'quiz-1',
+        versionNumber: 1,
+        status: 'draft',
+        difficulty: 'easy',
+        durationMs: 60000,
+        passingScorePercent: 70,
+        rewardXp: 50,
+        createdByUserId: 'owner-1',
+        createdAt: '2026-01-01T00:00:00Z',
+        publishedAt: null,
+        archivedAt: null,
+        updatedAt: '2026-01-01T00:00:00Z',
+        title: 'Test Quiz',
+        description: null,
+        quizCreatorId: 'owner-1',
+        quizIsVerified: true,
+        quizIsHidden: false,
+      };
+
+      const versionRepo = {
+        getQuizVersionDetailById: jest.fn(),
+        deleteDraftQuizVersion: jest.fn().mockResolvedValue(true),
+      } as unknown as jest.Mocked<QuizVersionRepositoryPort>;
+
+      const questionRepo = {
+        getQuestionById: jest.fn(),
+        updateQuestionWithOptions: jest.fn().mockResolvedValue(true),
+        deleteQuestionAndReindex: jest.fn().mockResolvedValue(true),
+      } as unknown as jest.Mocked<QuizQuestionRepositoryPort>;
+
+      const versionService = new QuizVersionService(
+        versionRepo,
+        questionRepo,
+        {} as never,
+        {} as never,
+        makeLogger(),
+      );
+      const questionService = new QuizQuestionService(questionRepo, versionRepo, makeLogger());
+
+      // Published version cannot be deleted
+      versionRepo.getQuizVersionDetailById.mockResolvedValueOnce({
+        ...draftVersion,
+        status: 'published',
+      });
+      await expect(
+        versionService.deleteQuizVersion('quiz-1', 'ver-1', makeUser('owner-1')),
+      ).rejects.toThrow(QuizVersionImmutableError);
+
+      // Non-owner cannot delete draft version
+      versionRepo.getQuizVersionDetailById.mockResolvedValueOnce(draftVersion);
+      await expect(
+        versionService.deleteQuizVersion('quiz-1', 'ver-1', makeUser('other-2')),
+      ).rejects.toThrow(QuizForbiddenError);
+
+      // Owner can delete draft version
+      versionRepo.getQuizVersionDetailById.mockResolvedValueOnce(draftVersion);
+      await versionService.deleteQuizVersion('quiz-1', 'ver-1', makeUser('owner-1'));
+      expect(versionRepo.deleteDraftQuizVersion).toHaveBeenCalledWith({
+        quizId: 'quiz-1',
+        quizVersionId: 'ver-1',
+      });
+
+      // Owner can update and delete-reindex a draft question
+      const updatedRow: QuizQuestionJoinRow = {
+        questionId: 'q-1',
+        quizVersionId: 'ver-1',
+        position: 1,
+        questionText: 'Updated prompt',
+        imageUrl: null,
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+        optionId: 'opt-1',
+        optionPosition: 1,
+        optionValue: 'Answer A',
+        optionIsCorrect: true,
+        optionCreatedAt: '2026-01-01T00:00:00Z',
+      };
+      versionRepo.getQuizVersionDetailById.mockResolvedValue(draftVersion);
+      questionRepo.getQuestionById
+        .mockResolvedValueOnce([updatedRow])
+        .mockResolvedValueOnce([updatedRow]);
+
+      const rows = await questionService.updateQuizQuestion(
+        'quiz-1',
+        'ver-1',
+        'q-1',
+        makeUser('owner-1'),
+        {
+          questionText: 'Updated prompt',
+          imageUrl: null,
+          answerOptions: [
+            { position: 1, value: 'Answer A', isCorrect: true },
+            { position: 2, value: 'Answer B', isCorrect: false },
+          ],
+        },
+      );
+      expect(questionRepo.updateQuestionWithOptions).toHaveBeenCalled();
+      expect(rows).toHaveLength(1);
+
+      await questionService.deleteQuizQuestion('quiz-1', 'ver-1', 'q-1', makeUser('owner-1'));
+      expect(questionRepo.deleteQuestionAndReindex).toHaveBeenCalledWith(
+        expect.objectContaining({ quizVersionId: 'ver-1', questionId: 'q-1' }),
+      );
     });
   });
 });

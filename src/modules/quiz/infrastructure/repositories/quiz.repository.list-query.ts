@@ -1,6 +1,6 @@
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, or, sql } from 'drizzle-orm';
 
-import { quizStats, quizTags, quizVersions } from '@/core/database/schema';
+import { quizStats, quizVersions } from '@/core/database/schema';
 
 import { QUIZ_COLUMNS } from './quiz.repository.columns';
 
@@ -65,17 +65,6 @@ export function buildQuizListQuery(
 
   if (filtersIn?.categoryId) {
     filters.push(eq(QUIZ_COLUMNS.categoryId, filtersIn.categoryId));
-  }
-
-  if (filtersIn?.tagIds && filtersIn.tagIds.length > 0) {
-    filters.push(
-      sql`exists (
-        select 1
-        from ${quizTags}
-        where ${quizTags.quizId} = ${QUIZ_COLUMNS.quizId}
-          and ${inArray(quizTags.tagId, filtersIn.tagIds)}
-      )`,
-    );
   }
 
   if (filtersIn?.creatorId) {

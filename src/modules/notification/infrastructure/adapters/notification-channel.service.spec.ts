@@ -41,7 +41,6 @@ function makePrefs(
     emailEnabled: true,
     pushEnabled: true,
     achievementEnabled: true,
-    tournamentEnabled: true,
     rankEnabled: true,
     friendEnabled: true,
     commentEnabled: true,
@@ -312,11 +311,6 @@ describe('NotificationType → category mapping', () => {
     for (const category of categories) {
       expect(typeof category).toBe('string');
     }
-  });
-
-  it('maps tournament types to the tournament category', () => {
-    expect(NOTIFICATION_TYPE_CATEGORY.tournament_invite).toBe('tournament');
-    expect(NOTIFICATION_TYPE_CATEGORY.tournament_won).toBe('tournament');
   });
 
   it('maps rank types to the rank category', () => {

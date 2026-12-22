@@ -22,11 +22,6 @@ export type SearchCategoryResult = {
   slug: string | null;
 };
 
-export type SearchTagResult = {
-  tagId: string;
-  name: string;
-};
-
 export type GlobalSearchResult = {
   query: string;
   limit: number;
@@ -36,5 +31,4 @@ export type GlobalSearchResult = {
   quizzes: SearchQuizResult[];
   comments: SearchCommentResult[];
   categories: SearchCategoryResult[];
-  tags: SearchTagResult[];
 };

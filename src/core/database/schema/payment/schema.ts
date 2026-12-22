@@ -27,7 +27,6 @@ import {
   paymentWebhookStatus,
 } from '../shared/enums';
 import { users } from '../auth/schema';
-import { coinTransactions } from '../coins/schema';
 
 // =============================================================================
 // Sequences
@@ -270,9 +269,6 @@ export const paymentRefunds = pgTable(
     status: paymentRefundStatus('status').default('requested').notNull(),
     reason: text('reason').notNull(),
     externalReference: text('external_reference'),
-    coinClawbackTxId: uuid('coin_clawback_tx_id'),
-    clawbackCoins: integer('clawback_coins').default(0).notNull(),
-    unrecoveredCoins: integer('unrecovered_coins').default(0).notNull(),
     initiatedByUserId: uuid('initiated_by_user_id').notNull(),
     completedByUserId: uuid('completed_by_user_id'),
     metadata: jsonb('metadata').default({}).notNull(),
@@ -295,9 +291,6 @@ export const paymentRefunds = pgTable(
       table.status.asc().nullsLast().op('enum_ops'),
       table.createdAt.desc().nullsLast().op('timestamptz_ops'),
     ),
-    uniqueIndex('uq_payment_refunds_coin_clawback_tx')
-      .using('btree', table.coinClawbackTxId.asc().nullsLast().op('uuid_ops'))
-      .where(sql`coin_clawback_tx_id IS NOT NULL`),
     foreignKey({
       columns: [table.orderId],
       foreignColumns: [paymentOrders.orderId],
@@ -307,11 +300,6 @@ export const paymentRefunds = pgTable(
       columns: [table.attemptId],
       foreignColumns: [paymentAttempts.attemptId],
       name: 'payment_refunds_attempt_id_fkey',
-    }).onDelete('restrict'),
-    foreignKey({
-      columns: [table.coinClawbackTxId],
-      foreignColumns: [coinTransactions.transactionId],
-      name: 'payment_refunds_coin_clawback_tx_id_fkey',
     }).onDelete('restrict'),
     foreignKey({
       columns: [table.initiatedByUserId],
@@ -324,8 +312,6 @@ export const paymentRefunds = pgTable(
       name: 'payment_refunds_completed_by_user_id_fkey',
     }).onDelete('restrict'),
     check('payment_refunds_amount_minor_positive', sql`${table.amountMinor} > 0`),
-    check('payment_refunds_clawback_coins_nonneg', sql`${table.clawbackCoins} >= 0`),
-    check('payment_refunds_unrecovered_coins_nonneg', sql`${table.unrecoveredCoins} >= 0`),
     check('payment_refunds_reason_nonblank', sql`length(btrim(${table.reason})) > 0`),
     check('payment_refunds_currency_upper', sql`${table.currency} = upper(${table.currency})`),
     check('payment_refunds_metadata_object', sql`jsonb_typeof(${table.metadata}) = 'object'::text`),

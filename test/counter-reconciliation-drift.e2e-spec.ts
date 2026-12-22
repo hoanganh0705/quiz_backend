@@ -19,10 +19,9 @@
  *   - `quiz_stats.bookmark_count`  ← `refreshBookmarkMetrics` + Fix #5 semantic
  *
  * Counters the audit classified HIGH-risk but which still need their own
- * service path (e.g. `tournament_participants.total_score`,
- * `comments.replies_count`, `users.current_streak`) are not
- * asserted here — those are governed by their own `reconcile-*.e2e-spec.ts`
- * and the audit doc.
+ * service path (e.g. `comments.replies_count`, `users.current_streak`)
+ * are not asserted here — those are governed by their own
+ * `reconcile-*.e2e-spec.ts` and the audit doc.
  */
 import 'dotenv/config';
 import { eq, sql } from 'drizzle-orm';
@@ -31,7 +30,7 @@ import { PinoLogger } from 'nestjs-pino';
 import { Pool } from 'pg';
 import type { DrizzleDB } from '@/core/database/database.module';
 import * as schema from '@/core/database/schema';
-import { quizStats } from '@/core/database/schema';
+import { quizAttempts, quizzes, quizStats, quizVersions, users } from '@/core/database/schema';
 import { QuizAnalyticsService } from '@/modules/quiz/domain/analytics/quiz-analytics.service';
 import { QuizAnalyticsRepository } from '@/modules/quiz/infrastructure/repositories/quiz-analytics.repository';
 import { PopularityService } from '@/modules/quiz/domain/analytics/popularity.service';
@@ -74,7 +73,7 @@ describe('Counter reconciliation drift canary (Fix #8 / ADR-0017)', () => {
         analyticsRepository,
         metricsRepository,
         new TrendingService(metricsRepository, createLogger(TrendingService.name)),
-        new PopularityService(metricsRepository, db, createLogger(PopularityService.name)),
+        new PopularityService(metricsRepository, analyticsRepository, createLogger(PopularityService.name)),
         createLogger(QuizAnalyticsService.name),
       );
     });
@@ -172,11 +171,13 @@ describe('Counter reconciliation drift canary (Fix #8 / ADR-0017)', () => {
             SELECT AVG(qr.rating)::text
             FROM quiz_reviews qr
             WHERE qr.quiz_id = qs.quiz_id
+              AND qr.deleted_at IS NULL
           ), '0')                                                            AS src_avg_rating,
           COALESCE((
             SELECT COUNT(*)::text
             FROM quiz_reviews qr
             WHERE qr.quiz_id = qs.quiz_id
+              AND qr.deleted_at IS NULL
           ), '0')                                                            AS src_rating_count
         FROM quiz_stats qs
       `);
@@ -311,6 +312,136 @@ describe('Counter reconciliation drift canary (Fix #8 / ADR-0017)', () => {
         // is 0 only if no bookmark exists in the DB. Validate that.
         expect(Number(row?.bookmarkCount ?? 0)).toBe(Number(src));
       }
+    });
+
+    describe('drifted & missing quiz_stats repair (merged from quiz-metrics-reconcile)', () => {
+      let seededUserIds: string[] = [];
+      let seededQuizIds: string[] = [];
+      let seededVersionIds: string[] = [];
+
+      beforeAll(async () => {
+        const stamp = `${Date.now()}-${Math.floor(Math.random() * 1_000_000)}`;
+        const createdUsers = await db
+          .insert(users)
+          .values(
+            [0, 1, 2, 3].map((sequence) => ({
+              email: `quiz-reconcile-${stamp}-${sequence}@quiz.local`,
+              username: `quiz_reconcile_${stamp.replaceAll('-', '_')}_${sequence}`,
+              passwordHash: 'not-used-by-this-test',
+              role: 'user' as const,
+              isVerified: true,
+            })),
+          )
+          .returning({ userId: users.userId });
+        seededUserIds = createdUsers.map((row) => row.userId);
+
+        const createdQuizzes = await db
+          .insert(quizzes)
+          .values(
+            [0, 1, 2].map((sequence) => ({
+              title: `Quiz reconcile ${stamp} #${sequence}`,
+              slug: `quiz-reconcile-${stamp}-${sequence}`,
+            })),
+          )
+          .returning({ quizId: quizzes.quizId });
+        seededQuizIds = createdQuizzes.map((row) => row.quizId);
+
+        const createdVersions = await db
+          .insert(quizVersions)
+          .values(
+            seededQuizIds.map((quizId, sequence) => ({
+              quizId,
+              versionNumber: sequence + 1,
+              status: 'published' as const,
+              difficulty: 'medium' as const,
+              durationMs: 60_000,
+              passingScorePercent: 50,
+              rewardXp: 10,
+            })),
+          )
+          .returning({ quizVersionId: quizVersions.quizVersionId });
+        seededVersionIds = createdVersions.map((row) => row.quizVersionId);
+
+        const completedAt = new Date().toISOString();
+        await db.insert(quizAttempts).values(
+          [
+            { quizId: seededQuizIds[0], userId: seededUserIds[0], score: '90.00', minutesAgo: 5 },
+            { quizId: seededQuizIds[0], userId: seededUserIds[1], score: '70.00', minutesAgo: 3 },
+            { quizId: seededQuizIds[0], userId: seededUserIds[2], score: '50.00', minutesAgo: 1 },
+            { quizId: seededQuizIds[2], userId: seededUserIds[3], score: null, minutesAgo: 0 },
+          ].map(({ quizId, userId, score, minutesAgo }) => ({
+            userId,
+            quizVersionId: seededVersionIds[seededQuizIds.indexOf(quizId)],
+            contextType: 'solo' as const,
+            status: score === null ? ('started' as const) : ('completed' as const),
+            scorePercent: score,
+            correctCount: score === null ? null : Math.round(parseFloat(score)),
+            startedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+            finishedAt: score === null ? null : completedAt,
+            timeTakenMs: score === null ? null : 30_000,
+            xpEarned: score === null ? 0 : 5,
+          })),
+        );
+
+        await db.insert(quizStats).values({
+          quizId: seededQuizIds[0],
+          totalAttempts: 999,
+          totalPlayers: 999,
+          avgScorePercent: '1.23',
+          lastAttemptAt: new Date(Date.now() - 365 * 24 * 60 * 60_000).toISOString(),
+        });
+      });
+
+      afterAll(async () => {
+        for (const qId of seededQuizIds) {
+          await db.delete(quizStats).where(eq(quizStats.quizId, qId));
+        }
+        for (const vId of seededVersionIds) {
+          await db.delete(quizAttempts).where(eq(quizAttempts.quizVersionId, vId));
+        }
+        for (const qId of seededQuizIds) {
+          await db.delete(quizVersions).where(eq(quizVersions.quizId, qId));
+          await db.delete(quizzes).where(eq(quizzes.quizId, qId));
+        }
+        for (const uId of seededUserIds) {
+          await db.delete(users).where(eq(users.userId, uId));
+        }
+      });
+
+      it('repairs drifted counters, creates missing quiz_stats rows, and excludes started attempts', async () => {
+        const summary = await analyticsService.reconcileAllQuizMetrics();
+        expect(summary.errorCount).toBe(0);
+
+        const [repaired] = await db
+          .select({
+            totalAttempts: quizStats.totalAttempts,
+            totalPlayers: quizStats.totalPlayers,
+            avgScorePercent: quizStats.avgScorePercent,
+          })
+          .from(quizStats)
+          .where(eq(quizStats.quizId, seededQuizIds[0]));
+        expect(Number(repaired?.totalAttempts)).toBe(3);
+        expect(Number(repaired?.totalPlayers)).toBe(3);
+        expect(Number(repaired?.avgScorePercent)).toBeCloseTo(70, 1);
+
+        // Drop row for quiz[1] to prove reconcile recreates missing rows.
+        await db.delete(quizStats).where(eq(quizStats.quizId, seededQuizIds[1]));
+        await analyticsService.reconcileAllQuizMetrics();
+
+        const [created] = await db
+          .select({ totalAttempts: quizStats.totalAttempts })
+          .from(quizStats)
+          .where(eq(quizStats.quizId, seededQuizIds[1]));
+        expect(created).toBeDefined();
+        expect(Number(created?.totalAttempts)).toBe(0);
+
+        // quiz[2] only has a 'started' attempt — must not count toward total_attempts.
+        const [startedOnly] = await db
+          .select({ totalAttempts: quizStats.totalAttempts })
+          .from(quizStats)
+          .where(eq(quizStats.quizId, seededQuizIds[2]));
+        expect(Number(startedOnly?.totalAttempts)).toBe(0);
+      });
     });
   });
 });

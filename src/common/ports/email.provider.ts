@@ -6,12 +6,16 @@ export interface PaymentReceiptEmailPayload {
   productName: string;
   amountMinor: number;
   currency: string;
-  coinsDelta: number;
   occurredAt: string;
 }
 
 export interface EmailProvider {
-  enqueueVerificationEmail(email: string, token: string, userId?: string): Promise<void>;
+  enqueueVerificationEmail(
+    email: string,
+    otp: string,
+    userId: string,
+    otpId: string,
+  ): Promise<void>;
   enqueuePasswordResetEmail(email: string, token: string, userId: string): Promise<void>;
   enqueuePaymentReceiptEmail?(
     payload: PaymentReceiptEmailPayload,

@@ -170,7 +170,7 @@ export class AdminUserService {
       .limit(1);
 
     if (!row) {
-      throw new NotFoundException(`User with ID ${userId} not found`);
+      throw new NotFoundException('User not found');
     }
 
     return mapUserRow(row);
@@ -421,7 +421,7 @@ export class AdminUserService {
 
     const user = await this.getUserById(targetUserId);
     if (user.role !== normalized) {
-      throw new NotFoundException(`User ${targetUserId} does not hold role "${normalized}"`);
+      throw new NotFoundException(`User does not hold role "${normalized}"`);
     }
 
     const nowIso = new Date().toISOString();

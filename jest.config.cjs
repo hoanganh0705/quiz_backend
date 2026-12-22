@@ -37,6 +37,9 @@ module.exports = {
       },
     ],
   },
+  transformIgnorePatterns: [
+    '/node_modules/(?!.*(@nestjs|uuid|nestjs-pino|pino|@aws-sdk|@smithy|drizzle-orm|bullmq|ioredis)/)',
+  ],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/$1',
   },

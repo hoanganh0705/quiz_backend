@@ -6,11 +6,6 @@ import { UserActivityItemDto } from '../dto/response/user-activity.dto';
 import { UserProfileBundleResponseDto } from '../dto/response/user-profile-bundle.dto';
 
 import { UserSummaryService } from './user-summary.service';
-import {
-  COIN_REPOSITORY_PORT,
-  type CoinRepositoryPort,
-} from '@/modules/coins/domain/ports/coin-repository.port';
-import { COIN_ECONOMY_LIMITS } from '@/modules/coins/coin.constants';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
 import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
@@ -23,15 +18,13 @@ import {
 export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
   private static readonly RECENT_ACTIVITY_LIMIT = 10;
   private static readonly CACHE_TTL_MS = 5 * 60_000;
-  static readonly CACHE_NAMESPACE = 'user:profile-bundle:v1';
+  static readonly CACHE_NAMESPACE = 'user:profile-bundle:v2';
   private readonly cacheName = 'user-profile-bundle';
 
   private unsubscribe: (() => void) | null = null;
 
   constructor(
     private readonly userSummaryService: UserSummaryService,
-    @Inject(COIN_REPOSITORY_PORT)
-    private readonly coinRepository: CoinRepositoryPort,
     @Inject(CACHE_PROVIDER)
     private readonly cache: CacheProvider,
     @Optional()
@@ -91,24 +84,18 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     acceptLanguage?: string,
   ): Promise<UserProfileBundleResponseDto> {
-    const todayMidnight = new Date();
-    todayMidnight.setUTCHours(0, 0, 0, 0);
-
-    const [analytics, recentActivity, wallet, earnedToday] = await Promise.all([
+    const [analytics, recentActivity] = await Promise.all([
       this.userSummaryService.getAnalytics(userId, userId),
       this.userSummaryService.getRecentActivity(
         userId,
         userId,
         UserProfileBundleService.RECENT_ACTIVITY_LIMIT,
       ),
-      this.coinRepository.getWallet(userId),
-      this.coinRepository.getDailyEarnCapSum(userId, todayMidnight),
     ]);
 
     const summary = await this.userSummaryService.getSummary(userId, userId, acceptLanguage, {
       showStatistics: true,
       preloadedAnalytics: analytics,
-      preloadedWallet: wallet,
     });
 
     const xpHistory: TimeSeriesDto = {
@@ -122,7 +109,6 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
       analytics,
       xpHistory,
       recentActivity,
-      wallet: this.toWalletDto(wallet, earnedToday),
     };
   }
 
@@ -164,7 +150,6 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
               averageScore: 0,
             },
             favoriteCategory: null,
-            favoriteTag: null,
             lastUpdated: new Date().toISOString(),
           }),
       showActivity
@@ -197,33 +182,6 @@ export class UserProfileBundleService implements OnModuleInit, OnModuleDestroy {
       analytics,
       xpHistory,
       recentActivity,
-      wallet: null,
-    };
-  }
-
-  // ─── Helpers ──────────────────────────────────────────────────────────
-
-  private toWalletDto(
-    wallet: { balance: number; createdAt: string; updatedAt: string } | null,
-    earnedToday: number = 0,
-  ) {
-    if (!wallet) {
-      return {
-        balance: 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        lastTransactionAt: null,
-        earnedToday,
-        dailyEarnCap: COIN_ECONOMY_LIMITS.DAILY_QUIZ_EARNINGS_CAP,
-      };
-    }
-    return {
-      balance: wallet.balance,
-      createdAt: wallet.createdAt,
-      updatedAt: wallet.updatedAt,
-      lastTransactionAt: wallet.updatedAt,
-      earnedToday,
-      dailyEarnCap: COIN_ECONOMY_LIMITS.DAILY_QUIZ_EARNINGS_CAP,
     };
   }
 }

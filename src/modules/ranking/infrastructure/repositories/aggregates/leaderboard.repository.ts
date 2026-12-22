@@ -49,6 +49,7 @@ export class LeaderboardRepository {
         up.display_name as "displayName",
         u.username as "username",
         up.avatar_url as "avatarUrl",
+        (u.vip_expires_at IS NOT NULL AND u.vip_expires_at > NOW()) as "isVip",
         ur.${sql.raw(xpColumn)} as xp,
         RANK() OVER (
           ORDER BY ur.${sql.raw(xpColumn)} DESC, u.created_at ASC
@@ -71,6 +72,7 @@ export class LeaderboardRepository {
       displayName: row.displayName,
       username: row.username,
       avatarUrl: row.avatarUrl,
+      isVip: Boolean(row.isVip),
       xp: Number(row.xp),
       rank: Number(row.rank),
       denseRank: Number(row.denseRank),
@@ -113,6 +115,7 @@ export class LeaderboardRepository {
         up.display_name as "displayName",
         u.username as "username",
         up.avatar_url as "avatarUrl",
+        (u.vip_expires_at IS NOT NULL AND u.vip_expires_at > NOW()) as "isVip",
         ur.${sql.raw(xpColumn)} as xp,
         u.created_at as "createdAt",
         RANK() OVER (
@@ -136,6 +139,7 @@ export class LeaderboardRepository {
       displayName: row.displayName,
       username: row.username,
       avatarUrl: row.avatarUrl,
+      isVip: Boolean(row.isVip),
       xp: row.xp,
       rank: row.rank,
       denseRank: row.denseRank,

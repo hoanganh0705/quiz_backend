@@ -63,17 +63,6 @@ export class UserPrivacySettingsDto {
   @IsOptional()
   @IsBoolean()
   showRankImprovement?: boolean;
-
-  @ApiPropertyOptional({
-    description:
-      'Show tournament participation / history / public tournament profile ' + 'to other users.',
-    type: Boolean,
-    example: true,
-    nullable: true,
-  })
-  @IsOptional()
-  @IsBoolean()
-  showTournamentActivity?: boolean;
 }
 
 /**

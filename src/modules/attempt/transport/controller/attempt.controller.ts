@@ -29,16 +29,23 @@ import { ProblemDetailDto } from '@/common/swagger/swagger-schemas';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import { AttemptApplicationService } from '../../application/attempt.application.service';
 import { AttemptPresenter } from '../presenters/attempt.presenter';
-import { StartAttemptDto, ListMyAttemptsQueryDto, SubmitAnswerDto } from '../../dto/request';
 import {
-  AttemptResponseDto,
-  AttemptSummaryResponseDto,
-  SubmitAnswerResponseDto,
+  CheckMissedQuestionDto,
+  ListMyAttemptsQueryDto,
+  StartAttemptDto,
+  SubmitAnswerDto,
+} from '../../dto/request';
+import {
   AbandonAttemptResponseDto,
-  CompleteAttemptResponseDto,
-  WithdrawAnswerResponseDto,
   AttemptAnswersResponseDto,
+  AttemptResponseDto,
   AttemptReviewResponseDto,
+  AttemptSummaryResponseDto,
+  CheckMissedQuestionResponseDto,
+  CompleteAttemptResponseDto,
+  PracticeMissedQuestionsResponseDto,
+  SubmitAnswerResponseDto,
+  WithdrawAnswerResponseDto,
 } from '../../dto/response';
 import { ATTEMPT_THROTTLE } from './throttle.constants';
 import {
@@ -390,7 +397,7 @@ export class AttemptController {
   @ApiOperation({
     summary: 'List my attempts',
     description:
-      'Returns a cursor-paginated list of attempts for the authenticated user. Supports filtering by status, quiz, category, tag, and date range.',
+      'Returns a cursor-paginated list of attempts for the authenticated user. Supports filtering by status, quiz, category, and date range.',
   })
   @ApiOkResourceList(AttemptSummaryResponseDto, 'cursor', { description: 'Attempts returned' })
   @ApiBadRequestResponse({
@@ -409,7 +416,6 @@ export class AttemptController {
       status: query.status,
       quizId: query.quizId,
       categoryId: query.categoryId,
-      tagId: query.tagId,
       fromDate: query.fromDate,
       toDate: query.toDate,
       sortBy: query.sortBy,
@@ -507,5 +513,88 @@ export class AttemptController {
   ) {
     const result = await this.attemptApplicationService.getAttemptReview(attemptId, user);
     return this.presenter.getAttemptReview(result);
+  }
+
+  @Get('attempts/:attemptId/missed-questions')
+  @ApiAuth()
+  @ApiOperation({
+    summary: 'Get missed questions for VIP practice drill',
+    description:
+      'Returns the questions answered incorrectly or skipped in a completed attempt so VIP users can run a focused, zero-XP mastery drill without affecting leaderboards or streaks.',
+    operationId: 'getPracticeMissedQuestions',
+  })
+  @ApiParam({
+    name: 'attemptId',
+    description: 'Completed attempt identifier',
+    format: 'uuid',
+    example: '550e8400-e29b-71d4-a716-446655440099',
+  })
+  @ApiOkResource(PracticeMissedQuestionsResponseDto, {
+    description: 'Missed questions returned for practice',
+  })
+  @ApiForbiddenResponse({
+    description: 'VIP pass required or caller does not own this attempt',
+    type: ProblemDetailDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Quiz attempt not found',
+    type: ProblemDetailDto,
+  })
+  @ApiUnprocessableEntityResponse({
+    description: 'Practice drill is only available for completed attempts',
+    type: ProblemDetailDto,
+  })
+  async getMissedQuestions(
+    @Param('attemptId', new ParseUUIDPipe({ version: '7' })) attemptId: string,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const result = await this.attemptApplicationService.getMissedQuestionsForPractice(
+      attemptId,
+      user,
+    );
+    return this.presenter.getMissedQuestions(result);
+  }
+
+  @Post('attempts/:attemptId/missed-questions/check')
+  @HttpCode(HttpStatus.OK)
+  @ApiAuth()
+  @ApiOperation({
+    summary: 'Check an answer in VIP Practice Missed Questions drill',
+    description:
+      'Evaluates a single practice answer against authoritative option correctness and returns explanations. Awards zero XP and leaves attempt history, rankings, and streaks unchanged.',
+    operationId: 'checkPracticeMissedQuestion',
+  })
+  @ApiParam({
+    name: 'attemptId',
+    description: 'Completed attempt identifier',
+    format: 'uuid',
+    example: '550e8400-e29b-71d4-a716-446655440099',
+  })
+  @ApiOkResource(CheckMissedQuestionResponseDto, {
+    description: 'Practice answer evaluated with explanations',
+  })
+  @ApiBadRequestResponse({
+    description: 'Question or option does not belong to this missed-questions drill',
+    type: ProblemDetailDto,
+  })
+  @ApiForbiddenResponse({
+    description: 'VIP pass required or caller does not own this attempt',
+    type: ProblemDetailDto,
+  })
+  @ApiNotFoundResponse({
+    description: 'Quiz attempt not found',
+    type: ProblemDetailDto,
+  })
+  async checkMissedQuestion(
+    @Param('attemptId', new ParseUUIDPipe({ version: '7' })) attemptId: string,
+    @Body() dto: CheckMissedQuestionDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const result = await this.attemptApplicationService.checkMissedQuestionAnswer(
+      attemptId,
+      dto,
+      user,
+    );
+    return this.presenter.checkMissedQuestion(result);
   }
 }

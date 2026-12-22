@@ -5,7 +5,6 @@ import type {
   PopularQuiz,
   CategoryAnalytics,
   CreatorAnalytics,
-  TagAnalytics,
   QuizStatsRow,
 } from '../types';
 
@@ -51,8 +50,6 @@ export interface QuizAnalyticsRepositoryPort {
   getCategoryAnalytics(categoryId: string): Promise<CategoryAnalytics | null>;
 
   getCreatorAnalytics(userId: string): Promise<CreatorAnalytics>;
-
-  getTagAnalytics(tagId: string): Promise<TagAnalytics | null>;
 
   getRecentAttemptsByQuiz(quizId: string, hours: number): Promise<number>;
 

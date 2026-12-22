@@ -32,7 +32,7 @@ interface DeadLetterEnvelope {
 /**
  * Periodic drain of every retry-queue dead-letter list.
  *
- * For each registered tier (`attempt`, `coin`, `comment`, ...)
+ * For each registered tier (`attempt`, `comment`, ...)
  * the cron tick:
  *
  *   1. Acquires the scheduler lock so a second replica does not
@@ -76,10 +76,6 @@ export class RetryQueueDrainScheduler {
       {
         tier: 'attempt',
         deadLetterKey: readKey('RETRY_QUEUE_DLQ_ATTEMPT_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt),
-      },
-      {
-        tier: 'coin',
-        deadLetterKey: readKey('RETRY_QUEUE_DLQ_COIN_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin),
       },
       {
         tier: 'comment',

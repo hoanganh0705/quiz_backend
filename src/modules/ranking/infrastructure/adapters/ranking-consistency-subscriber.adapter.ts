@@ -2,17 +2,21 @@
  * Ranking Consistency Check Subscriber
  *
  * Subscribes to internal ranking domain events and handles consistency check results.
- * Logs at appropriate severity levels and emits internal alerts for high-severity issues.
+ * Logs at appropriate severity levels and records high-severity consistency alerts
+ * into the platform audit log for admin visibility.
  */
 
-import { Inject, Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
+
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
-import {
-  RANKING_DOMAIN_EVENT_BUS,
-  type RankingDomainEventBusPort,
-} from '../../domain/ports/ranking-event-bus.port';
-import type { ConsistencyCheckEvent } from '../../domain/events/ranking-domain.events';
+
+import { AuditLogService } from '@/common/audit/audit-log.service';
 import { getCorrelationId } from '@/common/interceptors/correlation-id';
+
+import { RANKING_DOMAIN_EVENT_BUS } from '../../domain/ports/ranking-event-bus.port';
+
+import type { ConsistencyCheckEvent } from '../../domain/events/ranking-domain.events';
+import type { RankingDomainEventBusPort } from '../../domain/ports/ranking-event-bus.port';
 
 interface ConsistencyAlertEvent {
   readonly eventType: 'consistency.alert';
@@ -32,6 +36,8 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
     private readonly eventBus: RankingDomainEventBusPort,
     @InjectPinoLogger(RankingConsistencySubscriber.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly auditLog?: AuditLogService,
   ) {}
 
   onModuleInit(): void {
@@ -45,7 +51,7 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
   private startListening(): void {
     this.unsubscribe = this.eventBus.subscribe((event) => {
       if (event.eventType === 'consistency.check') {
-        this.handleConsistencyCheck(event);
+        void this.handleConsistencyCheck(event);
       }
     });
 
@@ -54,7 +60,7 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
     });
   }
 
-  private handleConsistencyCheck(event: ConsistencyCheckEvent): void {
+  private async handleConsistencyCheck(event: ConsistencyCheckEvent): Promise<void> {
     if (event.issuesFound === 0) {
       this.logger.debug({
         event: 'consistency_check_passed',
@@ -76,7 +82,6 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
       return;
     }
 
-    // Multiple issues: treat as high severity (XP mismatches or rank gaps)
     this.logger.error({
       event: 'consistency_check_xp_mismatch',
       issueCount: event.issuesFound,
@@ -85,7 +90,7 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
       correlationId,
     });
 
-    this.emitAlert({
+    await this.emitAlert({
       eventType: 'consistency.alert',
       issueCount: event.issuesFound,
       issueType: 'xp_mismatch',
@@ -95,13 +100,35 @@ export class RankingConsistencySubscriber implements OnModuleInit, OnModuleDestr
     });
   }
 
-  private emitAlert(alert: ConsistencyAlertEvent): void {
-    // This fires an internal event that can be consumed by an external alerting
-    // subscriber or webhook handler in a production system.
-    // For now it logs at error so it appears in structured log aggregation.
+  private async emitAlert(alert: ConsistencyAlertEvent): Promise<void> {
     this.logger.error({
       event: 'consistency_alert_emitted',
       ...alert,
     });
+
+    if (!this.auditLog) {
+      return;
+    }
+
+    try {
+      await this.auditLog.record({
+        eventType: 'ranking.consistency.alert',
+        domain: 'ranking',
+        action: 'consistency_alert_emitted',
+        actorId: 'system',
+        metadata: {
+          issueCount: alert.issueCount,
+          issueType: alert.issueType,
+          severity: alert.severity,
+          correlationId: alert.correlationId ?? null,
+          occurredAt: alert.timestamp.toISOString(),
+        },
+      });
+    } catch (error) {
+      this.logger.error({
+        event: 'consistency_alert_audit_persist_failed',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }

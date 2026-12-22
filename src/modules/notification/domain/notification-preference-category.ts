@@ -2,7 +2,7 @@ import type { NotificationType, NotificationChannel } from './types/notification
 import type { NotificationPreferencesRow } from './types/notification.types';
 
 export type NotificationPreferenceCategory =
-  'achievement' | 'tournament' | 'rank' | 'friend' | 'comment' | 'summary' | 'security' | 'system';
+  'achievement' | 'rank' | 'friend' | 'comment' | 'summary' | 'security' | 'system';
 
 export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationPreferenceCategory> =
   {
@@ -16,12 +16,6 @@ export const NOTIFICATION_TYPE_CATEGORY: Record<NotificationType, NotificationPr
     rank_improved: 'rank',
     rank_milestone: 'rank',
     period_winner: 'rank',
-    tournament_invite: 'tournament',
-    tournament_starting: 'tournament',
-    tournament_started: 'tournament',
-    tournament_completed: 'tournament',
-    tournament_won: 'tournament',
-    tournament_reminder: 'tournament',
     friend_request: 'friend',
     friend_accepted: 'friend',
     followed: 'friend',

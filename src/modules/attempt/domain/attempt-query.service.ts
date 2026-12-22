@@ -82,7 +82,6 @@ export class AttemptQueryService {
       status?: 'started' | 'completed' | 'abandoned';
       quizId?: string;
       categoryId?: string;
-      tagId?: string;
       fromDate?: string;
       toDate?: string;
       sortBy: AttemptListSortField;
@@ -95,7 +94,6 @@ export class AttemptQueryService {
       status: params.status,
       quizId: params.quizId,
       categoryId: params.categoryId,
-      tagId: params.tagId,
       fromDate: params.fromDate,
       toDate: params.toDate,
       sortBy: params.sortBy,
@@ -169,13 +167,17 @@ export class AttemptQueryService {
     return { attempt, answers, questionRows };
   }
 
+  async hasAttemptsBefore(userId: string, beforeIso: string): Promise<boolean> {
+    return this.attemptRepository.hasAttemptsBefore(userId, beforeIso);
+  }
+
   /**
    * Returns aggregated attempt statistics for the given user.
    *
    * No ownership guard needed — callers always pass `user.sub` (their own ID).
    * Delegates entirely to the repository aggregation query; no business logic here.
    */
-  async getUserAttemptStats(userId: string) {
-    return this.attemptRepository.getUserAttemptStats(userId);
+  async getUserAttemptStats(userId: string, options?: { readonly fromDate?: string }) {
+    return this.attemptRepository.getUserAttemptStats(userId, options);
   }
 }

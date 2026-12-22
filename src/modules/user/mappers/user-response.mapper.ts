@@ -5,12 +5,14 @@ import type { UserLookupRow, UserMeRow } from '../domain/ports/user-repository.p
 import type { UserLookupResponseDto } from '../dto/response/user-lookup.dto';
 import type { UserMeResponseDto } from '../dto/response/user-me.dto';
 import { isObjectRecord } from '@/common/utils/object.util';
+import { isVipActiveAt } from '@/modules/vip/vip.constants';
 
 @Injectable()
 export class UserResponseMapper {
   constructor(@Inject(STORAGE_PORT) private readonly storage: StoragePort) {}
 
   toUserMeResponse(row: UserMeRow): UserMeResponseDto {
+    const isVip = isVipActiveAt(row.vipExpiresAt);
     return {
       userId: row.userId,
       username: row.username,
@@ -21,6 +23,8 @@ export class UserResponseMapper {
       xpTotal: row.xpTotal,
       currentStreak: row.currentStreak,
       longestStreak: row.longestStreak,
+      isVip,
+      vipExpiresAt: isVip ? (row.vipExpiresAt ?? null) : null,
       settings: isObjectRecord(row.settings) ? row.settings : {},
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,

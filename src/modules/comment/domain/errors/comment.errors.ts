@@ -4,7 +4,7 @@ import { BaseDomainException } from '@/common/errors/base-domain.exception';
  * Comment-module namespace marker for comment-domain exceptions.
  *
  * Mirrors the pattern used in every other module (auth, quiz, attempt,
- * user, category, tag, tournament, review, bookmark, instance, social,
+ * user, category, review, bookmark, instance, social,
  * achievement, ranking, notification): a domain-side marker class with
  * no `code`, so the global filter dispatches on each concrete class's
  * own `code` field instead.

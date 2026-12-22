@@ -241,6 +241,7 @@ export class LeaderboardService {
         userId: entry.userId,
         displayName: entry.displayName || entry.username,
         avatarUrl: entry.avatarUrl,
+        isVip: Boolean(entry.isVip),
         xp: entry.xp,
         isTied,
         isCurrentUser: currentUserId === entry.userId,

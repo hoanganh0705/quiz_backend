@@ -14,11 +14,34 @@ export const NOTIFICATION_CHANNEL_SERVICE_INSTANCE = Symbol(
 
 export const SOCIAL_NOTIFICATION_PORT = Symbol('SOCIAL_NOTIFICATION_PORT');
 export const ACHIEVEMENT_NOTIFICATION_PORT = Symbol('ACHIEVEMENT_NOTIFICATION_PORT');
-export const TOURNAMENT_NOTIFICATION_PORT = Symbol('TOURNAMENT_NOTIFICATION_PORT');
 export const INSTANCE_NOTIFICATION_PORT = Symbol('INSTANCE_NOTIFICATION_PORT');
 export const RANK_NOTIFICATION_PORT = Symbol('RANK_NOTIFICATION_PORT');
 
 export const AUTH_SECURITY_NOTIFICATION_PORT = Symbol('AUTH_SECURITY_NOTIFICATION_PORT');
+export const PUSH_DELIVERY_PORT = Symbol('PUSH_DELIVERY_PORT');
+export const EMAIL_NOTIFICATION_DELIVERY_PORT = Symbol('EMAIL_NOTIFICATION_DELIVERY_PORT');
+
+export interface PushDeliveryPort {
+  send(params: {
+    notificationId: string;
+    userId: string;
+    title: string;
+    body: string;
+    pushToken: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void>;
+}
+
+export interface EmailNotificationDeliveryPort {
+  send(params: {
+    notificationId: string;
+    userId: string;
+    recipientEmail: string;
+    title: string;
+    body: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<void>;
+}
 
 export interface AuthSecurityNotificationPort {
   notifyPasswordChanged(params: { userId: string; ipAddress?: string | null }): Promise<void>;
@@ -108,7 +131,6 @@ export type NotificationChannelServicePort = NotificationSenderPort;
 
 export type { SocialNotificationPort } from '../services/social-notification.service';
 export type { AchievementNotificationPort } from '../services/achievement-notification.service';
-export type { TournamentNotificationPort } from '../services/tournament-notification.service';
 export type { InstanceNotificationPort } from '../services/instance-notification.service';
 export type { RankNotificationPort } from '../services/rank-notification.service';
 

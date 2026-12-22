@@ -1,51 +1,48 @@
 import { renderBaseEmailLayout } from './base-layout.template';
-import { escapeHtml, escapeHtmlAttr, formatTtlDescription } from './escape';
+import { escapeHtml, formatTtlDescription } from './escape';
 
 export interface VerificationEmailTemplateInput {
   readonly fromName: string;
-  readonly verificationUrl: string;
+  readonly otp: string;
   readonly ttlSeconds: number;
 }
 
 export const renderVerificationEmail = ({
   fromName,
-  verificationUrl,
+  otp,
   ttlSeconds,
 }: VerificationEmailTemplateInput): { readonly subject: string; readonly html: string } => {
-  const safeUrl = escapeHtmlAttr(verificationUrl);
+  const safeOtp = escapeHtml(otp);
   const ttlDescription = formatTtlDescription(ttlSeconds);
 
   const contentHtml = `                <p style="margin:0 0 8px 0;font-size:24px;font-weight:700;color:#1a1a2e;line-height:1.3;">
-                  Verify your email address
+                  Your verification code
                 </p>
-                <p style="margin:0 0 28px 0;font-size:15px;color:#6b7280;line-height:1.6;">
-                  Thanks for signing up! Click the button below to confirm your email address and activate your account.
-                  This link expires in <strong>${escapeHtml(ttlDescription)}</strong>.
+                <p style="margin:0 0 24px 0;font-size:15px;color:#6b7280;line-height:1.6;">
+                  Thanks for signing up! Enter the 6-digit verification code below to confirm your email address and activate your account.
+                  This code expires in <strong>${escapeHtml(ttlDescription)}</strong>.
                 </p>
                 <table width="100%" cellpadding="0" cellspacing="0">
                   <tr>
-                    <td align="center" style="padding-bottom:28px;">
-                      <a href="${safeUrl}"
-                         style="display:inline-block;background-color:#4f46e5;color:#ffffff;font-size:15px;font-weight:600;
-                                text-decoration:none;border-radius:8px;padding:14px 36px;letter-spacing:0.2px;">
-                        Verify Email Address
-                      </a>
+                    <td align="center" style="padding:20px 16px 28px 16px;">
+                      <div style="display:inline-block;background-color:#f3f4f6;border:1px solid #e5e7eb;border-radius:12px;
+                                  padding:18px 36px;font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;
+                                  font-size:34px;font-weight:700;letter-spacing:10px;color:#1a1a2e;">
+                        ${safeOtp}
+                      </div>
                     </td>
                   </tr>
                 </table>
-                <p style="margin:0 0 6px 0;font-size:13px;color:#9ca3af;line-height:1.5;">
-                  Button not working? Copy and paste this link into your browser:
-                </p>
-                <p style="margin:0 0 28px 0;word-break:break-all;">
-                  <a href="${safeUrl}" style="font-size:13px;color:#4f46e5;text-decoration:underline;">${safeUrl}</a>
+                <p style="margin:0 0 24px 0;font-size:13px;color:#6b7280;line-height:1.6;">
+                  If you request a new code, any previous verification code will immediately become invalid.
                 </p>
                 <hr style="border:none;border-top:1px solid #e5e7eb;margin:0 0 24px 0;" />
                 <p style="margin:0;font-size:13px;color:#9ca3af;line-height:1.6;">
-                  If you didn't create an account, you can safely ignore this email — no action is needed.
+                  If you didn't create an account, you can safely ignore this email — never share this code with anyone.
                 </p>`;
 
   return {
-    subject: 'Verify your email',
+    subject: 'Your verification code',
     html: renderBaseEmailLayout({
       title: 'Verify Your Email',
       fromName,

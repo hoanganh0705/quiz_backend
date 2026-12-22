@@ -16,12 +16,6 @@ export class UserAnalyticsResponseMapper {
             name: analytics.favoriteCategory.name,
           }
         : null,
-      favoriteTag: analytics.favoriteTag
-        ? {
-            tagId: analytics.favoriteTag.tagId,
-            name: analytics.favoriteTag.name,
-          }
-        : null,
       lastUpdated: analytics.lastUpdated,
     };
   }

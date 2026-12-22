@@ -1,9 +1,5 @@
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMaxSize,
-  ArrayMinSize,
-  ArrayUnique,
-  IsArray,
   IsBoolean,
   IsIn,
   IsInt,
@@ -116,30 +112,6 @@ export class ListQuizzesQueryDto {
   @IsOptional()
   @IsUUID('7')
   categoryId?: string;
-
-  @ApiPropertyOptional({
-    description:
-      'Filter by one or more tag UUIDs (OR semantics — quiz matches if it has at least one of the given tags). Must be valid UUID v4 values.',
-    type: String,
-    isArray: true,
-    format: 'uuid',
-    maxItems: 50,
-    example: ['770e8400-e29b-71d4-a716-446655440000', '880e8400-e29b-71d4-a716-446655440001'],
-    nullable: true,
-  })
-  @IsOptional()
-  @Transform(({ value }: { value: unknown }) => {
-    if (value === undefined || value === null) return value;
-    if (Array.isArray(value)) return value as string[];
-    if (typeof value === 'string') return [value];
-    return value;
-  })
-  @IsArray()
-  @ArrayMaxSize(50)
-  @ArrayMinSize(1)
-  @ArrayUnique()
-  @IsUUID('7', { each: true })
-  tagIds?: string[];
 
   @ApiPropertyOptional({
     description: 'Filter by creator/owner UUID',

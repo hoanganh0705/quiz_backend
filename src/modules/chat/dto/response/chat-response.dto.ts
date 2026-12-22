@@ -54,6 +54,17 @@ export class ConversationSummaryDto {
   updatedAt!: string;
 }
 
+export class DirectMessageReactionDto {
+  @ApiProperty({ example: '❤️' })
+  emoji!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  userId!: string;
+
+  @ApiProperty()
+  createdAt!: string;
+}
+
 export class DirectMessageDto {
   @ApiProperty({ format: 'uuid' })
   messageId!: string;
@@ -75,6 +86,9 @@ export class DirectMessageDto {
 
   @ApiProperty()
   createdAt!: string;
+
+  @ApiPropertyOptional({ type: [DirectMessageReactionDto] })
+  reactions?: DirectMessageReactionDto[];
 }
 
 export class MarkReadResponseDto {
@@ -94,6 +108,17 @@ export class DeleteMessageResponseDto {
 
   @ApiProperty()
   deletedAt!: string;
+}
+
+export class ToggleReactionResponseDto {
+  @ApiProperty({ format: 'uuid' })
+  conversationId!: string;
+
+  @ApiProperty({ format: 'uuid' })
+  messageId!: string;
+
+  @ApiProperty({ type: [DirectMessageReactionDto] })
+  reactions!: DirectMessageReactionDto[];
 }
 
 export class ChatUnreadCountDto {

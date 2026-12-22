@@ -30,7 +30,7 @@ export const deadLetterEvents = pgTable(
       .default(sql`uuidv7()`)
       .primaryKey()
       .notNull(),
-    /** Logical retry-queue tier (`attempt`, `coin`, `comment`, ...). */
+    /** Logical retry-queue tier (`attempt`, `comment`, ...). */
     tier: text('tier').notNull(),
     /** Stable identifier of the originating queue so ops can correlate to the Redis key. */
     sourceQueue: text('source_queue').notNull(),

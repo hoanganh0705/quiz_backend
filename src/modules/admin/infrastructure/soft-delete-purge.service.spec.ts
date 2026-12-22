@@ -127,7 +127,7 @@ describe('SoftDeletePurgeService', () => {
   }
 
   describe('table purging', () => {
-    it('purges all 11 configured purgeable tables in FK-safe order', async () => {
+    it('purges all 8 configured purgeable tables in FK-safe order', async () => {
       fakeDb.executeResponses.set('quizzes', [{ id: 'q-1' }]);
       fakeDb.executeResponses.set('quiz_reviews', [{ id: 'r-1' }, { id: 'r-2' }]);
       fakeDb.executeResponses.set('comments', [{ id: 'c-1' }, { id: 'c-2' }, { id: 'c-3' }]);
@@ -137,21 +137,14 @@ describe('SoftDeletePurgeService', () => {
         { id: 'n-3' },
         { id: 'n-4' },
       ]);
-      fakeDb.executeResponses.set('tournaments', [
-        { id: 't-1' },
-        { id: 't-2' },
-        { id: 't-3' },
-        { id: 't-4' },
-        { id: 't-5' },
-      ]);
       fakeDb.throwOnTables = new Set();
 
       const start = Date.now();
       const results = await newService().purgeOnce();
       const elapsed = Date.now() - start;
 
-      expect(results).toHaveLength(11);
-      expect(results.reduce((acc, r) => acc + r.deleted, 0)).toBe(15);
+      expect(results).toHaveLength(8);
+      expect(results.reduce((acc, r) => acc + r.deleted, 0)).toBe(10);
       expect(elapsed).toBeLessThan(500);
     });
   });
@@ -172,7 +165,6 @@ describe('SoftDeletePurgeService', () => {
         fakeDb.executeResponses.set('quiz_reviews', []);
         fakeDb.executeResponses.set('comments', []);
         fakeDb.executeResponses.set('notifications', []);
-        fakeDb.executeResponses.set('tournaments', []);
 
         await newService().purgeOnce();
         const started = logger.info.mock.calls.find(
@@ -189,7 +181,6 @@ describe('SoftDeletePurgeService', () => {
       fakeDb.executeResponses.set('quiz_reviews', []);
       fakeDb.executeResponses.set('comments', []);
       fakeDb.executeResponses.set('notifications', []);
-      fakeDb.executeResponses.set('tournaments', []);
       fakeDb.throwOnTables = new Set(['comments']);
       const service = newService();
       const results: PurgeResult[] = await service.purgeOnce();
@@ -212,7 +203,6 @@ describe('SoftDeletePurgeService', () => {
       ]);
       fakeDb.executeResponses.set('comments', [{ id: 'c-1' }]);
       fakeDb.executeResponses.set('notifications', []);
-      fakeDb.executeResponses.set('tournaments', []);
       const results = await newService().purgeOnce();
       const total = results.reduce((acc, r) => acc + r.deleted, 0);
       expect(total).toBe(9);
@@ -225,11 +215,10 @@ describe('SoftDeletePurgeService', () => {
       fakeDb.executeResponses.set('quiz_reviews', [{ id: 'r-1' }]);
       fakeDb.executeResponses.set('comments', [{ id: 'c-1' }]);
       fakeDb.executeResponses.set('notifications', [{ id: 'n-1' }]);
-      fakeDb.executeResponses.set('tournaments', [{ id: 't-1' }]);
       await newService().purgeOnce();
-      expect(fakeDb.executeCallCount).toBe(11);
+      expect(fakeDb.executeCallCount).toBe(8);
       const deleteCalls = fakeDb.calls.filter((c) => c.sql.startsWith('DELETE FROM '));
-      expect(deleteCalls.length).toBe(5);
+      expect(deleteCalls.length).toBe(4);
     });
   });
 
@@ -239,7 +228,6 @@ describe('SoftDeletePurgeService', () => {
       fakeDb.executeResponses.set('quiz_reviews', [{ id: 'r-1' }]);
       fakeDb.executeResponses.set('comments', [{ id: 'c-1' }]);
       fakeDb.executeResponses.set('notifications', [{ id: 'n-1' }]);
-      fakeDb.executeResponses.set('tournaments', [{ id: 't-1' }]);
 
       const cache = makeCache({ acquired: true });
       const service = new SoftDeletePurgeService(
@@ -251,7 +239,7 @@ describe('SoftDeletePurgeService', () => {
       );
       await service.nightlyPurge();
       const deleteCalls = fakeDb.calls.filter((c) => c.sql.startsWith('DELETE FROM '));
-      expect(deleteCalls.length).toBe(5);
+      expect(deleteCalls.length).toBe(4);
     });
 
     it('skips the cron path when another replica holds the lock', async () => {
@@ -259,7 +247,6 @@ describe('SoftDeletePurgeService', () => {
       fakeDb.executeResponses.set('quiz_reviews', []);
       fakeDb.executeResponses.set('comments', []);
       fakeDb.executeResponses.set('notifications', []);
-      fakeDb.executeResponses.set('tournaments', []);
 
       const cache = makeCache({ acquired: false });
       const service = new SoftDeletePurgeService(
@@ -275,13 +262,13 @@ describe('SoftDeletePurgeService', () => {
   });
 
   describe('SOFT_DELETE_PURGE_POLICY completeness', () => {
-    it('classifies all 13 soft-deletable tables with no overlap', () => {
+    it('classifies all 10 soft-deletable tables with no overlap', () => {
       const purgeable = new Set<string>(SOFT_DELETE_PURGE_POLICY.purgeable);
       const retained = new Set<string>(Object.keys(SOFT_DELETE_PURGE_POLICY.retained));
       for (const table of purgeable) {
         expect(retained.has(table)).toBe(false);
       }
-      expect(purgeable.size).toBe(11);
+      expect(purgeable.size).toBe(8);
       expect(retained.size).toBe(2);
       expect(retained.has('users')).toBe(true);
       expect(retained.has('direct_messages')).toBe(true);

@@ -1,9 +1,9 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
-import { and, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { gte, isNotNull, isNull, sql } from 'drizzle-orm';
 
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import { authAuditLogs, quizAttempts, quizzes, tournaments, users } from '@/core/database/schema';
+import { authAuditLogs, quizAttempts, quizzes, users } from '@/core/database/schema';
 
 import { stampedeProtectedGetOrSet } from '@/common/cache/stampede-cache.util';
 import { CACHE_PROVIDER } from '@/common/ports/cache.provider';
@@ -43,7 +43,7 @@ export class AdminDashboardService {
     const sevenDaysAgoIso = new Date(now.getTime() - SEVEN_DAYS_MS).toISOString();
     const oneDayAgoIso = new Date(now.getTime() - TWENTY_FOUR_HOURS_MS).toISOString();
 
-    const [userRows, quizRows, attemptRows, tournamentRows, auditRows] = await Promise.all([
+    const [userRows, quizRows, attemptRows, auditRows] = await Promise.all([
       this.db
         .select({
           totalUsers: sql<number>`count(*)::int`,
@@ -67,17 +67,6 @@ export class AdminDashboardService {
         .from(quizAttempts),
       this.db
         .select({
-          openTournaments: sql<number>`count(*)::int`,
-        })
-        .from(tournaments)
-        .where(
-          and(
-            isNull(tournaments.deletedAt),
-            inArray(tournaments.status, ['registration', 'ongoing']),
-          ),
-        ),
-      this.db
-        .select({
           auditEventsLast24Hours: sql<number>`count(*)::int`,
         })
         .from(authAuditLogs)
@@ -87,7 +76,6 @@ export class AdminDashboardService {
     const u = userRows[0];
     const q = quizRows[0];
     const a = attemptRows[0];
-    const t = tournamentRows[0];
     const l = auditRows[0];
 
     return {
@@ -98,7 +86,6 @@ export class AdminDashboardService {
       totalAttempts: Number(a?.totalAttempts ?? 0),
       completedAttempts: Number(a?.completedAttempts ?? 0),
       averageScore: Number(a?.averageScore ?? 0),
-      openTournaments: Number(t?.openTournaments ?? 0),
       auditEventsLast24Hours: Number(l?.auditEventsLast24Hours ?? 0),
       generatedAt: now.toISOString(),
     };

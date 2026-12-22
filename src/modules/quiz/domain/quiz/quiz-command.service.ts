@@ -10,7 +10,6 @@ import { normalizeNullableText } from '@/common/utils/text.util';
 
 import { QuizNotFoundError } from '../errors';
 import { QuizCreatedEvent, QuizDeletedEvent, QuizUpdatedEvent } from '../events/quiz-domain.events';
-import { normalizeLinkIds } from '../links/quiz-link-ids';
 import { QuizPolicy } from '../policies/quiz.policy';
 import { QUIZ_DOMAIN_EVENT_BUS } from '../ports/quiz-domain-event-bus.port';
 import { QUIZ_REPOSITORY_PORT } from '../ports/quiz-repository.port';
@@ -22,7 +21,6 @@ import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type { QuizDomainEventBusPort } from '../ports/quiz-domain-event-bus.port';
 import type {
   QuizRepositoryPort,
-  QuizTagRow,
   QuizWithPublishedVersionRow,
 } from '../ports/quiz-repository.port';
 import type { CreateQuizCommand, UpdateQuizCommand } from '../types';
@@ -48,10 +46,7 @@ export class QuizCommandService {
     @InjectPinoLogger(QuizCommandService.name) private readonly logger: PinoLogger,
   ) {}
 
-  private async refetchQuiz(quizId: string): Promise<{
-    row: QuizWithPublishedVersionRow;
-    tags: QuizTagRow[];
-  }> {
+  private async refetchQuiz(quizId: string): Promise<QuizWithPublishedVersionRow> {
     const row = await this.quizRepository.getQuizWithPublishedVersionById(quizId, {
       usePrimary: true,
       includeHidden: true,
@@ -59,14 +54,13 @@ export class QuizCommandService {
     if (!row) {
       throw new QuizNotFoundError();
     }
-    const tags = await this.quizRepository.getTagsForQuiz(quizId, { usePrimary: true });
-    return { row, tags };
+    return row;
   }
 
   async createQuiz(
     user: JwtPayload,
     command: CreateQuizCommand,
-  ): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] }> {
+  ): Promise<QuizWithPublishedVersionRow> {
     QuizPolicy.assertCanCreate(user);
 
     const title = command.title.trim();
@@ -77,10 +71,9 @@ export class QuizCommandService {
     const imageUrl = normalizeNullableText(command.imageUrl) ?? null;
     const imagePublicId = normalizeNullableText(command.imagePublicId) ?? null;
     const categoryId = command.categoryId ?? null;
-    const tagIds = normalizeLinkIds(command.tagIds);
     const nowIso = new Date().toISOString();
 
-    const { row, tags } = await this.quizRepository.createQuizWithInitialVersion({
+    const row = await this.quizRepository.createQuizWithInitialVersion({
       creatorId: command.creatorId,
       title,
       slug: normalizedSlug,
@@ -92,7 +85,6 @@ export class QuizCommandService {
       isHidden: command.isHidden,
       initialVersion: command.initialVersion,
       categoryId,
-      tagIds,
       nowIso,
     });
 
@@ -102,14 +94,14 @@ export class QuizCommandService {
 
     this.eventBus.emitQuizCreated(new QuizCreatedEvent(quizId, user.sub, normalizedSlug, nowIso));
 
-    return { row, tags };
+    return row;
   }
 
   async updateQuiz(
     quizId: string,
     user: JwtPayload,
     command: UpdateQuizCommand,
-  ): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] }> {
+  ): Promise<QuizWithPublishedVersionRow> {
     const quiz = await this.quizQueryService.getActiveQuizRecordById(quizId);
     QuizPolicy.assertCanEdit(quiz.creatorId, user);
 
@@ -157,12 +149,10 @@ export class QuizCommandService {
     }
 
     const hasCategoryId = hasOwn(command, 'categoryId');
-    const hasTagIds = hasOwn(command, 'tagIds');
 
     const categoryId = hasCategoryId ? (command.categoryId ?? null) : undefined;
-    const tagIds = hasTagIds ? normalizeLinkIds(command.tagIds ?? undefined) : null;
 
-    if (Object.keys(patch).length === 0 && !hasCategoryId && !hasTagIds) {
+    if (Object.keys(patch).length === 0 && !hasCategoryId) {
       return this.refetchQuiz(quizId);
     }
 
@@ -172,7 +162,6 @@ export class QuizCommandService {
       quizId,
       patch,
       categoryId,
-      tagIds,
       nowIso,
     });
 
@@ -191,7 +180,7 @@ export class QuizCommandService {
     quizIdOrSlug: string,
     command: UpdateQuizCommand,
     actor?: JwtPayload,
-  ): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] }> {
+  ): Promise<QuizWithPublishedVersionRow> {
     let quizId: string;
     if (isUuid(quizIdOrSlug)) {
       const quiz = await this.quizQueryService.getActiveQuizRecordById(quizIdOrSlug);
@@ -229,7 +218,6 @@ export class QuizCommandService {
     const result = await this.quizRepository.updateQuizWithLinks({
       quizId,
       patch,
-      tagIds: null,
       nowIso,
     });
 

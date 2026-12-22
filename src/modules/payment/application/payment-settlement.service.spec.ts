@@ -3,7 +3,6 @@ import type { PaymentConfig } from '@/core/config';
 import {
   PaymentGatewayUnavailableError,
   PaymentSignatureInvalidError,
-  PaymentWalletCapExceededError,
 } from '../domain/errors/payment-domain.errors';
 import type { PaymentGatewayPort } from '../domain/ports/payment-gateway.port';
 import type { PaymentRepositoryPort, PaymentTx } from '../domain/ports/payment-repository.port';
@@ -34,20 +33,20 @@ const makeOrder = (overrides: Partial<PaymentOrderRow> = {}): PaymentOrderRow =>
   orderId: 'ord-1',
   userId: 'user-1',
   productId: 'prod-1',
-  orderType: 'coin_pack',
+  orderType: 'subscription_pass',
   status: 'pending',
   currency: 'VND',
   amountMinor: 50_000,
   refundedAmountMinor: 0,
   productSnapshot: {
     productId: 'prod-1',
-    sku: 'coin_pack_popular_vnd',
-    productType: 'coin_pack',
-    name: 'Popular Coin Pack',
+    sku: 'vip_pass_monthly_vnd',
+    productType: 'subscription_pass',
+    name: 'VIP Monthly Pass',
     description: null,
     currency: 'VND',
     amountMinor: 50_000,
-    grantConfig: { coinAmount: 1_500, bonusCoins: 150 },
+    grantConfig: { passDays: 30, planCode: 'vip_monthly' },
   },
   idempotencyKey: 'idem-1',
   fulfillmentRef: null,
@@ -120,7 +119,7 @@ describe('PaymentSettlementService', () => {
     };
   };
 
-  it('settles a valid webhook atomically, fulfills coins in savepoint, and emits outbox event', async () => {
+  it('settles a valid webhook atomically, fulfills order in savepoint, and emits outbox event', async () => {
     const order = makeOrder();
     const attempt = makeAttempt();
     const repo = buildRepoMock(order, attempt);
@@ -144,8 +143,8 @@ describe('PaymentSettlementService', () => {
     } as unknown as PaymentGatewayPort;
 
     const fulfillInTx = jest.fn().mockResolvedValue({
-      fulfillmentRef: 'coin-tx-1',
-      metadata: { coinsCredited: 1_650, newBalance: 1_650 },
+      fulfillmentRef: 'vip-pass-1',
+      metadata: { durationDays: 30 },
     });
     const registry = {
       getHandler: jest.fn().mockReturnValue({ fulfillInTx }),
@@ -209,7 +208,7 @@ describe('PaymentSettlementService', () => {
     expect(fulfillInTx).not.toHaveBeenCalled();
   });
 
-  it('commits paid + fulfillment_failed when coin fulfillment fails inside savepoint (e.g. wallet cap)', async () => {
+  it('commits paid + fulfillment_failed when fulfillment fails inside savepoint', async () => {
     const order = makeOrder();
     const attempt = makeAttempt();
     const repo = buildRepoMock(order, attempt);
@@ -233,7 +232,7 @@ describe('PaymentSettlementService', () => {
 
     const fulfillInTx = jest
       .fn()
-      .mockRejectedValue(new PaymentWalletCapExceededError(999_500, 1_650, 1_000_000));
+      .mockRejectedValue(new Error('Fulfillment adapter error'));
 
     const service = new PaymentSettlementService(
       repo as unknown as PaymentRepositoryPort,
@@ -254,7 +253,7 @@ describe('PaymentSettlementService', () => {
     );
   });
 
-  it('routes amount mismatch and late payments into requires_review without minting coins', async () => {
+  it('routes amount mismatch and late payments into requires_review without fulfilling order', async () => {
     const order = makeOrder();
     const attempt = makeAttempt();
     const repo = buildRepoMock(order, attempt);
@@ -384,8 +383,8 @@ describe('PaymentSettlementService', () => {
     } as unknown as PaymentGatewayPort;
 
     const fulfillInTx = jest.fn().mockResolvedValue({
-      fulfillmentRef: 'coin-tx-killswitch',
-      summary: { coinsGranted: 1_650, newBalance: 2_000 },
+      fulfillmentRef: 'vip-pass-killswitch',
+      summary: { durationDays: 30 },
     });
 
     const service = new PaymentSettlementService(

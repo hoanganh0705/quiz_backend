@@ -363,7 +363,7 @@ export class QuizController {
    * Get quizzes related to the specified quiz.
    *
    * The `:slug` path parameter accepts a kebab-case quiz slug (e.g., "javascript-fundamentals").
-   * Related quizzes are determined by shared category and tags with the source quiz.
+   * Related quizzes are determined by shared category with the source quiz.
    * Returns quizzes sorted by relevance score, limited by the `limit` query parameter.
    */
   @Get(':slug/related')
@@ -371,7 +371,7 @@ export class QuizController {
   @ApiOperation({
     summary: 'Get quizzes related to the specified quiz',
     description:
-      'Returns quizzes that share a category or tags with the source quiz, ' +
+      'Returns quizzes that share a category with the source quiz, ' +
       'sorted by relevance. Results are limited (max 100) with no cursor pagination — ' +
       'this is a discovery hint, not a browsable feed.',
   })

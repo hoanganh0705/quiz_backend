@@ -2,6 +2,7 @@ import type {
   ChatPeerSummary,
   ConversationCursorPayload,
   DirectMessageItem,
+  DirectMessageReaction,
   MessageCursorPayload,
 } from '../types';
 
@@ -80,6 +81,12 @@ export interface ChatRepositoryPort {
     messageId: string;
     deletedAtIso: string;
   }): Promise<DirectMessageItem | null>;
+
+  toggleMessageReaction(params: {
+    messageId: string;
+    userId: string;
+    emoji: string;
+  }): Promise<{ reactions: DirectMessageReaction[]; added: boolean }>;
 
   getTotalUnreadCount(userId: string, excludedPeerIds?: readonly string[]): Promise<number>;
 }

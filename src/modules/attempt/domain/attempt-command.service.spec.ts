@@ -1,4 +1,9 @@
 import { AttemptCommandService } from './attempt-command.service';
+import {
+  AttemptForbiddenError,
+  AttemptNotActiveError,
+  QuizNotPublishedError,
+} from './errors';
 import { OutboxPayloadValidationError } from '@/common/outbox/payload-schema';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type { AttemptRepositoryPort } from './ports/attempt-repository.port';
@@ -125,5 +130,42 @@ describe('AttemptCommandService.completeAttempt — XP outbox payload validation
         userId: 'u-1',
       }),
     );
+  });
+
+  it('rejects starting an attempt on an unpublished quiz', async () => {
+    const attemptRepository = makeAttemptRepository(() => Promise.resolve({}));
+    const service = new AttemptCommandService(
+      attemptRepository,
+      makeAnswerRepository(),
+      {} as AttemptDomainEventBusPort,
+      { getQuizWithPublishedVersionById: jest.fn().mockResolvedValue(null) },
+      {} as never,
+      { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
+    );
+
+    await expect(service.startAttempt('q-unpublished', user)).rejects.toThrow(
+      QuizNotPublishedError,
+    );
+  });
+
+  it('forbids another non-admin user from completing an attempt and rejects already-completed attempts', async () => {
+    const attemptRepository = makeAttemptRepository(() => Promise.resolve({}));
+    const service = new AttemptCommandService(
+      attemptRepository,
+      makeAnswerRepository(),
+      {} as AttemptDomainEventBusPort,
+      { getQuizWithPublishedVersionById: jest.fn() },
+      {} as never,
+      { info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() } as never,
+    );
+
+    const stranger: JwtPayload = { sub: 'stranger-2', role: 'user', jti: 'j-2' } as JwtPayload;
+    await expect(service.completeAttempt('att-1', stranger)).rejects.toThrow(AttemptForbiddenError);
+
+    (attemptRepository.getAttemptDetailById as jest.Mock).mockResolvedValueOnce({
+      ...baseAttemptDetail,
+      status: 'completed',
+    });
+    await expect(service.completeAttempt('att-1', user)).rejects.toThrow(AttemptNotActiveError);
   });
 });

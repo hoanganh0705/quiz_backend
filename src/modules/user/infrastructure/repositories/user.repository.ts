@@ -48,7 +48,6 @@ export class UserRepository implements UserRepositoryPort {
     showAchievements: boolean;
     showActivity: boolean;
     showRankImprovement: boolean;
-    showTournamentActivity: boolean;
   } | null> {
     return this.settings.findUserPrivacyFlags(userId);
   }
@@ -102,7 +101,6 @@ export class UserRepository implements UserRepositoryPort {
       showAchievements?: boolean;
       showActivity?: boolean;
       showRankImprovement?: boolean;
-      showTournamentActivity?: boolean;
     },
     nowIso: string,
   ): Promise<UserMeRow | null> {

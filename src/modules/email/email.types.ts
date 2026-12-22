@@ -1,16 +1,16 @@
-export type EmailJobDataBase = {
+export type SendVerificationEmailJobData = {
   email: string;
-  token: string;
-  userId?: string;
+  otp: string;
+  userId: string;
+  otpId: string;
   correlationId?: string;
 };
 
-export type SendVerificationEmailJobData = EmailJobDataBase & {
-  userId?: string;
-};
-
-export type SendPasswordResetEmailJobData = EmailJobDataBase & {
+export type SendPasswordResetEmailJobData = {
+  email: string;
+  token: string;
   userId: string;
+  correlationId?: string;
 };
 
 export type SendPaymentReceiptEmailJobData = {
@@ -21,7 +21,6 @@ export type SendPaymentReceiptEmailJobData = {
   productName: string;
   amountMinor: number;
   currency: string;
-  coinsDelta?: number;
   occurredAt: string;
   correlationId?: string;
 };

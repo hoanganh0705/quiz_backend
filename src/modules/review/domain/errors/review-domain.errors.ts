@@ -18,7 +18,7 @@ import {
  * global-filter level; the filter resolves each concrete exception's
  * `code` via `ProblemCodeMapping` instead. The intermediate stays as a
  * domain-side marker for symmetry with the auth, quiz, attempt, user,
- * category, tag, and tournament modules.)
+ * and category modules.)
  *
  * Abstract — does not declare a `code` — because no concrete exception
  * needs a generic `code` for an unmapped operation failure. Audit:

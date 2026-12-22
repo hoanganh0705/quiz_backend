@@ -38,6 +38,9 @@ export class LeaderboardEntryDto {
   })
   avatarUrl!: string | null;
 
+  @ApiPropertyOptional({ description: 'Whether the user holds an active VIP pass', example: false })
+  isVip?: boolean;
+
   @ApiProperty({ description: 'Experience points for this period', example: 1500 })
   xp!: number;
 

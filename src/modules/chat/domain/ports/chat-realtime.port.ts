@@ -1,6 +1,7 @@
 import type {
   ChatMessageDeletedEventPayload,
   ChatMessageEventPayload,
+  ChatMessageReactionEventPayload,
   ChatReadEventPayload,
 } from '../types';
 
@@ -13,4 +14,5 @@ export interface ChatRealtimePort {
     recipientIds: readonly string[],
     payload: ChatMessageDeletedEventPayload,
   ): void;
+  emitReaction(recipientIds: readonly string[], payload: ChatMessageReactionEventPayload): void;
 }

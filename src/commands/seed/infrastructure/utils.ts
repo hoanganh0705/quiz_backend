@@ -1,10 +1,8 @@
 import * as bcrypt from 'bcrypt';
 import type {
   NormalizedCategorySeed,
-  NormalizedTagSeed,
   NormalizedUserSeed,
   RawCategorySeed,
-  RawTagSeed,
   RawUserSeed,
 } from './types';
 
@@ -76,10 +74,4 @@ export const normalizeCategorySeeds = (
     slug: normalizeSlug(seed.slug || seed.name),
     description: trimText(seed.description),
     imageUrl: trimText(seed.imageUrl),
-  }));
-
-export const normalizeTagSeeds = (input: readonly RawTagSeed[]): NormalizedTagSeed[] =>
-  input.map((seed) => ({
-    name: trimText(seed.name),
-    slug: normalizeSlug(seed.slug || seed.name),
   }));

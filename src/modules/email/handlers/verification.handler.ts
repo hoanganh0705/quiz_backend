@@ -5,7 +5,7 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { emailConfig, emailVerificationConfig } from '@/core/config';
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import { sentVerificationTokens } from '@/core/database/schema';
+import { emailVerificationOtps, sentVerificationTokens, users } from '@/core/database/schema';
 
 import {
   EMAIL_TRANSPORT_PORT,
@@ -22,6 +22,8 @@ import type { EmailTransportPort } from '../domain/ports/email-transport.port';
 import type { SendVerificationEmailJobData } from '../email.types';
 import type { EmailJobContext, EmailJobHandler } from './email-job.handler';
 
+type StaleOtpSkipReason = 'not_found' | 'user_verified' | 'consumed' | 'revoked' | 'expired';
+
 @Injectable()
 export class VerificationEmailHandler implements EmailJobHandler<SendVerificationEmailJobData> {
   readonly jobName = EMAIL_JOB_NAMES.SEND_VERIFICATION_EMAIL;
@@ -29,8 +31,7 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
   private readonly provider: string;
   private readonly fromAddress: string;
   private readonly fromName: string;
-  private readonly verificationBaseUrl: string;
-  private readonly tokenTtlSeconds: number;
+  private readonly otpTtlSeconds: number;
 
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDB,
@@ -44,22 +45,70 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
     this.provider = this.email.provider;
     this.fromAddress = this.email.fromAddress;
     this.fromName = this.email.fromName;
-    this.verificationBaseUrl =
-      this.emailVerification.baseUrl.trim() ||
-      (this.email.nodeEnv === 'production' ? '' : 'http://localhost:3000/verify-email');
-    this.tokenTtlSeconds = this.emailVerification.tokenTtlSeconds;
+    this.otpTtlSeconds = this.emailVerification.otpTtlSeconds;
+  }
+
+  private async checkOtpStillValid(otpId: string): Promise<StaleOtpSkipReason | null> {
+    const [record] = await this.db
+      .select({
+        isActive: emailVerificationOtps.isActive,
+        usedAt: emailVerificationOtps.usedAt,
+        revokedAt: emailVerificationOtps.revokedAt,
+        expiresAt: emailVerificationOtps.expiresAt,
+        userIsVerified: users.isVerified,
+        userDeletedAt: users.deletedAt,
+      })
+      .from(emailVerificationOtps)
+      .innerJoin(users, eq(emailVerificationOtps.userId, users.userId))
+      .where(eq(emailVerificationOtps.otpId, otpId))
+      .limit(1);
+
+    if (!record || record.userDeletedAt !== null) {
+      return 'not_found';
+    }
+    if (record.userIsVerified) {
+      return 'user_verified';
+    }
+    if (record.usedAt !== null) {
+      return 'consumed';
+    }
+    if (record.revokedAt !== null || !record.isActive) {
+      return 'revoked';
+    }
+    if (Date.parse(record.expiresAt) <= Date.now()) {
+      return 'expired';
+    }
+
+    return null;
   }
 
   async process(data: SendVerificationEmailJobData, ctx: EmailJobContext): Promise<void> {
-    const userId = data.userId;
+    const { userId, otpId } = data;
     const { correlationId, jobId } = ctx;
-    const tokenHash = hashEmailToken(data.token);
-    const expiresAt = new Date(Date.now() + this.tokenTtlSeconds * 1000).toISOString();
+
+    // Authoritative pre-send validity check (runs on initial attempt and every retry).
+    const staleReason = await this.checkOtpStillValid(otpId);
+    if (staleReason !== null) {
+      this.logger.info({
+        event: 'email_send_verification_skipped_stale',
+        provider: this.provider,
+        userId,
+        otpId,
+        jobId,
+        correlationId,
+        reason: staleReason,
+      });
+      return;
+    }
+
+    // Key idempotency on unique otpId (not raw 6-digit OTP) to prevent collisions.
+    const tokenHash = hashEmailToken(otpId);
+    const expiresAt = new Date(Date.now() + this.otpTtlSeconds * 1_000).toISOString();
 
     const claimed = await this.db.transaction(async (tx) => {
       const inserted = await tx
         .insert(sentVerificationTokens)
-        .values({ userId: userId ?? null, tokenHash, expiresAt })
+        .values({ userId, tokenHash, expiresAt })
         .onConflictDoNothing({ target: sentVerificationTokens.tokenHash })
         .returning({
           sentTokenId: sentVerificationTokens.sentTokenId,
@@ -83,27 +132,27 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
         event: 'email_send_verification_skipped_duplicate',
         provider: this.provider,
         userId,
+        otpId,
         jobId,
         correlationId,
-        reason: 'token_already_sent',
+        reason: 'otp_already_sent',
         previouslySentAt: claimed.previouslySentAt,
       });
       return;
     }
 
     try {
-      const verificationUrl = `${this.verificationBaseUrl}?token=${encodeURIComponent(data.token)}`;
       const { html, subject } = renderVerificationEmail({
         fromName: this.fromName,
-        verificationUrl,
-        ttlSeconds: this.tokenTtlSeconds,
+        otp: data.otp,
+        ttlSeconds: this.otpTtlSeconds,
       });
 
       await this.transport.send({
         to: data.email,
         subject,
         html,
-        idempotencyKey: `verification-${tokenHash}`,
+        idempotencyKey: `verification-${otpId}`,
       });
 
       this.logger.info({
@@ -112,6 +161,7 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
         fromAddress: this.fromAddress,
         fromName: this.fromName,
         userId,
+        otpId,
         jobId,
         correlationId,
       });
@@ -124,6 +174,7 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
         this.logger.error({
           event: 'email_send_verification_claim_rollback_failed',
           sentTokenId: claimed.claimed.sentTokenId,
+          otpId,
           jobId,
           userId,
           correlationId,
@@ -134,6 +185,7 @@ export class VerificationEmailHandler implements EmailJobHandler<SendVerificatio
       this.logger.error({
         event: 'email_send_verification_error',
         errorCode: classifyEmailError(error),
+        otpId,
         jobId,
         userId,
         circuitState: this.resilience.getCircuitState(),

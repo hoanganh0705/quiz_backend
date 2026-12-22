@@ -13,6 +13,7 @@ export const AUDIT_DOMAINS = [
   'quiz',
   'comment',
   'payment',
+  'ranking',
 ] as const;
 
 export type AuditDomain = (typeof AUDIT_DOMAINS)[number];

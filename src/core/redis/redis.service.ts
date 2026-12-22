@@ -1,9 +1,9 @@
-import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
+import { Inject, Injectable, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { redisConfig } from '@/core/config';
 import type { RedisConfig } from '@/core/config';
 import Redis, { type RedisOptions } from 'ioredis';
-import type { CacheProvider } from '@/common/ports/cache.provider';
+import type { CacheProvider, ResendOtpQuotaResult } from '@/common/ports/cache.provider';
 import type { PubSubProvider } from '@/common/ports/pubsub.provider';
 import type { RedisCircuitPort, RedisCircuitState } from '@/common/ports/redis-circuit.port';
 import type { ThrottlerCachePort } from '@/common/ports/throttler-cache.port';
@@ -65,11 +65,9 @@ import { RedisTracingWrapper } from '@/core/observability/redis-tracing.wrapper'
  * | `total:` | `modules/ranking` | Short prefix for the total-active-users counter. |
  * | `notif:prefs` | `modules/notification` | Per-user notification preferences (sentinel `'null'` for cache-as-absent). |
  * | `session:invalidate:` | `modules/auth` | Session-invalidation replay list. |
- * | `tag:ranking:` | `modules/tag` | Popular / trending tag rankings + version key. |
  * | `throttler:` | `core/throttler` | Fleet-wide rate-limit counter for NestJS ThrottlerModule. |
- * | `user:profile-bundle:v1:` | `modules/user` | Profile-bundle cache (5m TTL, event-invalidated). |
- * | `quiz:` | `modules/quiz` | Quiz detail + collection caches; invalidated by events. |
- * | `<prefix>:bull:tournament:*` | `modules/tournament` | BullMQ queue via native BullMQ `prefix` option. |
+ * | `user:profile-bundle:v2:` | `modules/user` | Profile-bundle cache (5m TTL, event-invalidated). |
+ * | `quiz:v2:` / `quiz:list:v2:` | `modules/quiz` | Quiz response caches; invalidated by events. |
  * | `<prefix>:bull:email:*` | `modules/email` | BullMQ queue via native BullMQ `prefix` option. |
  *
  * Lock keys suffix `:lock` on the corresponding namespace and use the same
@@ -77,7 +75,12 @@ import { RedisTracingWrapper } from '@/core/observability/redis-tracing.wrapper'
  */
 @Injectable()
 export class RedisService
-  implements CacheProvider, PubSubProvider, RedisCircuitPort, ThrottlerCachePort, OnModuleDestroy
+  implements
+    CacheProvider,
+    PubSubProvider,
+    RedisCircuitPort,
+    ThrottlerCachePort,
+    OnApplicationShutdown
 {
   /**
    * Shared ioredis connection used by every `CacheProvider` /
@@ -235,6 +238,78 @@ export class RedisService
       const result = await this.client.set(key, value, 'EX', ttlSeconds, 'NX');
       return result === 'OK';
     });
+  }
+
+  async acquireResendOtpQuota(
+    cooldownKey: string,
+    hourlyKey: string,
+    cooldownSeconds: number,
+    hourlyLimit: number,
+    hourlyWindowSeconds: number,
+  ): Promise<ResendOtpQuotaResult> {
+    if (
+      !Number.isInteger(cooldownSeconds) ||
+      cooldownSeconds <= 0 ||
+      !Number.isInteger(hourlyLimit) ||
+      hourlyLimit <= 0 ||
+      !Number.isInteger(hourlyWindowSeconds) ||
+      hourlyWindowSeconds <= 0
+    ) {
+      throw new Error('OTP resend quota parameters must be positive integers');
+    }
+
+    const luaScript = `
+      if redis.call('EXISTS', KEYS[1]) == 1 then
+        return {0, 'cooldown', redis.call('TTL', KEYS[1])}
+      end
+      local count = tonumber(redis.call('GET', KEYS[2]) or '0')
+      if count >= tonumber(ARGV[2]) then
+        return {0, 'hourly_limit', redis.call('TTL', KEYS[2])}
+      end
+      local nextCount = redis.call('INCR', KEYS[2])
+      if nextCount == 1 then
+        redis.call('EXPIRE', KEYS[2], tonumber(ARGV[3]))
+      end
+      redis.call('SET', KEYS[1], '1', 'EX', tonumber(ARGV[1]))
+      return {1, 'allowed', nextCount}
+    `;
+
+    return this.circuitBreaker.exec<ResendOtpQuotaResult>(
+      { allowed: false, reason: 'unavailable' },
+      async () => {
+        const result = await this.client.eval(
+          luaScript,
+          2,
+          cooldownKey,
+          hourlyKey,
+          cooldownSeconds,
+          hourlyLimit,
+          hourlyWindowSeconds,
+        );
+
+        if (!Array.isArray(result) || result.length !== 3) {
+          throw new Error('Unexpected Redis Lua response for OTP resend quota');
+        }
+
+        const [allowedFlag, reasonOrStatus, metric] = result as [unknown, unknown, unknown];
+        const numericMetric = typeof metric === 'number' ? metric : Number(metric);
+
+        if (allowedFlag === 1) {
+          return {
+            allowed: true,
+            count: Number.isFinite(numericMetric) ? numericMetric : 1,
+          };
+        }
+
+        const reason = reasonOrStatus === 'hourly_limit' ? 'hourly_limit' : 'cooldown';
+        return {
+          allowed: false,
+          reason,
+          retryAfterSeconds:
+            Number.isFinite(numericMetric) && numericMetric > 0 ? numericMetric : 1,
+        };
+      },
+    );
   }
 
   async get(key: string): Promise<string | null> {
@@ -670,7 +745,10 @@ export class RedisService
     return this.createClient();
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
+    if (this.client.status === 'end') {
+      return;
+    }
     try {
       await this.client.quit();
     } catch {

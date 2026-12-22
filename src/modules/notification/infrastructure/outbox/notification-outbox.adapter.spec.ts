@@ -168,10 +168,15 @@ describe('NotificationOutboxAdapter.processBatch (serial processing)', () => {
   it('awaits each event before processing the next one (serial, not Promise.all)', async () => {
     const order: string[] = [];
 
+    let active = 0;
+    let maxConcurrent = 0;
     const processEvent = jest.fn().mockImplementation(async (ev: { eventId: string }) => {
+      active += 1;
+      maxConcurrent = Math.max(maxConcurrent, active);
       order.push(`start:${ev.eventId}`);
       await new Promise((r) => setTimeout(r, 5));
       order.push(`end:${ev.eventId}`);
+      active -= 1;
     });
 
     const rows = [{ eventId: 'e-1' }, { eventId: 'e-2' }, { eventId: 'e-3' }];
@@ -213,10 +218,15 @@ describe('NotificationOutboxAdapter.processBatch (serial processing)', () => {
   it('processes rows in chunks of bounded concurrency', async () => {
     const order: string[] = [];
 
+    let active = 0;
+    let maxConcurrent = 0;
     const processEvent = jest.fn().mockImplementation(async (ev: { eventId: string }) => {
+      active += 1;
+      maxConcurrent = Math.max(maxConcurrent, active);
       order.push(`start:${ev.eventId}`);
       await new Promise((r) => setTimeout(r, 5));
       order.push(`end:${ev.eventId}`);
+      active -= 1;
     });
 
     const rows = [
@@ -252,12 +262,10 @@ describe('NotificationOutboxAdapter.processBatch (serial processing)', () => {
 
     (svc as unknown as { processEvent: typeof processEvent }).processEvent = processEvent;
 
-    const start = Date.now();
     await (svc as unknown as { processBatch: () => Promise<void> }).processBatch();
-    const elapsed = Date.now() - start;
 
     expect(processEvent).toHaveBeenCalledTimes(6);
-    expect(elapsed).toBeLessThan(6 * 5);
+    expect(maxConcurrent).toBeGreaterThan(1);
   });
 });
 

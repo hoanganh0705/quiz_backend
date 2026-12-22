@@ -4,11 +4,11 @@ import type { RedisConfig } from '@/core/config/redis.config';
 /**
  * Shared BullMQ producer configuration.
  *
- * Email and tournament event producers both enqueue jobs to dedicated
+ * Email and background event producers enqueue jobs to dedicated
  * Redis-backed queues; the defaults below define the standard retry,
  * backoff, and removal policies applied to every job. Centralising them
- * keeps the two producers in lock-step so an operator sees consistent
- * retry behaviour across the system and can tune a single knob.
+ * keeps producers in lock-step so an operator sees consistent retry
+ * behaviour across the system and can tune a single knob.
  *
  * Tuning notes:
  *   - `attempts` caps total retries including the initial attempt.

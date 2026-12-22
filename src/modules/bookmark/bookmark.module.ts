@@ -12,6 +12,7 @@ import { BOOKMARK_COLLECTION_REPOSITORY_PORT } from './domain/ports/bookmark-col
 import { BookmarkRepository } from './infrastructure/repositories/bookmark.repository';
 import { BookmarkCollectionRepository } from './infrastructure/repositories/bookmark-collection.repository';
 import { QuizModule } from '@/modules/quiz/quiz.module';
+import { VipModule } from '@/modules/vip/vip.module';
 import {
   BOOKMARK_DOMAIN_EVENT_BUS,
   BookmarkDomainEventBus,
@@ -19,7 +20,7 @@ import {
 import { BookmarkAnalyticsEventHandler } from './domain/events/bookmark-analytics-event-handler.service';
 
 @Module({
-  imports: [DatabaseModule, forwardRef(() => QuizModule)],
+  imports: [DatabaseModule, forwardRef(() => QuizModule), VipModule],
   providers: [
     // Application
     BookmarkApplicationService,

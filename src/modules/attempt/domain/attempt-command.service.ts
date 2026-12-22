@@ -478,14 +478,8 @@ export class AttemptCommandService {
 }
 
 function mapAttemptContextReference(
-  contextType: AttemptContextType,
-  contextRefId: string | null,
+  _contextType: AttemptContextType,
+  _contextRefId: string | null,
 ): QuizAttemptContextReference | null {
-  if (!contextRefId) return null;
-  switch (contextType) {
-    case 'tournament':
-      return { kind: 'tournament', id: contextRefId };
-    case 'solo':
-      return null;
-  }
+  return null;
 }

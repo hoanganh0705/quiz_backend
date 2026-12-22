@@ -21,21 +21,12 @@ export enum Permission {
   QUIZ_VERSION_PUBLISH_OWN = 'QUIZ_VERSION_PUBLISH_OWN',
   QUIZ_VERSION_PUBLISH_ANY = 'QUIZ_VERSION_PUBLISH_ANY',
 
-  // Tournament
-  TOURNAMENT_CREATE = 'TOURNAMENT_CREATE',
-  TOURNAMENT_REGISTER = 'TOURNAMENT_REGISTER',
-  TOURNAMENT_ATTEMPT = 'TOURNAMENT_ATTEMPT',
-  TOURNAMENT_EDIT_OWN = 'TOURNAMENT_EDIT_OWN',
-  TOURNAMENT_EDIT_ANY = 'TOURNAMENT_EDIT_ANY',
-  TOURNAMENT_CANCEL = 'TOURNAMENT_CANCEL',
-
   // Moderation
   COMMENT_MODERATE = 'COMMENT_MODERATE',
   REVIEW_MODERATE = 'REVIEW_MODERATE',
   REVIEW_VIEW_QUIZ_ANALYTICS = 'REVIEW_VIEW_QUIZ_ANALYTICS',
 
   // Taxonomy
-  TAG_MANAGE = 'TAG_MANAGE',
   CATEGORY_MANAGE = 'CATEGORY_MANAGE',
 
   // Achievement
@@ -45,7 +36,6 @@ export enum Permission {
   // Platform ops
   NOTIFICATION_ANALYTICS = 'NOTIFICATION_ANALYTICS',
   RANKING_ADMIN = 'RANKING_ADMIN',
-  COIN_ADMIN = 'COIN_ADMIN',
 
   // Payment ops (split per ADR-0033 financial operation isolation)
   PAYMENT_READ = 'PAYMENT_READ',
@@ -79,13 +69,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.QUIZ_VERSION_PUBLISH_OWN,
     Permission.QUIZ_VERSION_PUBLISH_ANY,
 
-    Permission.TOURNAMENT_CREATE,
-    Permission.TOURNAMENT_REGISTER,
-    Permission.TOURNAMENT_ATTEMPT,
-    Permission.TOURNAMENT_EDIT_OWN,
-    Permission.TOURNAMENT_EDIT_ANY,
-    Permission.TOURNAMENT_CANCEL,
-
     // Moderation
     Permission.COMMENT_MODERATE,
     Permission.REVIEW_MODERATE,
@@ -95,7 +78,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.ADMIN_DASHBOARD_READ,
 
     // Taxonomy
-    Permission.TAG_MANAGE,
     Permission.CATEGORY_MANAGE,
 
     // Achievement
@@ -105,7 +87,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     // Platform ops
     Permission.NOTIFICATION_ANALYTICS,
     Permission.RANKING_ADMIN,
-    Permission.COIN_ADMIN,
 
     // Payment ops
     Permission.PAYMENT_READ,
@@ -122,9 +103,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.QUIZ_VERSION_PUBLISH_ANY,
     Permission.QUIZ_VERIFY,
 
-    Permission.TOURNAMENT_REGISTER,
-    Permission.TOURNAMENT_ATTEMPT,
-
     Permission.COMMENT_MODERATE,
     Permission.REVIEW_MODERATE,
     Permission.REVIEW_VIEW_QUIZ_ANALYTICS,
@@ -138,9 +116,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
     Permission.QUIZ_VERSION_VIEW_OWN,
     Permission.QUIZ_VERSION_EDIT_OWN,
     Permission.QUIZ_VERSION_PUBLISH_OWN,
-    Permission.TOURNAMENT_REGISTER,
-    Permission.TOURNAMENT_ATTEMPT,
-    Permission.TOURNAMENT_EDIT_OWN,
   ],
 };
 

@@ -28,7 +28,6 @@ import { SocialModule } from '@/modules/social/social.module';
 import { RecentlyPlayedQuizzesService } from './application/recently-played-quizzes.service';
 import { UserProfileBundleService } from './application/user-profile-bundle.service';
 import { UserSummaryService } from './application/user-summary.service';
-import { CoinModule } from '@/modules/coins/coin.module';
 import { UserResponseMapper } from './mappers/user-response.mapper';
 import { UserActivityCleanupScheduler } from './infrastructure/scheduler/user-activity-cleanup.scheduler';
 
@@ -38,8 +37,6 @@ import { UserActivityCleanupScheduler } from './infrastructure/scheduler/user-ac
     forwardRef(() => QuizModule),
     forwardRef(() => RankingModule),
     forwardRef(() => SocialModule),
-
-    forwardRef(() => CoinModule),
   ],
   controllers: [UserController],
   providers: [

@@ -2,7 +2,7 @@
  * Ranking XP Streak Listener Adapter
  *
  * Subscribes to Ranking domain events to maintain the user's daily activity streak
- * whenever XP is earned from any source (quiz attempt, tournament, achievement, bonus).
+ * whenever XP is earned from any source (quiz attempt, achievement, bonus).
  *
  * Background:
  *   `xp.added` events were previously emitted to RANKING_DOMAIN_EVENT_BUS but had no
@@ -12,7 +12,7 @@
  *
  * Why xp.added (not attempt.completed)?
  *   - Attempts are the most common source of XP, but XP can also be earned from
- *     tournaments, achievements, or admin bonuses. Hooking into xp.added gives
+ *     achievements or admin bonuses. Hooking into xp.added gives
  *     uniform streak maintenance across all XP sources.
  */
 

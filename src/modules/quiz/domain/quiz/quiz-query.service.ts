@@ -16,7 +16,6 @@ import {
 } from '../analytics/ports';
 import type { CreatorAnalytics } from '../analytics/types';
 import type { QuizCursor, QuizRecordRow } from '../ports/quiz-repository.port';
-import type { QuizTagRow } from '../ports/quiz-repository.port';
 import type { QuizQuestionJoinRow } from '../ports/quiz-question-repository.port';
 import type { ListQuizzesQuery } from '../types/list-quizzes.query';
 import { QuizNotFoundError } from '../errors';
@@ -91,7 +90,6 @@ export class QuizQueryService {
   async getQuizById(quizId: string): Promise<{
     row: QuizWithPublishedVersionRow;
     questions: QuizQuestionJoinRow[] | null;
-    tags: QuizTagRow[];
   }> {
     const row = await this.quizRepository.getQuizWithPublishedVersionById(quizId);
 
@@ -99,16 +97,14 @@ export class QuizQueryService {
       throw new QuizNotFoundError();
     }
 
-    const tags = await this.quizRepository.getTagsForQuiz(row.quizId);
-
     if (!row.publishedVersionQuizVersionId) {
-      return { row, questions: null, tags };
+      return { row, questions: null };
     }
 
     const questions = await this.quizQuestionRepository.getQuestionsByVersionId(
       row.publishedVersionQuizVersionId,
     );
-    return { row, questions, tags };
+    return { row, questions };
   }
 
   async getQuizStats(quizId: string | undefined, slug: string): Promise<QuizStats> {
@@ -262,7 +258,6 @@ export class QuizQueryService {
   async getQuizBySlug(slug: string): Promise<{
     row: QuizWithPublishedVersionRow;
     questions: QuizQuestionJoinRow[] | null;
-    tags: QuizTagRow[];
   }> {
     const normalizedSlug = normalizeQuizSlug(slug);
 
@@ -272,16 +267,14 @@ export class QuizQueryService {
       throw new QuizNotFoundError();
     }
 
-    const tags = await this.quizRepository.getTagsForQuiz(row.quizId);
-
     if (!row.publishedVersionQuizVersionId) {
-      return { row, questions: null, tags };
+      return { row, questions: null };
     }
 
     const questions = await this.quizQuestionRepository.getQuestionsByVersionId(
       row.publishedVersionQuizVersionId,
     );
 
-    return { row, questions, tags };
+    return { row, questions };
   }
 }

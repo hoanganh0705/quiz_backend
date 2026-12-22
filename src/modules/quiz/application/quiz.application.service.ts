@@ -92,24 +92,17 @@ export class QuizApplicationService implements QuizListingPort {
       ),
     );
 
-    const [
-      authorsByUserId,
-      categoriesById,
-      tagsByQuizId,
-      aggregatesByQuizId,
-      questionCountByVersionId,
-    ] = await Promise.all([
-      this.quizRepository.getAuthorSummaries(creatorIds),
-      this.quizRepository.getCategorySummaries(categoryIds),
-      this.quizRepository.getTagsForQuizIds(quizIds),
-      this.quizRepository.getAggregatesForQuizzes(quizIds),
-      this.quizRepository.getQuestionCountsForVersionIds(versionIds),
-    ]);
+    const [authorsByUserId, categoriesById, aggregatesByQuizId, questionCountByVersionId] =
+      await Promise.all([
+        this.quizRepository.getAuthorSummaries(creatorIds),
+        this.quizRepository.getCategorySummaries(categoryIds),
+        this.quizRepository.getAggregatesForQuizzes(quizIds),
+        this.quizRepository.getQuestionCountsForVersionIds(versionIds),
+      ]);
 
     return {
       authorsByUserId,
       categoriesById,
-      tagsByQuizId,
       aggregatesByQuizId,
       questionCountByVersionId,
     };
@@ -130,11 +123,10 @@ export class QuizApplicationService implements QuizListingPort {
       isHidden: false,
       initialVersion: dto.initialVersion,
       categoryId: dto.categoryId ?? null,
-      tagIds: dto.tagIds ?? [],
     };
-    const { row, tags } = await this.quizCommandService.createQuiz(user, command);
+    const row = await this.quizCommandService.createQuiz(user, command);
     const context = await this.buildProjectionContext([row]);
-    return this.quizMapper.toQuizResponse(row, undefined, tags, context);
+    return this.quizMapper.toQuizResponse(row, undefined, context);
   }
 
   async listQuizzes(dto: ListQuizzesQueryDto): Promise<QuizListResponseDto> {
@@ -145,7 +137,6 @@ export class QuizApplicationService implements QuizListingPort {
       filters: {
         difficulty: dto.difficulty,
         categoryId: dto.categoryId,
-        tagIds: dto.tagIds,
         creatorId: dto.creatorId,
         q: dto.q,
         sort: dto.sort,
@@ -164,7 +155,6 @@ export class QuizApplicationService implements QuizListingPort {
         filters: {
           difficulty: dto.difficulty as QuizDifficulty,
           categoryId: dto.categoryId,
-          tagIds: dto.tagIds,
           creatorId: dto.creatorId,
           q: dto.q,
           sort: dto.sort,
@@ -212,21 +202,21 @@ export class QuizApplicationService implements QuizListingPort {
   }
 
   async getQuizById(quizId: string): Promise<QuizResponseDto> {
-    const { row, questions, tags } = await this.quizQueryService.getQuizById(quizId);
+    const { row, questions } = await this.quizQueryService.getQuizById(quizId);
     const context = await this.buildProjectionContext([row]);
     const mappedQuestions = questions
       ? QuizQuestionPlayerResponseMapper.toPlayerQuestionResponses(questions)
       : undefined;
-    return this.quizMapper.toQuizResponse(row, mappedQuestions, tags, context);
+    return this.quizMapper.toQuizResponse(row, mappedQuestions, context);
   }
 
   async getQuizBySlug(slug: string): Promise<QuizResponseDto> {
-    const { row, questions, tags } = await this.quizQueryService.getQuizBySlug(slug);
+    const { row, questions } = await this.quizQueryService.getQuizBySlug(slug);
     const context = await this.buildProjectionContext([row]);
     const mappedQuestions = questions
       ? QuizQuestionPlayerResponseMapper.toPlayerQuestionResponses(questions)
       : undefined;
-    return this.quizMapper.toQuizResponse(row, mappedQuestions, tags, context);
+    return this.quizMapper.toQuizResponse(row, mappedQuestions, context);
   }
 
   async getQuizStats(quizId: string | undefined, slug: string): Promise<QuizStatsResponseDto> {
@@ -389,7 +379,6 @@ export class QuizApplicationService implements QuizListingPort {
       filters: {
         difficulty: dto.difficulty as QuizDifficulty,
         categoryId: dto.categoryId,
-        tagIds: dto.tagIds,
         q: dto.q,
         sort: dto.sort,
         minRating: dto.minRating,
@@ -417,7 +406,6 @@ export class QuizApplicationService implements QuizListingPort {
       filters: {
         difficulty: dto.difficulty as QuizDifficulty,
         categoryId: dto.categoryId,
-        tagIds: dto.tagIds,
         q: dto.q,
         sort: dto.sort,
         minRating: dto.minRating,
@@ -448,7 +436,6 @@ export class QuizApplicationService implements QuizListingPort {
       filters: {
         difficulty: dto.difficulty as QuizDifficulty,
         categoryId: dto.categoryId,
-        tagIds: dto.tagIds,
         q: dto.q,
         sort: dto.sort,
         minRating: dto.minRating,
@@ -566,9 +553,8 @@ export class QuizApplicationService implements QuizListingPort {
       imageUrl: dto.imageUrl,
       imagePublicId: dto.imagePublicId,
       categoryId: dto.categoryId,
-      tagIds: dto.tagIds,
     };
-    const { row, tags } = await this.quizCommandService.updateQuiz(quizId, user, command);
+    const row = await this.quizCommandService.updateQuiz(quizId, user, command);
     const newPublicId = dto.imagePublicId !== undefined ? dto.imagePublicId : row.imagePublicId;
     try {
       await this.storageLifecycle.replaceQuizCover(quizId, newPublicId, () =>
@@ -583,7 +569,7 @@ export class QuizApplicationService implements QuizListingPort {
     }
 
     const context = await this.buildProjectionContext([row]);
-    return this.quizMapper.toQuizResponse(row, undefined, tags, context);
+    return this.quizMapper.toQuizResponse(row, undefined, context);
   }
 
   async adminUpdatePrivilegedFields(input: {
@@ -596,13 +582,13 @@ export class QuizApplicationService implements QuizListingPort {
       isFeatured: input.isFeatured,
       isHidden: input.isHidden,
     };
-    const { row, tags } = await this.quizCommandService.adminUpdatePrivilegedFields(
+    const row = await this.quizCommandService.adminUpdatePrivilegedFields(
       input.quizIdOrSlug,
       command,
       input.actor,
     );
     const context = await this.buildProjectionContext([row]);
-    return this.quizMapper.toQuizResponse(row, undefined, tags, context);
+    return this.quizMapper.toQuizResponse(row, undefined, context);
   }
 
   async deleteQuiz(quizId: string, user: JwtPayload): Promise<DeleteQuizResponseDto> {
@@ -642,13 +628,6 @@ export class QuizApplicationService implements QuizListingPort {
     }
 
     return result;
-  }
-
-  async listQuizzesByTag(params: {
-    tagIds: string[];
-    dto: ListQuizzesQueryDto;
-  }): Promise<QuizListResponseDto> {
-    return this.listQuizzes({ ...params.dto, tagIds: params.tagIds });
   }
 }
 

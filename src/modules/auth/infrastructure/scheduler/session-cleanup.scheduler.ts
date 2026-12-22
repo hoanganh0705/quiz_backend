@@ -5,7 +5,11 @@ import { and, isNotNull, lt, or, sql } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { DRIZZLE } from '@/core/database/drizzle.constants';
-import { sentVerificationTokens, userSessions } from '@/core/database/schema/auth/schema';
+import {
+  emailVerificationOtps,
+  sentVerificationTokens,
+  userSessions,
+} from '@/core/database/schema/auth/schema';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
 
@@ -169,10 +173,38 @@ export class SessionCleanupScheduler implements OnModuleDestroy {
         }
       }
 
+      const otpRetentionGraceMs = 3_600_000;
+      const otpCutoffIso = new Date(Date.now() - otpRetentionGraceMs).toISOString();
+      const otpBatchSize = 1_000;
+      let purgedVerificationOtps = 0;
+
+      while (true) {
+        const otpResult = (await this.db.execute(sql`
+          WITH expired AS (
+            SELECT otp_id
+            FROM ${emailVerificationOtps}
+            WHERE expires_at < ${otpCutoffIso}::timestamptz
+               OR (is_active = false AND COALESCE(used_at, revoked_at, created_at) < ${otpCutoffIso}::timestamptz)
+            LIMIT ${otpBatchSize}
+            FOR UPDATE SKIP LOCKED
+          )
+          DELETE FROM ${emailVerificationOtps} o
+          USING expired e
+          WHERE o.otp_id = e.otp_id
+        `)) as { rowCount?: number };
+
+        const batchDeleted = otpResult.rowCount ?? 0;
+        purgedVerificationOtps += batchDeleted;
+        if (batchDeleted < otpBatchSize) {
+          break;
+        }
+      }
+
       this.logger.info({
         event: 'session_cleanup_complete',
         deletedCount,
         purgedVerificationTokens,
+        purgedVerificationOtps,
         retentionGraceDays: SESSION_RETENTION_GRACE_DAYS,
       });
 

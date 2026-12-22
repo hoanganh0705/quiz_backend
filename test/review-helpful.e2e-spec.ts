@@ -261,16 +261,14 @@ describe('Review module — helpful-vote controller (e2e)', () => {
     });
 
     // ── §4.5 POST helpful:true message matrix ─────────────────────────────
-    it('POST helpful:true first time → 200/201 "Review marked as helpful"; counter +1', async () => {
+    it('POST helpful:true first time → 200/201 "Helpful vote recorded"; counter +1', async () => {
       if (!requireDb()) return;
       await resetTarget();
 
       const { status, body } = await postHelpful(targetReviewId, true, powerToken);
-      // POST defaults to 201 in NestJS when no @HttpCode override is set;
-      // accept either to stay portable.
       expect([200, 201]).toContain(status);
       const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('Review marked as helpful');
+      expect(data.message).toBe('Helpful vote recorded');
 
       expect(await readCounter(targetReviewId)).toBe(1);
       expect(await readVoteCount(targetReviewId)).toBe(1);
@@ -278,7 +276,7 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       await resetTarget();
     });
 
-    it('POST helpful:true second time (no key) → 200/201 "Review was already marked as helpful"; counter still 1', async () => {
+    it('POST helpful:true second time (no key) → 200/201 "Helpful vote recorded"; counter still 1', async () => {
       if (!requireDb()) return;
       await resetTarget();
       await postHelpful(targetReviewId, true, powerToken);
@@ -286,7 +284,7 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       const { status, body } = await postHelpful(targetReviewId, true, powerToken);
       expect([200, 201]).toContain(status);
       const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('Review was already marked as helpful');
+      expect(data.message).toBe('Helpful vote recorded');
 
       expect(await readCounter(targetReviewId)).toBe(1);
       expect(await readVoteCount(targetReviewId)).toBe(1);
@@ -294,16 +292,14 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       await resetTarget();
     });
 
-    // ── §4.5 DELETE message matrix ────────────────────────────────────────
-    it('DELETE first time (vote exists) → 200 "Helpful vote removed"; counter -1', async () => {
+    // ── §4.5 DELETE matrix (204 No Content) ──────────────────────────────
+    it('DELETE first time (vote exists) → 204; counter -1', async () => {
       if (!requireDb()) return;
       await resetTarget();
       await postHelpful(targetReviewId, true, powerToken);
 
-      const { status, body } = await deleteHelpful(targetReviewId, powerToken);
-      expect(status).toBe(200);
-      const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('Helpful vote removed');
+      const { status } = await deleteHelpful(targetReviewId, powerToken);
+      expect(status).toBe(204);
 
       expect(await readCounter(targetReviewId)).toBe(0);
       expect(await readVoteCount(targetReviewId)).toBe(0);
@@ -311,16 +307,14 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       await resetTarget();
     });
 
-    it('DELETE second time (no vote) → 200 "No helpful vote to remove"; counter unchanged', async () => {
+    it('DELETE second time (no vote) → 204; counter unchanged', async () => {
       if (!requireDb()) return;
       await resetTarget();
       await postHelpful(targetReviewId, true, powerToken);
       await deleteHelpful(targetReviewId, powerToken);
 
-      const { status, body } = await deleteHelpful(targetReviewId, powerToken);
-      expect(status).toBe(200);
-      const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('No helpful vote to remove');
+      const { status } = await deleteHelpful(targetReviewId, powerToken);
+      expect(status).toBe(204);
 
       expect(await readCounter(targetReviewId)).toBe(0);
       expect(await readVoteCount(targetReviewId)).toBe(0);
@@ -328,14 +322,12 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       await resetTarget();
     });
 
-    it('DELETE without prior POST → 200 "No helpful vote to remove"; counter unchanged', async () => {
+    it('DELETE without prior POST → 204; counter unchanged', async () => {
       if (!requireDb()) return;
       await resetTarget();
 
-      const { status, body } = await deleteHelpful(targetReviewId, powerToken);
-      expect(status).toBe(200);
-      const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('No helpful vote to remove');
+      const { status } = await deleteHelpful(targetReviewId, powerToken);
+      expect(status).toBe(204);
 
       expect(await readCounter(targetReviewId)).toBe(0);
       expect(await readVoteCount(targetReviewId)).toBe(0);
@@ -360,14 +352,14 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       await resetTarget();
     });
 
-    it('POST helpful:false when no vote → 200/201 "No helpful vote to remove"; counter unchanged', async () => {
+    it('POST helpful:false when no vote → 200/201 "Helpful vote removed"; counter unchanged', async () => {
       if (!requireDb()) return;
       await resetTarget();
 
       const { status, body } = await postHelpful(targetReviewId, false, powerToken);
       expect([200, 201]).toContain(status);
       const data = dataAs<{ message: string }>(body);
-      expect(data.message).toBe('No helpful vote to remove');
+      expect(data.message).toBe('Helpful vote removed');
 
       expect(await readCounter(targetReviewId)).toBe(0);
       expect(await readVoteCount(targetReviewId)).toBe(0);
@@ -415,7 +407,7 @@ describe('Review module — helpful-vote controller (e2e)', () => {
 
       // Same body returned.
       expect(secondData.message).toBe(firstData.message);
-      expect(secondData.message).toBe('Review marked as helpful');
+      expect(secondData.message).toBe('Helpful vote recorded');
 
       // Counter is exactly 1 — second call did not re-run the repository.
       expect(await readCounter(targetReviewId)).toBe(1);
@@ -434,6 +426,24 @@ describe('Review module — helpful-vote controller (e2e)', () => {
       // Empty output ⇒ zero drift. If non-empty, jest fails with the offending
       // review_ids in the diff.
       expect(out).toBe('');
+    });
+
+    // ── Self-report guard (merged from review-report-self.e2e-spec.ts) ────
+    it('rejects author self-reporting their own review at HTTP boundary (400)', async () => {
+      if (!requireDb()) return;
+
+      const res = await request(app!.getHttpServer())
+        .post(`/api/v1/reviews/${targetReviewId}/report`)
+        .set('Authorization', `Bearer ${learnerToken}`)
+        .set('Content-Type', 'application/json')
+        .send({ reason: 'spam', details: null });
+
+      expect([400, 422]).toContain(res.status);
+      const detail =
+        (res.body as { detail?: string; message?: string }).detail ??
+        (res.body as { detail?: string; message?: string }).message ??
+        JSON.stringify(res.body);
+      expect(detail).toMatch(/You cannot report your own review/i);
     });
   });
 });

@@ -53,6 +53,18 @@ export class UserMeResponseDto {
   @ApiProperty({ description: 'Longest daily quiz streak ever', example: 14 })
   longestStreak!: number;
 
+  @ApiProperty({ description: 'Whether the user currently holds an active VIP pass', example: false })
+  isVip!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Active VIP pass expiration timestamp (ISO 8601), or null when not VIP',
+    type: String,
+    format: 'date-time',
+    example: '2026-07-01T12:00:00.000Z',
+    nullable: true,
+  })
+  vipExpiresAt!: string | null;
+
   @ApiProperty({
     description: 'User preferences',
     example: { theme: 'dark', notifications: true },

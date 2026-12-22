@@ -15,9 +15,6 @@ import {
   notifications,
   quizReviews,
   quizzes,
-  tagFollows,
-  tags,
-  tournaments,
 } from '@/core/database/schema';
 import { MetricsRegistry } from '@/core/observability/metrics.registry';
 import { acquireSchedulerLockOrRecordSkip } from '@/core/redis/scheduler-lock.helper';
@@ -41,8 +38,8 @@ const SOFT_DELETE_PURGE_JOB = 'admin-soft-delete-purge';
 const SOFT_DELETE_PURGE_BATCH_LIMIT = 1000;
 
 /**
- * Authoritative soft-delete retention policy covering all 13 soft-deletable
- * tables in `src/core/database/schema/`.
+ * Authoritative soft-delete retention policy for eligible tables in
+ * `src/core/database/schema/`.
  *
  * - `purgeable`: ordered child-before-parent for FK safety.
  * - `retained`: intentionally excluded from hard purge (documented rationale).
@@ -52,18 +49,15 @@ export const SOFT_DELETE_PURGE_POLICY = {
     'quiz_reviews',
     'comments',
     'notifications',
-    'tournaments',
     'quizzes',
     'friendships',
     'blocked_users',
     'category_follows',
-    'tag_follows',
     'categories',
-    'tags',
   ] as const,
   retained: {
     users:
-      'Referenced via ON DELETE RESTRICT by quiz_attempts, payment_orders, payment_refunds, and tournaments; retained for financial/audit integrity.',
+      'Referenced via ON DELETE RESTRICT by quiz_attempts, payment_orders, and payment_refunds; retained for financial/audit integrity.',
     direct_messages:
       'Soft-deleted messages serve as "Message deleted" tombstones to preserve chat conversation continuity.',
   } as const,
@@ -241,11 +235,6 @@ export class SoftDeletePurgeService implements OnModuleDestroy {
           .delete(notifications)
           .where(inArray(notifications.notificationId, ids))
           .then((r) => countRows(r));
-      case 'tournaments':
-        return this.db
-          .delete(tournaments)
-          .where(inArray(tournaments.tournamentId, ids))
-          .then((r) => countRows(r));
       case 'friendships':
         return this.db
           .delete(friendships)
@@ -261,20 +250,10 @@ export class SoftDeletePurgeService implements OnModuleDestroy {
           .delete(categoryFollows)
           .where(inArray(categoryFollows.followId, ids))
           .then((r) => countRows(r));
-      case 'tag_follows':
-        return this.db
-          .delete(tagFollows)
-          .where(inArray(tagFollows.followId, ids))
-          .then((r) => countRows(r));
       case 'categories':
         return this.db
           .delete(categories)
           .where(inArray(categories.categoryId, ids))
-          .then((r) => countRows(r));
-      case 'tags':
-        return this.db
-          .delete(tags)
-          .where(inArray(tags.tagId, ids))
           .then((r) => countRows(r));
     }
   }
@@ -295,20 +274,14 @@ export class SoftDeletePurgeService implements OnModuleDestroy {
           cutoffIso,
           limit,
         );
-      case 'tournaments':
-        return this.expiredIdsSql('tournaments', 'tournament_id', 'deleted_at', cutoffIso, limit);
       case 'friendships':
         return this.expiredIdsSql('friendships', 'friendship_id', 'deleted_at', cutoffIso, limit);
       case 'blocked_users':
         return this.expiredIdsSql('blocked_users', 'block_id', 'deleted_at', cutoffIso, limit);
       case 'category_follows':
         return this.expiredIdsSql('category_follows', 'follow_id', 'deleted_at', cutoffIso, limit);
-      case 'tag_follows':
-        return this.expiredIdsSql('tag_follows', 'follow_id', 'deleted_at', cutoffIso, limit);
       case 'categories':
         return this.expiredIdsSql('categories', 'category_id', 'deleted_at', cutoffIso, limit);
-      case 'tags':
-        return this.expiredIdsSql('tags', 'tag_id', 'deleted_at', cutoffIso, limit);
     }
   }
 

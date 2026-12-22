@@ -19,7 +19,6 @@ import {
   quizVersions,
   quizQuestions,
   quizAnswerOptions,
-  quizTags,
   quizStats,
   quizAttempts,
   quizAttemptAnswers,
@@ -31,7 +30,7 @@ import {
   quizInstancePlayers,
 } from './schema';
 import { users } from '../auth/schema';
-import { categories, commentRows, tags } from '..';
+import { categories, commentRows } from '..';
 
 export const quizzesRelations = relations(quizzes, ({ one, many }) => ({
   user: one(users, {
@@ -46,7 +45,6 @@ export const quizzesRelations = relations(quizzes, ({ one, many }) => ({
   quizVersions: many(quizVersions, {
     relationName: 'quizVersions_quizId_quizzes_quizId',
   }),
-  quizTags: many(quizTags),
   category: one(categories, {
     fields: [quizzes.categoryId],
     references: [categories.categoryId],
@@ -92,17 +90,6 @@ export const quizAnswerOptionsRelations = relations(quizAnswerOptions, ({ one, m
   }),
   quizAttemptAnswers: many(quizAttemptAnswers),
   quizAttemptEvents: many(quizAttemptEvents),
-}));
-
-export const quizTagsRelations = relations(quizTags, ({ one }) => ({
-  quiz: one(quizzes, {
-    fields: [quizTags.quizId],
-    references: [quizzes.quizId],
-  }),
-  tag: one(tags, {
-    fields: [quizTags.tagId],
-    references: [tags.tagId],
-  }),
 }));
 
 export const quizStatsRelations = relations(quizStats, ({ one }) => ({

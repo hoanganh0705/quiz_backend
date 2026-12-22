@@ -33,6 +33,14 @@ export class QuizQuestionAuthorDto {
   questionText!: string;
 
   @ApiPropertyOptional({
+    description: 'Optional overall explanation shown after completing the attempt',
+    type: String,
+    nullable: true,
+    example: 'console.log is part of the Console API used for debugging output.',
+  })
+  explanation!: string | null;
+
+  @ApiPropertyOptional({
     description: 'Optional image URL',
     type: String,
     format: 'uri',

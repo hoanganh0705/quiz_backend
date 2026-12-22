@@ -28,6 +28,7 @@ export class QuizQuestionAuthorResponseMapper {
       quizVersionId: question.quizVersionId,
       position: question.position,
       questionText: question.questionText,
+      explanation: question.explanation,
       imageUrl: question.imageUrl,
       createdAt: question.createdAt,
       updatedAt: question.updatedAt,
@@ -37,6 +38,7 @@ export class QuizQuestionAuthorResponseMapper {
         position: option.position,
         value: option.value,
         isCorrect: option.isCorrect,
+        explanation: option.explanation,
         createdAt: option.createdAt,
       })),
     };

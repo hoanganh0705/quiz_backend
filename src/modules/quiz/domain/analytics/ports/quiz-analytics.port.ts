@@ -3,7 +3,6 @@ import type {
   CreatorAnalytics,
   PopularQuiz,
   QuizAnalytics,
-  TagAnalytics,
   TrendingQuiz,
 } from '../types';
 
@@ -15,7 +14,6 @@ export interface QuizAnalyticsPort {
   getPopularQuizzes(limit: number, categoryId?: string): Promise<PopularQuiz[]>;
   getCategoryAnalytics(categoryId: string): Promise<CategoryAnalytics | null>;
   getCreatorAnalytics(userId: string): Promise<CreatorAnalytics | null>;
-  getTagAnalytics(tagId: string): Promise<TagAnalytics | null>;
   recomputeBookmarkCount(quizId: string): Promise<void>;
   deleteQuizMetrics(quizId: string): Promise<void>;
   invalidateCategoryAnalytics(categoryId: string): Promise<void>;

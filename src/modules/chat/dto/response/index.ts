@@ -4,5 +4,7 @@ export {
   ConversationSummaryDto,
   DeleteMessageResponseDto,
   DirectMessageDto,
+  DirectMessageReactionDto,
   MarkReadResponseDto,
+  ToggleReactionResponseDto,
 } from './chat-response.dto';

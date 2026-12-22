@@ -28,6 +28,7 @@ const QUIZ_QUESTION_JOIN_PROJECTION = {
   quizVersionId: quizQuestions.quizVersionId,
   position: quizQuestions.position,
   questionText: quizQuestions.questionText,
+  explanation: quizQuestions.explanation,
   imageUrl: quizQuestions.imageUrl,
   createdAt: quizQuestions.createdAt,
   updatedAt: quizQuestions.updatedAt,
@@ -35,6 +36,7 @@ const QUIZ_QUESTION_JOIN_PROJECTION = {
   optionPosition: quizAnswerOptions.position,
   optionValue: quizAnswerOptions.value,
   optionIsCorrect: quizAnswerOptions.isCorrect,
+  optionExplanation: quizAnswerOptions.explanation,
   optionCreatedAt: quizAnswerOptions.createdAt,
 };
 
@@ -115,6 +117,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
     quizVersionId: string;
     position: number;
     questionText: string;
+    explanation?: string | null;
     imageUrl: string | null;
     createdAt: string;
     updatedAt: string;
@@ -122,6 +125,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
       position: number;
       value: string;
       isCorrect: boolean;
+      explanation?: string | null;
       createdAt: string;
     }[];
   }): Promise<{ questionId: string }> {
@@ -145,6 +149,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
             quizVersionId: params.quizVersionId,
             position: params.position,
             questionText: params.questionText,
+            explanation: params.explanation ?? null,
             imageUrl: params.imageUrl,
             createdAt: params.createdAt,
             updatedAt: params.updatedAt,
@@ -159,6 +164,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
             position: option.position,
             value: option.value,
             isCorrect: option.isCorrect,
+            explanation: option.explanation ?? null,
             createdAt: option.createdAt,
           })),
         );
@@ -177,6 +183,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
       quizVersionId: string;
       position: number;
       questionText: string;
+      explanation?: string | null;
       imageUrl: string | null;
       createdAt: string;
       updatedAt: string;
@@ -184,6 +191,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
         position: number;
         value: string;
         isCorrect: boolean;
+        explanation?: string | null;
         createdAt: string;
       }[];
     }[],
@@ -208,6 +216,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
           quizVersionId: q.quizVersionId,
           position: q.position,
           questionText: q.questionText,
+          explanation: q.explanation ?? null,
           imageUrl: q.imageUrl,
           createdAt: q.createdAt,
           updatedAt: q.updatedAt,
@@ -224,6 +233,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
             position: o.position,
             value: o.value,
             isCorrect: o.isCorrect,
+            explanation: o.explanation ?? null,
             createdAt: o.createdAt,
           })),
         );
@@ -253,12 +263,14 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
   async updateQuestionWithOptions(params: {
     questionId: string;
     questionText: string;
+    explanation?: string | null;
     imageUrl: string | null;
     updatedAt: string;
     answerOptions: {
       position: number;
       value: string;
       isCorrect: boolean;
+      explanation?: string | null;
       createdAt: string;
     }[];
   }): Promise<boolean> {
@@ -286,6 +298,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
           .update(quizQuestions)
           .set({
             questionText: params.questionText,
+            explanation: params.explanation ?? null,
             imageUrl: params.imageUrl,
             updatedAt: params.updatedAt,
           })
@@ -306,6 +319,7 @@ export class QuizQuestionRepository implements QuizQuestionRepositoryPort {
             position: option.position,
             value: option.value,
             isCorrect: option.isCorrect,
+            explanation: option.explanation ?? null,
             createdAt: option.createdAt,
           })),
         );

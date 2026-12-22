@@ -21,7 +21,14 @@ import {
   DailyChallengeConflictError,
   DailyChallengeNotFoundError,
 } from '../domain/errors/daily-challenge.errors';
-import { computeDailyChallengeStreak } from '../domain/daily-challenge-streak.util';
+import {
+  MAX_STREAK_FREEZES,
+  STREAK_FREEZE_MILESTONES,
+  computeDailyChallengeStreak,
+  getNextFreezeMilestone,
+  resolveEarnedFreezeMilestone,
+  shouldAutoApplyYesterdayFreeze,
+} from '../domain/daily-challenge-streak.util';
 import { DailyChallengeDomainEventBus } from '../domain/events/daily-challenge-domain.event-bus';
 import { DailyChallengeCompletedEvent } from '../domain/events/daily-challenge-domain.events';
 import { createCorrelationId, getCorrelationId } from '@/common/interceptors/correlation-id';
@@ -30,6 +37,7 @@ import {
   SKIPPED_ANSWER_SENTINEL,
   type DailyChallengeDifficulty,
   type DailyChallengeHistoryItem,
+  type DailyChallengeStreakFreezeSnapshot,
 } from '../domain/types/daily-challenge.types';
 import {
   DAILY_CHALLENGE_OUTBOX_PORT,
@@ -58,25 +66,37 @@ export class DailyChallengeApplicationService {
     if (!row) {
       const expired = await this.repository.findMostRecentExpired(nowIso);
       if (expired) {
-        const completedDates = userId
-          ? await this.repository.getCompletedChallengeDatesDesc(userId, today)
-          : [];
-        const streak = userId ? computeDailyChallengeStreak(completedDates, today) : null;
-        return this.buildResponseDto(expired, userId, 'expired', null, streak);
+        const streakState = userId
+          ? await this.resolveUserStreakState(userId, today, nowIso)
+          : null;
+        return this.buildResponseDto(
+          expired,
+          userId,
+          'expired',
+          null,
+          streakState?.streak ?? null,
+          streakState?.streakFreeze ?? null,
+        );
       }
       throw new DailyChallengeNotFoundError();
     }
 
-    const [attempt, completedDates] = userId
+    const [attempt, streakState] = userId
       ? await Promise.all([
           this.repository.findAttempt(row.challengeId, userId),
-          this.repository.getCompletedChallengeDatesDesc(userId, today),
+          this.resolveUserStreakState(userId, today, nowIso),
         ])
-      : [null, []];
+      : [null, null];
     const status = attempt?.completedAt ? 'completed' : 'pending';
-    const streak = userId ? computeDailyChallengeStreak(completedDates, today) : null;
 
-    return this.buildResponseDto(row, userId, status, attempt, streak);
+    return this.buildResponseDto(
+      row,
+      userId,
+      status,
+      attempt,
+      streakState?.streak ?? null,
+      streakState?.streakFreeze ?? null,
+    );
   }
 
   async getHistory(
@@ -167,6 +187,30 @@ export class DailyChallengeApplicationService {
         currentQuestion.optionId === answer &&
         currentQuestion.optionIsCorrect === true;
 
+      let explanation: string | null = currentQuestion.explanation ?? null;
+      let correctOptionExplanation: string | null = currentQuestion.optionExplanation ?? null;
+      let selectedOptionExplanation: string | null =
+        answer !== null && currentQuestion.optionId === answer
+          ? (currentQuestion.optionExplanation ?? null)
+          : null;
+
+      if (typeof this.quizQuestionRepository.getQuestionById === 'function') {
+        const optionRows = await this.quizQuestionRepository.getQuestionById(
+          currentQuestion.questionId,
+        );
+        if (Array.isArray(optionRows) && optionRows.length > 0) {
+          explanation = optionRows[0]?.explanation ?? explanation;
+          const correctRow = optionRows.find((r) => r.optionIsCorrect === true);
+          if (correctRow) {
+            correctOptionExplanation = correctRow.optionExplanation ?? correctOptionExplanation;
+          }
+          if (answer !== null) {
+            const selectedRow = optionRows.find((r) => r.optionId === answer);
+            selectedOptionExplanation = selectedRow?.optionExplanation ?? null;
+          }
+        }
+      }
+
       const nextAnswers = this.buildNextAnswers(attempt?.answers ?? [], nextIndex, answer);
       const nextQuestionIndex = nextIndex + 1;
       const completed = nextQuestionIndex >= totalQuestions;
@@ -228,12 +272,29 @@ export class DailyChallengeApplicationService {
         totalQuestions,
         completed,
         scorePercent: scorePercent !== null ? Number(scorePercent) : null,
+        explanation,
+        selectedOptionExplanation,
+        correctOptionExplanation,
       };
     });
 
     // Emit in-process domain event only after the DB transaction commits.
     if (completedEvent !== null) {
       this.eventBus.emitCompleted(completedEvent);
+    }
+
+    if (response.completed) {
+      const streakState = await this.resolveUserStreakState(
+        userId,
+        today,
+        new Date().toISOString(),
+        { awardMilestones: true, includeTodayCompleted: true },
+      );
+      return {
+        ...response,
+        streak: streakState.streak,
+        streakFreeze: streakState.streakFreeze,
+      };
     }
 
     return response;
@@ -314,6 +375,110 @@ export class DailyChallengeApplicationService {
     return correct;
   }
 
+  private async resolveUserStreakState(
+    userId: string,
+    today: string,
+    nowIso: string,
+    options?: {
+      readonly awardMilestones?: boolean;
+      readonly includeTodayCompleted?: boolean;
+    },
+  ): Promise<{
+    streak: number;
+    streakFreeze: DailyChallengeStreakFreezeSnapshot | null;
+  }> {
+    const completedDatesRaw = await this.repository.getCompletedChallengeDatesDesc(userId, today);
+    const completedDates =
+      options?.includeTodayCompleted && !completedDatesRaw.some((d) => d.slice(0, 10) === today)
+        ? [today, ...completedDatesRaw]
+        : completedDatesRaw;
+
+    if (
+      typeof this.repository.getStreakFreezeBalance !== 'function' ||
+      typeof this.repository.getFrozenChallengeDatesDesc !== 'function'
+    ) {
+      return {
+        streak: computeDailyChallengeStreak(completedDates, today),
+        streakFreeze: null,
+      };
+    }
+
+    const [balance, initialFrozenDates] = await Promise.all([
+      this.repository.getStreakFreezeBalance(userId),
+      this.repository.getFrozenChallengeDatesDesc(userId, today),
+    ]);
+
+    let freezeCount = balance.freezeCount;
+    let lastMilestoneAwarded = balance.lastMilestoneAwarded;
+    let frozenDates = initialFrozenDates;
+    let freezeAppliedForDate: string | null = null;
+
+    const autoFreezeDate = shouldAutoApplyYesterdayFreeze(
+      completedDates,
+      frozenDates,
+      today,
+      freezeCount,
+    );
+    if (autoFreezeDate && typeof this.repository.consumeStreakFreezeForDate === 'function') {
+      const consumed = await this.repository.consumeStreakFreezeForDate({
+        userId,
+        frozenDate: autoFreezeDate,
+        nowIso,
+      });
+      freezeCount = consumed.freezeCount;
+      lastMilestoneAwarded = consumed.lastMilestoneAwarded;
+      if (consumed.applied) {
+        freezeAppliedForDate = autoFreezeDate;
+        frozenDates = [autoFreezeDate, ...frozenDates];
+      }
+    }
+
+    const streak = computeDailyChallengeStreak(completedDates, today, frozenDates);
+
+    if (
+      streak === 0 &&
+      lastMilestoneAwarded > 0 &&
+      typeof this.repository.resetStreakFreezeMilestone === 'function'
+    ) {
+      await this.repository.resetStreakFreezeMilestone(userId, nowIso);
+      lastMilestoneAwarded = 0;
+    }
+
+    let justEarnedMilestone: 3 | 7 | 14 | null = null;
+    if (options?.awardMilestones) {
+      const earnedMilestone = resolveEarnedFreezeMilestone(streak, lastMilestoneAwarded);
+      if (
+        earnedMilestone !== null &&
+        typeof this.repository.awardStreakFreezeMilestone === 'function'
+      ) {
+        const awarded = await this.repository.awardStreakFreezeMilestone({
+          userId,
+          milestone: earnedMilestone,
+          maxFreezes: MAX_STREAK_FREEZES,
+          nowIso,
+        });
+        freezeCount = awarded.freezeCount;
+        lastMilestoneAwarded = awarded.lastMilestoneAwarded;
+        if (awarded.awarded) {
+          justEarnedMilestone = earnedMilestone;
+        }
+      }
+    }
+
+    return {
+      streak,
+      streakFreeze: {
+        count: freezeCount,
+        maxCount: MAX_STREAK_FREEZES,
+        milestones: STREAK_FREEZE_MILESTONES,
+        nextMilestone: getNextFreezeMilestone(streak, lastMilestoneAwarded),
+        justEarnedMilestone,
+        freezeAppliedForDate,
+        frozenDates,
+      },
+    };
+  }
+
   private buildResponseDto(
     row: {
       challengeId: string;
@@ -332,6 +497,7 @@ export class DailyChallengeApplicationService {
     status: 'pending' | 'completed' | 'expired',
     attempt?: DailyChallengeAttemptRow | null,
     streak: number | null = null,
+    streakFreeze: DailyChallengeStreakFreezeSnapshot | null = null,
   ): DailyChallengeResponseDto {
     return {
       date: row.challengeDate,
@@ -350,6 +516,7 @@ export class DailyChallengeApplicationService {
       rank: null,
       categoryName: row.categoryName ?? null,
       streak,
+      ...(streakFreeze ? { streakFreeze } : {}),
     };
   }
 

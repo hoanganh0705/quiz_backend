@@ -9,3 +9,4 @@ export * from './abandon-attempt-response.dto';
 export * from './complete-attempt-response.dto';
 export * from './withdraw-answer-response.dto';
 export * from './attempt-review-response.dto';
+export * from './practice-missed-questions-response.dto';

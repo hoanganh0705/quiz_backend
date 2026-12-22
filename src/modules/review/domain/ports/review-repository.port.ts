@@ -76,7 +76,6 @@ export type ReviewDashboardRow = {
   totalReviews: number;
   averageRatingGiven: number;
   favoriteCategory: { categoryId: string; name: string } | null;
-  favoriteTag: { tagId: string; name: string } | null;
   lastUpdated: string | null;
 };
 

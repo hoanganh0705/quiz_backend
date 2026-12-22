@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { isPostgresForeignKeyViolation, resolvePgError } from '@/common/utils/db-error.util';
 import {
@@ -12,6 +12,8 @@ import {
 } from './ports/bookmark-collection-repository.port';
 import { QUIZ_REPOSITORY_PORT } from '@/modules/quiz/domain/ports';
 import { QuizNotFoundError } from '@/modules/quiz/domain/errors';
+import { EntitlementService } from '@/modules/vip/application/entitlement.service';
+import { VipRequiredCollectionLimitError } from '@/modules/vip/domain/errors/vip-domain.errors';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import {
   BookmarkCollectionNotFoundError,
@@ -64,6 +66,8 @@ export class BookmarkCommandService {
     private readonly eventBus: BookmarkDomainEventBusPort,
     @InjectPinoLogger(BookmarkCommandService.name)
     private readonly logger: PinoLogger,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   private async getOwnedCollectionOrThrow(
@@ -99,6 +103,16 @@ export class BookmarkCommandService {
   }
 
   async createCollection(user: JwtPayload, name: string, description: string | null | undefined) {
+    if (this.entitlementService) {
+      const { limits } = await this.entitlementService.getUserEntitlement(user.sub);
+      if (limits.maxBookmarkCollections !== null) {
+        const existingCount = await this.collectionRepository.countCollectionsByUser(user.sub);
+        if (existingCount >= limits.maxBookmarkCollections) {
+          throw new VipRequiredCollectionLimitError(limits.maxBookmarkCollections);
+        }
+      }
+    }
+
     const nowIso = new Date().toISOString();
 
     try {

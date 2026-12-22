@@ -10,10 +10,8 @@ import {
   quizAttempts,
   quizReviews,
   quizStats,
-  quizTags,
   quizVersions,
   quizzes,
-  tags,
 } from '@/core/database/schema';
 
 import { notDeleted } from '@/common/database/soft-delete.helper';
@@ -30,7 +28,6 @@ import type {
   PopularQuiz,
   QuizStatsRow,
   ReviewAggregation,
-  TagAnalytics,
   TrendingQuiz,
 } from '../../domain/analytics/types';
 
@@ -454,101 +451,7 @@ export class QuizAnalyticsRepository implements QuizAnalyticsRepositoryPort {
     };
   }
 
-  // ─── TAG ANALYTICS ──────────────────────────────────────────────────────────
-
-  async getTagAnalytics(tagId: string): Promise<TagAnalytics | null> {
-    const [tag] = await this.db
-      .select({ tagId: tags.tagId, name: tags.name })
-      .from(tags)
-      .where(and(eq(tags.tagId, tagId), notDeleted(tags.deletedAt)))
-      .limit(1);
-
-    if (!tag) return null;
-
-    const tagQuizIds = await this.db
-      .select({ quizId: quizTags.quizId })
-      .from(quizTags)
-      .innerJoin(quizzes, eq(quizTags.quizId, quizzes.quizId))
-      .where(
-        and(eq(quizTags.tagId, tagId), notDeleted(quizzes.deletedAt), eq(quizzes.isHidden, false)),
-      );
-
-    const quizIdList = tagQuizIds.map((t) => t.quizId);
-
-    if (quizIdList.length === 0) {
-      return {
-        tagId,
-        tagName: tag.name,
-        summary: {
-          totalQuizzes: 0,
-          activeQuizzes: 0,
-          totalAttempts: 0,
-          uniquePlayers: 0,
-          averageScore: 0,
-          averageRating: 0,
-        },
-        topQuizzes: [],
-        lastUpdated: new Date().toISOString(),
-      };
-    }
-
-    const stats = await this.db
-      .select()
-      .from(quizStats)
-      .where(inArray(quizStats.quizId, quizIdList));
-
-    return {
-      tagId,
-      tagName: tag.name,
-      summary: summarizeQuizStats(stats, quizIdList.length),
-      topQuizzes: await this.getPopularQuizzesByTag(5, quizIdList),
-      lastUpdated: new Date().toISOString(),
-    };
-  }
-
   // ─── HELPERS ────────────────────────────────────────────────────────────────
-
-  async getPopularQuizzesByTag(
-    limit: number,
-    tagQuizIds: string[],
-  ): Promise<TagAnalytics['topQuizzes']> {
-    if (tagQuizIds.length === 0) return [];
-
-    const results = await this.db
-      .select({
-        quizId: quizStats.quizId,
-        title: quizzes.title,
-        slug: quizzes.slug,
-        imageUrl: quizzes.imageUrl,
-        popularityScore: quizStats.popularityScore,
-        totalAttempts: quizStats.totalAttempts,
-        avgRating: quizStats.avgRating,
-        bookmarkCount: quizStats.bookmarkCount,
-      })
-      .from(quizStats)
-      .innerJoin(quizzes, eq(quizStats.quizId, quizzes.quizId))
-      .where(
-        and(
-          inArray(quizStats.quizId, tagQuizIds),
-          notDeleted(quizzes.deletedAt),
-          eq(quizzes.isHidden, false),
-        ),
-      )
-      .orderBy(desc(quizStats.popularityScore))
-      .limit(limit);
-
-    return results.map((row, i) => ({
-      rank: i + 1,
-      quizId: row.quizId,
-      title: row.title,
-      slug: row.slug,
-      imageUrl: row.imageUrl,
-      popularityScore: Number(row.popularityScore),
-      totalAttempts: Number(row.totalAttempts),
-      averageRating: Number(row.avgRating),
-      bookmarkCount: Number(row.bookmarkCount),
-    }));
-  }
 
   async getRecentAttemptsByQuiz(quizId: string, hours: number): Promise<number> {
     const since = new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();

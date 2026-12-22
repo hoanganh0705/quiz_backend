@@ -45,32 +45,24 @@ const makeService = (cache: InMemoryCache) => {
     getAnalytics: jest.fn().mockResolvedValue({ userId: 'u1' }),
     getRecentActivity: jest.fn().mockResolvedValue([]),
   };
-  const coin = {
-    getWallet: jest.fn().mockResolvedValue({ balance: 100 }),
-    listTransactions: jest.fn().mockResolvedValue([]),
-    getDailyEarnCapSum: jest.fn().mockResolvedValue(0),
-  };
+  const service = new UserProfileBundleService(summary as never, cache as never);
 
-  const service = new UserProfileBundleService(summary as never, coin as never, cache as never);
-
-  return { service, summary, coin };
+  return { service, summary };
 };
 
 describe('UserProfileBundleService (cached)', () => {
   it('runs the fetcher on the first call and reuses the cache on the second', async () => {
     const cache = new InMemoryCache();
-    const { service, summary, coin } = makeService(cache);
+    const { service, summary } = makeService(cache);
 
     const first = await service.getBundleForCurrentUser('u1', 'en');
     expect(first.summary).toEqual({ name: 'Alice' });
     expect(summary.getSummary).toHaveBeenCalledTimes(1);
-    expect(coin.getWallet).toHaveBeenCalledTimes(1);
 
     const second = await service.getBundleForCurrentUser('u1', 'en');
     expect(second.summary).toEqual({ name: 'Alice' });
     expect(second).toEqual(first);
     expect(summary.getSummary).toHaveBeenCalledTimes(1);
-    expect(coin.getWallet).toHaveBeenCalledTimes(1);
   });
 
   it('produces different cache keys for different locales', async () => {
@@ -111,7 +103,6 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
     const subscribe = jest.fn().mockReturnValue(unsubscribe);
     const service = new UserProfileBundleService(
       {} as never,
-      {} as never,
       cache as never,
       { subscribe } as never,
     );
@@ -127,17 +118,17 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
   it('invalidates the cache for the user that emitted a profile event', async () => {
     const cache = new InMemoryCache();
     await cache.set(
-      'user:profile-bundle:v1:u1:en-12345678',
+      'user:profile-bundle:v2:u1:en-12345678',
       JSON.stringify({ name: 'old' }),
       120_000,
     );
     await cache.set(
-      'user:profile-bundle:v1:u1:default',
+      'user:profile-bundle:v2:u1:default',
       JSON.stringify({ name: 'old-default' }),
       120_000,
     );
     await cache.set(
-      'user:profile-bundle:v1:u2:en-12345678',
+      'user:profile-bundle:v2:u2:en-12345678',
       JSON.stringify({ name: 'other' }),
       120_000,
     );
@@ -150,7 +141,6 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
 
     const service = new UserProfileBundleService(
       {} as never,
-      {} as never,
       cache as never,
       { subscribe } as never,
     );
@@ -161,9 +151,9 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
 
     await new Promise((resolve) => setImmediate(resolve));
 
-    expect(cache.store.has('user:profile-bundle:v1:u1:en-12345678')).toBe(false);
-    expect(cache.store.has('user:profile-bundle:v1:u1:default')).toBe(false);
-    expect(cache.store.has('user:profile-bundle:v1:u2:en-12345678')).toBe(true);
+    expect(cache.store.has('user:profile-bundle:v2:u1:en-12345678')).toBe(false);
+    expect(cache.store.has('user:profile-bundle:v2:u1:default')).toBe(false);
+    expect(cache.store.has('user:profile-bundle:v2:u2:en-12345678')).toBe(true);
   });
 
   it('ignores events without a string userId', async () => {
@@ -175,7 +165,6 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
     });
 
     const service = new UserProfileBundleService(
-      {} as never,
       {} as never,
       cache as never,
       { subscribe } as never,
@@ -192,12 +181,7 @@ describe('UserProfileBundleService — event-driven invalidation', () => {
 
   it('does not throw when the event bus is absent', () => {
     const cache = new InMemoryCache();
-    const service = new UserProfileBundleService(
-      {} as never,
-      {} as never,
-      cache as never,
-      undefined,
-    );
+    const service = new UserProfileBundleService({} as never, cache as never, undefined);
     expect(() => service.onModuleInit()).not.toThrow();
     expect(() => service.onModuleDestroy()).not.toThrow();
   });
@@ -213,18 +197,17 @@ describe('UserProfileBundleService.getBundleForUser — privacy enforcement', ()
         showStatistics: false,
         showActivity: false,
       }),
-      getSummary: jest.fn().mockResolvedValue({ userId: 'target-1', coinBalance: null }),
+      getSummary: jest.fn().mockResolvedValue({ userId: 'target-1' }),
       getAnalytics: jest.fn(),
       getRecentActivity: jest.fn(),
     };
-    const service = new UserProfileBundleService(summary as never, {} as never, cache as never);
+    const service = new UserProfileBundleService(summary as never, cache as never);
 
     const bundle = await service.getBundleForUser('target-1', null, 'en');
 
     expect(summary.assertProfileVisible).toHaveBeenCalledWith('target-1', null);
     expect(summary.getAnalytics).not.toHaveBeenCalled();
     expect(summary.getRecentActivity).not.toHaveBeenCalled();
-    expect(bundle.wallet).toBeNull();
     expect(bundle.recentActivity).toEqual([]);
     expect(bundle.analytics.summary).toEqual({
       totalAttempts: 0,

@@ -1,31 +1,30 @@
 import { Inject, Injectable, Optional } from '@nestjs/common';
 
-import { sql } from 'drizzle-orm';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { AuditLogService } from '@/common/audit/audit-log.service';
 import { getCorrelationId } from '@/common/interceptors/correlation-id';
 
-import { COIN_REPOSITORY_PORT } from '@/modules/coins/domain/ports/coin-repository.port';
+import { EntitlementService } from '@/modules/vip/application/entitlement.service';
+import { VIP_REPOSITORY_PORT } from '@/modules/vip/domain/ports/vip-repository.port';
 
 import {
   PaymentConcurrentModificationError,
   PaymentOrderNotFoundError,
+  PaymentRefundAmountExceededError,
   PaymentRefundNotAllowedError,
   PaymentRefundNotFoundError,
   PaymentRefundSelfNotAllowedError,
 } from '../domain/errors/payment-domain.errors';
 import { PAYMENT_REPOSITORY_PORT } from '../domain/ports/payment-repository.port';
-import { resolveTotalCoinsFromGrantConfig } from '../domain/services/grant-config.util';
 import { PaymentMetricsService } from '../domain/services/payment-metrics.service';
-import { computeRefundClawback } from '../domain/services/refund-clawback.policy';
 import { assertOrderTransition } from '../domain/state-machine/order-state-machine';
 import { assertRefundTransition } from '../domain/state-machine/refund-state-machine';
 import { PaymentFulfillmentRegistry } from '../infrastructure/fulfillment/payment-fulfillment.registry';
 import { PAYMENT_OUTBOX_EVENT_TYPES } from '../payment.constants';
 
-import type { CoinRepositoryPort } from '@/modules/coins/domain/ports/coin-repository.port';
-import type { PaymentRepositoryPort, PaymentTx } from '../domain/ports/payment-repository.port';
+import type { VipRepositoryPort } from '@/modules/vip/domain/ports/vip-repository.port';
+import type { PaymentRepositoryPort } from '../domain/ports/payment-repository.port';
 import type {
   PaymentOrderRow,
   PaymentRefundMethod,
@@ -50,8 +49,10 @@ export class PaymentRefundService {
     @InjectPinoLogger(PaymentRefundService.name)
     private readonly logger: PinoLogger,
     @Optional()
-    @Inject(COIN_REPOSITORY_PORT)
-    private readonly coinRepository?: CoinRepositoryPort,
+    @Inject(VIP_REPOSITORY_PORT)
+    private readonly vipRepository?: VipRepositoryPort,
+    @Optional()
+    private readonly entitlementService?: EntitlementService,
   ) {}
 
   async initiateRefund(params: {
@@ -59,7 +60,6 @@ export class PaymentRefundService {
     amountMinor: number;
     reason: string;
     refundMethod: PaymentRefundMethod;
-    allowPartialClawback: boolean;
     adminUserId: string;
     ipAddress?: string | null;
   }): Promise<PaymentRefundRow> {
@@ -68,7 +68,6 @@ export class PaymentRefundService {
       throw new PaymentOrderNotFoundError(params.orderId);
     }
 
-    // ADR-0033 financial operation isolation: admins may never refund their own order.
     if (orderPreview.userId === params.adminUserId) {
       this.metrics.recordRefund('refused_self');
       await this.auditLog.record({
@@ -88,7 +87,6 @@ export class PaymentRefundService {
       throw new PaymentOrderNotFoundError(params.orderId);
     }
 
-    const now = new Date();
     const refund = await this.repository.runInTransaction(async (tx) => {
       const order = await this.repository.lockOrderInTx(tx, params.orderId);
       if (!order) {
@@ -99,22 +97,10 @@ export class PaymentRefundService {
       }
 
       const aggregates = await this.repository.getRefundAggregatesInTx(tx, order.orderId);
-      const coinsWereGranted = order.orderType === 'coin_pack' && order.fulfillmentRef !== null;
-      const totalGrantedCoins = coinsWereGranted
-        ? resolveTotalCoinsFromGrantConfig(order.productSnapshot.grantConfig)
-        : 0;
-
-      const currentWalletBalance = await this.lockAndReadWalletBalanceInTx(tx, order.userId);
-
-      const clawbackPlan = computeRefundClawback({
-        orderAmountMinor: order.amountMinor,
-        alreadyCommittedRefundMinor: aggregates.committedRefundMinor,
-        requestedRefundMinor: params.amountMinor,
-        totalGrantedCoins,
-        alreadyClawedBackCoins: aggregates.clawedBackCoins,
-        currentWalletBalance,
-        allowPartialClawback: params.allowPartialClawback,
-      });
+      const remainingMinor = Math.max(0, order.amountMinor - aggregates.committedRefundMinor);
+      if (params.amountMinor <= 0 || params.amountMinor > remainingMinor) {
+        throw new PaymentRefundAmountExceededError(params.amountMinor, remainingMinor);
+      }
 
       const insertedRefund = await this.repository.insertRefundInTx(tx, {
         orderId: order.orderId,
@@ -124,31 +110,19 @@ export class PaymentRefundService {
         refundMethod: params.refundMethod,
         status: 'processing',
         reason: params.reason.trim(),
-        clawbackCoins: clawbackPlan.actualClawbackCoins,
-        unrecoveredCoins: clawbackPlan.unrecoveredCoins,
         initiatedByUserId: params.adminUserId,
-        metadata: {
-          allowPartialClawback: params.allowPartialClawback,
-          targetClawbackCoins: clawbackPlan.targetClawbackCoins,
-        },
+        metadata: {},
       });
 
-      let coinClawbackTxId: string | null = null;
-      if (clawbackPlan.actualClawbackCoins > 0) {
-        const fulfillmentHandler = this.fulfillmentRegistry.getHandler(order.orderType);
-        const clawbackResult = await fulfillmentHandler.clawbackInTx(tx, {
-          order,
-          refund: insertedRefund,
-          adminUserId: params.adminUserId,
-          now,
+      let vipRevokedEntitlementId: string | null = null;
+      if (order.orderType === 'subscription_pass' && this.vipRepository) {
+        const revocation = await this.vipRepository.revokeByOrderIdInTx(tx, {
+          paymentOrderId: order.orderId,
+          refundId: insertedRefund.refundId,
+          now: new Date(),
         });
-        coinClawbackTxId = clawbackResult.clawbackTxId;
-        if (coinClawbackTxId) {
-          await this.repository.attachRefundClawbackTxInTx(
-            tx,
-            insertedRefund.refundId,
-            coinClawbackTxId,
-          );
+        if (revocation.revoked) {
+          vipRevokedEntitlementId = revocation.entitlementId;
         }
       }
 
@@ -164,17 +138,17 @@ export class PaymentRefundService {
           refundId: insertedRefund.refundId,
           amountMinor: params.amountMinor,
           refundMethod: params.refundMethod,
-          clawbackCoins: clawbackPlan.actualClawbackCoins,
-          unrecoveredCoins: clawbackPlan.unrecoveredCoins,
           reason: params.reason.trim(),
+          ...(vipRevokedEntitlementId ? { vipRevokedEntitlementId } : {}),
         },
       });
 
-      return {
-        ...insertedRefund,
-        coinClawbackTxId,
-      };
+      return insertedRefund;
     });
+
+    if (orderPreview.orderType === 'subscription_pass') {
+      await this.entitlementService?.invalidateUserCache(orderPreview.userId);
+    }
 
     this.metrics.recordRefund('initiated');
     return refund;
@@ -250,7 +224,6 @@ export class PaymentRefundService {
           amountMinor: completedRefund.amountMinor,
           currency: completedRefund.currency,
           productName: updatedOrder.productSnapshot.name,
-          clawbackCoins: completedRefund.clawbackCoins,
           occurredAt: nowIso,
         },
         idempotencyKey: `payment:refund_completed:${completedRefund.refundId}`,
@@ -303,8 +276,7 @@ export class PaymentRefundService {
     adminUserId: string;
     ipAddress?: string | null;
   }): Promise<PaymentRefundRow> {
-    const now = new Date();
-    const nowIso = now.toISOString();
+    const nowIso = new Date().toISOString();
 
     return this.repository.runInTransaction(async (tx) => {
       const refund = await this.repository.findRefundByIdInTx(tx, params.refundId);
@@ -335,25 +307,6 @@ export class PaymentRefundService {
         throw new PaymentConcurrentModificationError('refund', params.refundId);
       }
 
-      if (refund.clawbackCoins > 0 && this.coinRepository) {
-        await this.coinRepository.applyDeltaInTx(tx, {
-          userId: order.userId,
-          delta: refund.clawbackCoins,
-          expectedDelta: refund.clawbackCoins,
-          reason: 'REFUND',
-          referenceType: 'payment_order',
-          referenceId: order.orderId,
-          idempotencyKey: `payment:refund_cancel:${refund.refundId}`,
-          now,
-          metadata: {
-            orderId: order.orderId,
-            refundId: refund.refundId,
-            cancelReason: params.reason.trim(),
-            adminUserId: params.adminUserId,
-          },
-        });
-      }
-
       await this.auditLog.recordWithExecutor(tx, {
         domain: 'payment',
         action: 'payment.refund.cancelled',
@@ -364,7 +317,6 @@ export class PaymentRefundService {
         metadata: {
           orderId: order.orderId,
           refundId: refund.refundId,
-          restoredCoins: refund.clawbackCoins,
           reason: params.reason.trim(),
         },
       });
@@ -429,8 +381,6 @@ export class PaymentRefundService {
           currency: fulfilledOrder.currency,
           productName: fulfilledOrder.productSnapshot.name,
           fulfillmentRef: fulfillment.fulfillmentRef,
-          coinsCredited: fulfillment.metadata?.coinsCredited,
-          newBalance: fulfillment.metadata?.newBalance,
           occurredAt: nowIso,
         },
         idempotencyKey: `payment:settled:${fulfilledOrder.orderId}`,
@@ -473,19 +423,10 @@ export class PaymentRefundService {
       throw new PaymentRefundSelfNotAllowedError(params.adminUserId);
     }
 
-    return fulfilled;
-  }
-
-  private async lockAndReadWalletBalanceInTx(tx: PaymentTx, userId: string): Promise<number> {
-    if (this.coinRepository) {
-      return this.coinRepository.getWalletBalanceForUpdateInTx(tx, userId);
+    if (fulfilled.orderType === 'subscription_pass') {
+      await this.entitlementService?.invalidateUserCache(fulfilled.userId);
     }
-    const walletResult = (await tx.execute(sql<{ balance: number | string }>`
-      SELECT balance
-      FROM user_wallets
-      WHERE user_id = ${userId}::uuid
-      FOR UPDATE
-    `)) as { rows: Array<{ balance: number | string }> };
-    return Number(walletResult.rows[0]?.balance ?? 0);
+
+    return fulfilled;
   }
 }

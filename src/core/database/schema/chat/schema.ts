@@ -77,9 +77,7 @@ export const conversationParticipants = pgTable(
     userId: uuid('user_id').notNull(),
     lastReadAt: timestamp('last_read_at', { withTimezone: true, mode: 'string' }),
     unreadCount: integer('unread_count').default(0).notNull(),
-    joinedAt: timestamp('joined_at', { withTimezone: true, mode: 'string' })
-      .defaultNow()
-      .notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   },
   (table) => [
     primaryKey({
@@ -148,6 +146,38 @@ export const directMessages = pgTable(
       columns: [table.senderId],
       foreignColumns: [users.userId],
       name: 'direct_messages_sender_id_fkey',
+    }).onDelete('cascade'),
+  ],
+);
+
+export const directMessageReactions = pgTable(
+  'direct_message_reactions',
+  {
+    messageId: uuid('message_id').notNull(),
+    userId: uuid('user_id').notNull(),
+    emoji: text('emoji').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.messageId, table.userId, table.emoji],
+      name: 'direct_message_reactions_pkey',
+    }),
+    index('idx_direct_message_reactions_message').using(
+      'btree',
+      table.messageId.asc().nullsLast().op('uuid_ops'),
+    ),
+    foreignKey({
+      columns: [table.messageId],
+      foreignColumns: [directMessages.messageId],
+      name: 'direct_message_reactions_message_id_fkey',
+    }).onDelete('cascade'),
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [users.userId],
+      name: 'direct_message_reactions_user_id_fkey',
     }).onDelete('cascade'),
   ],
 );

@@ -15,6 +15,7 @@ export interface AuthorView {
   username: string;
   displayName: string | null;
   avatarUrl: string | null;
+  isVip?: boolean;
 }
 
 export interface Comment {

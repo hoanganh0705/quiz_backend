@@ -13,6 +13,18 @@ export class UserSummaryResponseDto {
   @ApiProperty({ description: 'URL-friendly handle', example: 'alice_wonder' })
   username!: string;
 
+  @ApiProperty({ description: 'Whether the user currently holds an active VIP pass', example: false })
+  isVip!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Active VIP pass expiration timestamp (ISO 8601). Present only on `/me` responses.',
+    type: String,
+    format: 'date-time',
+    example: '2026-07-01T12:00:00.000Z',
+    nullable: true,
+  })
+  vipExpiresAt?: string | null;
+
   @ApiPropertyOptional({
     description: 'Display name',
     type: String,
@@ -154,15 +166,4 @@ export class UserSummaryResponseDto {
 
   @ApiProperty({ description: 'Number of mutual friends', example: 12 })
   friends!: number;
-
-  // ─── Coin economy ────────────────────────────────────────────────────────
-
-  @ApiPropertyOptional({
-    description:
-      'Cached coin balance from `user_wallets.balance`. `null` on public profiles of other users; 0 when the owner has never been credited.',
-    type: Number,
-    nullable: true,
-    example: 487,
-  })
-  coinBalance!: number | null;
 }

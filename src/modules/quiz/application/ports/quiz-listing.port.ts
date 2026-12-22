@@ -14,11 +14,6 @@ export const QUIZ_LISTING_PORT = Symbol('QUIZ_LISTING_PORT');
 export interface QuizListingPort {
   listQuizzes(dto: ListQuizzesQueryDto): Promise<QuizListResponseDto>;
 
-  listQuizzesByTag(params: {
-    tagIds: string[];
-    dto: ListQuizzesQueryDto;
-  }): Promise<QuizListResponseDto>;
-
   getFeaturedQuizzes(query: FeaturedQuizzesQueryDto): Promise<RelatedQuizzesResponseDto>;
 
   getTrendingQuizzes(limit: number, categoryId?: string): Promise<TrendingQuizItemDto[]>;

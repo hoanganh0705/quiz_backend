@@ -36,6 +36,8 @@ import type {
 import { and, eq, inArray, sql, count } from 'drizzle-orm';
 import { notDeleted } from '@/common/database/soft-delete.helper';
 
+import { isVipActiveAt } from '@/modules/vip/vip.constants';
+
 @Injectable()
 export class CommentRepository implements CommentRepositoryPort {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
@@ -86,6 +88,7 @@ export class CommentRepository implements CommentRepositoryPort {
         username: users.username,
         displayName: userProfiles.displayName,
         avatarUrl: userProfiles.avatarUrl,
+        vipExpiresAt: users.vipExpiresAt,
       })
       .from(commentRows)
       .leftJoin(users, eq(commentRows.authorId, users.userId))
@@ -103,6 +106,7 @@ export class CommentRepository implements CommentRepositoryPort {
         username: row.username ?? '',
         displayName: row.displayName,
         avatarUrl: row.avatarUrl,
+        isVip: isVipActiveAt(row.vipExpiresAt),
       },
       parentCommentId: row.parentCommentId,
       body: row.body,
@@ -141,6 +145,7 @@ export class CommentRepository implements CommentRepositoryPort {
         username: users.username,
         displayName: userProfiles.displayName,
         avatarUrl: userProfiles.avatarUrl,
+        vipExpiresAt: users.vipExpiresAt,
       })
       .from(commentRows)
       .leftJoin(users, eq(commentRows.authorId, users.userId))
@@ -159,6 +164,7 @@ export class CommentRepository implements CommentRepositoryPort {
         username: row.username ?? '',
         displayName: row.displayName,
         avatarUrl: row.avatarUrl,
+        isVip: isVipActiveAt(row.vipExpiresAt),
       },
       parentCommentId: row.parentCommentId,
       body: row.body,
@@ -599,6 +605,7 @@ export class CommentRepository implements CommentRepositoryPort {
         username: users.username,
         displayName: userProfiles.displayName,
         avatarUrl: userProfiles.avatarUrl,
+        vipExpiresAt: users.vipExpiresAt,
       })
       .from(users)
       .leftJoin(userProfiles, eq(users.userId, userProfiles.userId))
@@ -610,6 +617,7 @@ export class CommentRepository implements CommentRepositoryPort {
       username: row?.username ?? '',
       displayName: row?.displayName ?? null,
       avatarUrl: row?.avatarUrl ?? null,
+      isVip: isVipActiveAt(row?.vipExpiresAt),
     };
   }
 

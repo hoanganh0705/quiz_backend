@@ -82,3 +82,16 @@ export class SendMessageDto {
   @IsUUID()
   clientMessageId?: string;
 }
+
+export class ToggleReactionDto {
+  @ApiProperty({
+    description: 'Emoji reaction to toggle on the message',
+    example: '❤️',
+    minLength: 1,
+    maxLength: 16,
+  })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(16)
+  emoji!: string;
+}

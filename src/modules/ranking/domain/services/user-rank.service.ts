@@ -54,7 +54,7 @@ export class UserRankService {
 
     const global = await this.buildGlobalRanking(ranking);
     const peakRanks = this.getPeakRankInfo(ranking);
-    const badges = this.getBasicBadges(ranking);
+    const badges = this.getBasicBadges(ranking, global);
 
     return {
       global,
@@ -111,10 +111,12 @@ export class UserRankService {
     const rank = await this.rankingRepository.getUserRank(userId, period);
     if (rank === null) return undefined;
 
-    const totalParticipants = await this.rankingRepository.getTotalParticipants(period);
+    const [totalParticipants, nextRankXp, trendInfo] = await Promise.all([
+      this.rankingRepository.getTotalParticipants(period),
+      this.rankingRepository.getNextRankXp(period, rank),
+      this.computeTrendForPeriod(userId, period, rank),
+    ]);
     const percentile = calculatePercentile(rank, totalParticipants);
-
-    const nextRankXp = await this.rankingRepository.getNextRankXp(period, rank);
     const xpToNextRank = nextRankXp !== null ? nextRankXp - xp : null;
 
     return {
@@ -125,8 +127,8 @@ export class UserRankService {
       xp,
       xpToNextRank,
       nextRankXp,
-      trend: 'same',
-      trendAmount: null,
+      trend: trendInfo.trend,
+      trendAmount: trendInfo.trendAmount,
       period: this.toPeriodValue(period),
       resetInSeconds: this.computeResetInSeconds(period),
     };
@@ -162,9 +164,10 @@ export class UserRankService {
     const rank = await this.rankingRepository.getUserRank(ranking.userId, period);
     if (rank === null) return null;
 
-    const [totalParticipants, nextRankXp] = await Promise.all([
+    const [totalParticipants, nextRankXp, trendInfo] = await Promise.all([
       this.rankingRepository.getTotalParticipants(period),
       this.rankingRepository.getNextRankXp(period, rank),
+      this.computeTrendForPeriod(ranking.userId, period, rank),
     ]);
     const percentile = calculatePercentile(rank, totalParticipants);
     const xpToNextRank = nextRankXp !== null ? nextRankXp - xp : null;
@@ -177,9 +180,35 @@ export class UserRankService {
       xp,
       xpToNextRank,
       nextRankXp,
-      trend: 'same',
-      trendAmount: null,
+      trend: trendInfo.trend,
+      trendAmount: trendInfo.trendAmount,
     };
+  }
+
+  private async computeTrendForPeriod(
+    userId: string,
+    period: RankingPeriod,
+    currentRank: number,
+  ): Promise<{ trend: 'up' | 'down' | 'same' | 'new'; trendAmount: number | null }> {
+    if (typeof this.rankingRepository.getLatestRankSnapshots !== 'function') {
+      return { trend: 'same', trendAmount: null };
+    }
+
+    const snapshots = await this.rankingRepository.getLatestRankSnapshots({ userId, period });
+    const previousRank = snapshots.previous?.rank ?? null;
+
+    if (previousRank === null) {
+      return { trend: 'new', trendAmount: null };
+    }
+
+    const delta = previousRank - currentRank;
+    if (delta > 0) {
+      return { trend: 'up', trendAmount: delta };
+    }
+    if (delta < 0) {
+      return { trend: 'down', trendAmount: Math.abs(delta) };
+    }
+    return { trend: 'same', trendAmount: 0 };
   }
 
   /**
@@ -192,6 +221,7 @@ export class UserRankService {
    * publicly queryable yet.
    */
   private getPeakRankInfo(ranking: {
+    allTimeXp: number;
     peakDailyRank: number | null;
     peakDailyRankAchievedAt: string | null;
     peakWeeklyRank: number | null;
@@ -201,6 +231,15 @@ export class UserRankService {
     peakAllTimeRank: number | null;
     peakAllTimeRankAchievedAt: string | null;
   }): PeakRanksResponseDto {
+    if (ranking.allTimeXp <= 0) {
+      return {
+        daily: null,
+        weekly: null,
+        monthly: null,
+        allTime: null,
+      };
+    }
+
     return {
       daily: this.toPeakRankDto(ranking.peakDailyRank, ranking.peakDailyRankAchievedAt),
       weekly: this.toPeakRankDto(ranking.peakWeeklyRank, ranking.peakWeeklyRankAchievedAt),
@@ -224,17 +263,36 @@ export class UserRankService {
    * Get basic badges (simplified).
    * Full badge logic should be via ACHIEVEMENT_PORT.
    */
-  private getBasicBadges(ranking: { lastActivityAt: string | null }): UserBadgesDto {
+  private getBasicBadges(
+    ranking: {
+      lastActivityAt: string | null;
+      allTimeXp: number;
+    },
+    global: GlobalRankingDto,
+  ): UserBadgesDto {
     const now = new Date();
     const lastActivity = ranking.lastActivityAt ? new Date(ranking.lastActivityAt) : null;
 
-    // Simplified badge calculation
+    // A player with 0 all-time XP has not placed on any leaderboard yet.
     const isActive =
-      lastActivity !== null && now.getTime() - lastActivity.getTime() < 7 * 24 * 60 * 60 * 1000;
+      ranking.allTimeXp > 0 &&
+      lastActivity !== null &&
+      now.getTime() - lastActivity.getTime() < 7 * 24 * 60 * 60 * 1000;
+
+    const positions = [global.weekly, global.monthly, global.allTime];
+    const isRisingStar =
+      ranking.allTimeXp > 0 &&
+      positions.some(
+        (pos) =>
+          pos !== null &&
+          pos.trend === 'up' &&
+          typeof pos.trendAmount === 'number' &&
+          pos.trendAmount >= 3,
+      );
 
     return {
-      isNew: false, // Requires user creation date
-      isRisingStar: false, // Requires ACHIEVEMENT_PORT
+      isNew: ranking.allTimeXp <= 0,
+      isRisingStar,
       isActive,
     };
   }

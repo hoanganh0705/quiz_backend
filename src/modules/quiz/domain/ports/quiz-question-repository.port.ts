@@ -3,6 +3,7 @@ export type QuizQuestionJoinRow = {
   quizVersionId: string;
   position: number;
   questionText: string;
+  explanation?: string | null;
   imageUrl: string | null;
   createdAt: string;
   updatedAt: string;
@@ -10,6 +11,7 @@ export type QuizQuestionJoinRow = {
   optionPosition: number | null;
   optionValue: string | null;
   optionIsCorrect: boolean | null;
+  optionExplanation?: string | null;
   optionCreatedAt: string | null;
 };
 
@@ -30,6 +32,7 @@ export interface QuizQuestionRepositoryPort {
     quizVersionId: string;
     position: number;
     questionText: string;
+    explanation?: string | null;
     imageUrl: string | null;
     createdAt: string;
     updatedAt: string;
@@ -37,6 +40,7 @@ export interface QuizQuestionRepositoryPort {
       position: number;
       value: string;
       isCorrect: boolean;
+      explanation?: string | null;
       createdAt: string;
     }[];
   }): Promise<{ questionId: string }>;
@@ -50,6 +54,7 @@ export interface QuizQuestionRepositoryPort {
       quizVersionId: string;
       position: number;
       questionText: string;
+      explanation?: string | null;
       imageUrl: string | null;
       createdAt: string;
       updatedAt: string;
@@ -57,6 +62,7 @@ export interface QuizQuestionRepositoryPort {
         position: number;
         value: string;
         isCorrect: boolean;
+        explanation?: string | null;
         createdAt: string;
       }[];
     }[],
@@ -74,12 +80,14 @@ export interface QuizQuestionRepositoryPort {
   updateQuestionWithOptions(params: {
     questionId: string;
     questionText: string;
+    explanation?: string | null;
     imageUrl: string | null;
     updatedAt: string;
     answerOptions: {
       position: number;
       value: string;
       isCorrect: boolean;
+      explanation?: string | null;
       createdAt: string;
     }[];
   }): Promise<boolean>;

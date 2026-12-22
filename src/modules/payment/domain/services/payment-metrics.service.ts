@@ -59,7 +59,7 @@ export class PaymentMetricsService {
     this.registry?.incPaymentCounter('refundsTotal', { outcome });
   }
 
-  setAuditDrift(kind: 'missing_coin_ledger' | 'refund_sum_drift', count: number): void {
+  setAuditDrift(kind: 'refund_sum_drift', count: number): void {
     this.registry?.setPaymentAuditDrift(kind, count);
   }
 

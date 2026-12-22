@@ -2,9 +2,13 @@ import { Inject, Injectable } from '@nestjs/common';
 
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
+import { EmailVerificationConfig } from '../config/email-verification-token.config';
+
+import { InvalidOtpError, OtpExpiredError, OtpMaxAttemptsExceededError } from './errors';
 import { CRYPTO_PROVIDER, type CryptoProvider } from './ports/crypto.provider';
 import { PASSWORD_PROVIDER, type PasswordProvider } from './ports/password.provider';
 import { AUTH_USER_REPOSITORY_PORT, type UserRepositoryPort } from './ports/user-repository.port';
+import { SecurityService } from './security.service';
 import { normalizeEmail, normalizeUsername } from './utils/normalization.utils';
 import { VerificationTokenService } from './verification-token.service';
 
@@ -18,9 +22,9 @@ import type {
 @Injectable()
 export class AuthRegistrationService {
   private static readonly RESEND_VERIFICATION_GENERIC_MESSAGE =
-    'If this email exists and is not verified, a verification email has been sent.';
+    'If this email exists and is not verified, a new verification code has been sent.';
   private static readonly REGISTER_GENERIC_MESSAGE =
-    'If your registration can be completed, a verification email will be sent.';
+    'If your registration can be completed, a verification code will be sent to your email.';
 
   constructor(
     @Inject(AUTH_USER_REPOSITORY_PORT)
@@ -30,6 +34,8 @@ export class AuthRegistrationService {
     @Inject(PASSWORD_PROVIDER)
     private readonly passwordProvider: PasswordProvider,
     private readonly verificationTokenService: VerificationTokenService,
+    private readonly securityService: SecurityService,
+    private readonly emailVerificationConfig: EmailVerificationConfig,
     @InjectPinoLogger(AuthRegistrationService.name) private readonly logger: PinoLogger,
   ) {}
 
@@ -49,10 +55,17 @@ export class AuthRegistrationService {
 
       if (!existingUser.isVerified) {
         try {
-          await this.verificationTokenService.issueAndSendVerificationToken(
+          const quota = await this.securityService.acquireVerificationOtpResendQuota(
             existingUser.userId,
-            existingUser.email,
+            this.emailVerificationConfig.otpResendCooldownSeconds,
+            this.emailVerificationConfig.otpResendHourlyLimit,
           );
+          if (quota === 'allowed') {
+            await this.verificationTokenService.issueAndSendVerificationOtp(
+              existingUser.userId,
+              existingUser.email,
+            );
+          }
         } catch (error) {
           this.logger.error({
             event: 'auth_register_existing_unverified_enqueue_failed',
@@ -83,7 +96,7 @@ export class AuthRegistrationService {
     }
 
     try {
-      await this.verificationTokenService.issueAndSendVerificationToken(
+      await this.verificationTokenService.issueAndSendVerificationOtp(
         createdUser.userId,
         createdUser.email,
       );
@@ -101,23 +114,50 @@ export class AuthRegistrationService {
   }
 
   async verifyEmail(command: VerifyEmailCommand): Promise<VerifyEmailResult> {
-    const tokenHash = this.cryptoService.hashSha256(command.token);
+    const normalizedEmail = normalizeEmail(command.email);
+    const emailHash = this.cryptoService.hashSha256(normalizedEmail);
+    await this.securityService.enforceVerifyEmailAccountRateLimit(emailHash);
+
     const nowIso = new Date().toISOString();
+    const outcome = await this.userRepository.verifyEmailWithOtp({
+      email: normalizedEmail,
+      nowIso,
+      verifyHash: ({ otpId, userId, storedHash }) =>
+        this.verificationTokenService.verifyOtpHash(otpId, userId, command.otp, storedHash),
+    });
 
-    const user: { userId: string; email: string } | null =
-      await this.userRepository.findUserByActiveVerificationToken(tokenHash, nowIso);
-    if (user) {
-      await this.userRepository.markEmailAsVerified(user.userId, nowIso);
-
-      this.logger.info({
-        event: 'auth_email_verified',
-        userId: user.userId,
-      });
+    switch (outcome.status) {
+      case 'verified':
+        this.logger.info({
+          event: 'auth_email_verified',
+          userId: outcome.userId,
+          otpId: outcome.otpId,
+        });
+        return {
+          message: 'Email verified successfully. You can now sign in.',
+        };
+      case 'expired':
+        this.logger.warn({
+          event: 'auth_email_verification_otp_expired',
+          userId: outcome.userId,
+          otpId: outcome.otpId,
+        });
+        throw new OtpExpiredError();
+      case 'max_attempts':
+        this.logger.warn({
+          event: 'auth_email_verification_otp_max_attempts',
+          userId: outcome.userId,
+          otpId: outcome.otpId,
+        });
+        throw new OtpMaxAttemptsExceededError();
+      case 'invalid':
+        this.logger.warn({
+          event: 'auth_email_verification_otp_invalid',
+          userId: outcome.userId,
+          otpId: outcome.otpId,
+        });
+        throw new InvalidOtpError();
     }
-
-    return {
-      message: 'Verification processed. If valid, your email is now verified.',
-    };
   }
 
   async resendVerificationEmail(
@@ -133,8 +173,20 @@ export class AuthRegistrationService {
       };
     }
 
+    const quota = await this.securityService.acquireVerificationOtpResendQuota(
+      foundUser.userId,
+      this.emailVerificationConfig.otpResendCooldownSeconds,
+      this.emailVerificationConfig.otpResendHourlyLimit,
+    );
+
+    if (quota === 'cooldown') {
+      return {
+        message: AuthRegistrationService.RESEND_VERIFICATION_GENERIC_MESSAGE,
+      };
+    }
+
     try {
-      await this.verificationTokenService.issueAndSendVerificationToken(
+      await this.verificationTokenService.issueAndSendVerificationOtp(
         foundUser.userId,
         foundUser.email,
       );

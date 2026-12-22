@@ -48,6 +48,19 @@ export class CreateQuizAnswerOptionDto {
   @ApiProperty({ description: 'Whether this is the correct answer', example: true })
   @IsBoolean()
   isCorrect!: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Optional explanation for why this answer option is correct or incorrect',
+    type: String,
+    maxLength: 1000,
+    nullable: true,
+    example: 'console.log writes messages to the standard output console.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => trimStringToNullIfBlank(value))
+  @IsString()
+  @MaxLength(1000)
+  explanation?: string | null;
 }
 
 export class CreateQuizQuestionDto {
@@ -72,6 +85,19 @@ export class CreateQuizQuestionDto {
   @MinLength(1)
   @MaxLength(2000)
   questionText!: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional overall explanation or rationale shown after completing the attempt',
+    type: String,
+    maxLength: 2000,
+    nullable: true,
+    example: 'console.log is part of the Console API used for debugging output.',
+  })
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => trimStringToNullIfBlank(value))
+  @IsString()
+  @MaxLength(2000)
+  explanation?: string | null;
 
   @ApiPropertyOptional({
     description: 'Optional image URL associated with the question',

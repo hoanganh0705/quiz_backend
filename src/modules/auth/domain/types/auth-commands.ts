@@ -11,7 +11,8 @@ export type RegisterCommand = {
 };
 
 export type VerifyEmailCommand = {
-  token: string;
+  email: string;
+  otp: string;
 };
 
 export type ResendVerificationEmailCommand = {

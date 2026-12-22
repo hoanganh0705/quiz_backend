@@ -13,7 +13,6 @@ import type {
   SearchCategoryResult,
   SearchCommentResult,
   SearchQuizResult,
-  SearchTagResult,
   SearchUserResult,
 } from '../domain';
 
@@ -87,14 +86,12 @@ export class SearchApplicationService {
       throw new BadRequestException('Search query must not be empty');
     }
 
-    const [usersResult, quizzesResult, commentResults, categoriesResult, tagsResult] =
-      await Promise.all([
-        this.searchUsers(query, limit),
-        this.searchQuizzes(query, limit),
-        this.searchComments(query, limit),
-        this.searchCategories(query, limit),
-        this.searchTags(query, limit),
-      ]);
+    const [usersResult, quizzesResult, commentResults, categoriesResult] = await Promise.all([
+      this.searchUsers(query, limit),
+      this.searchQuizzes(query, limit),
+      this.searchComments(query, limit),
+      this.searchCategories(query, limit),
+    ]);
 
     return {
       query,
@@ -105,7 +102,6 @@ export class SearchApplicationService {
       quizzes: quizzesResult,
       comments: commentResults,
       categories: categoriesResult,
-      tags: tagsResult,
     };
   }
 
@@ -221,24 +217,6 @@ export class SearchApplicationService {
     `);
 
     return rows.map(({ categoryId, name, slug }) => ({ categoryId, name, slug }));
-  }
-
-  private async searchTags(query: string, limit: number): Promise<SearchTagResult[]> {
-    const tagVector = sql`to_tsvector('simple', coalesce(t.name, '') || ' ' || coalesce(t.slug, ''))`;
-    const tagSearchCondition = this.buildSearchCondition({ sql: tagVector }, 'simple', query);
-    const tagRank = this.buildRankExpression({ sql: tagVector }, 'simple', query);
-    const rows = await this.executeTypedQuery<SearchTagResult>(sql`
-      SELECT
-        t.tag_id AS "tagId",
-        t.name AS "name"
-      FROM tags t
-      WHERE t.deleted_at IS NULL
-        AND ${tagSearchCondition}
-      ORDER BY ${tagRank} DESC, t.name ASC
-      LIMIT ${limit}
-    `);
-
-    return rows.map(({ tagId, name }) => ({ tagId, name }));
   }
 
   private buildExcerpt(body: string, query: string, maxLength = 160): string | null {

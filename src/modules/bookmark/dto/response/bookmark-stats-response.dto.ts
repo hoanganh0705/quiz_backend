@@ -15,21 +15,6 @@ export class BookmarkStatsFavoriteCategoryDto {
   slug!: string;
 }
 
-export class BookmarkStatsFavoriteTagDto {
-  @ApiProperty({
-    description: 'Tag identifier',
-    format: 'uuid',
-    example: '550e8400-e29b-71d4-a716-446655440002',
-  })
-  tagId!: string;
-
-  @ApiProperty({ description: 'Tag display name', example: 'Physics' })
-  name!: string;
-
-  @ApiProperty({ description: 'Tag URL slug', example: 'physics' })
-  slug!: string;
-}
-
 export class BookmarkStatsResponseDto {
   @ApiProperty({
     description: 'Total number of bookmark collections owned by the user',
@@ -49,11 +34,4 @@ export class BookmarkStatsResponseDto {
     nullable: true,
   })
   favoriteCategory!: BookmarkStatsFavoriteCategoryDto | null;
-
-  @ApiPropertyOptional({
-    description: 'Tag with the most bookmarked quizzes. Null if no bookmarks exist.',
-    type: () => BookmarkStatsFavoriteTagDto,
-    nullable: true,
-  })
-  favoriteTag!: BookmarkStatsFavoriteTagDto | null;
 }

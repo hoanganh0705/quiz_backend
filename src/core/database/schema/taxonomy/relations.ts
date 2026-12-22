@@ -1,11 +1,7 @@
 // =============================================================================
 // Taxonomy bounded context — relations
 //
-// All four taxonomy tables anchor on a small set of joins:
-//   - tags are the catalog; both have many
-//     follow-through rows
-//   - *Follows tables each point back to their user and their
-//     category/tag
+// Category relations include quizzes and category follows.
 //
 // Cross-domain relations are imported via live bindings from the barrel
 // (`..`) so this file can reference tables that are still inline
@@ -16,19 +12,13 @@
 
 import { relations } from 'drizzle-orm/relations';
 
-import { categories, categoryFollows, tagFollows, tags } from './schema';
+import { categories, categoryFollows } from './schema';
 import { users } from '../auth/schema';
-import { quizTags, quizzes, tournaments } from '..';
+import { quizzes } from '..';
 
 export const categoriesRelations = relations(categories, ({ many }) => ({
   quizzes: many(quizzes),
-  tournaments: many(tournaments),
   categoryFollows: many(categoryFollows),
-}));
-
-export const tagsRelations = relations(tags, ({ many }) => ({
-  quizTags: many(quizTags),
-  tagFollows: many(tagFollows),
 }));
 
 export const categoryFollowsRelations = relations(categoryFollows, ({ one }) => ({
@@ -39,16 +29,5 @@ export const categoryFollowsRelations = relations(categoryFollows, ({ one }) => 
   category: one(categories, {
     fields: [categoryFollows.categoryId],
     references: [categories.categoryId],
-  }),
-}));
-
-export const tagFollowsRelations = relations(tagFollows, ({ one }) => ({
-  user: one(users, {
-    fields: [tagFollows.userId],
-    references: [users.userId],
-  }),
-  tag: one(tags, {
-    fields: [tagFollows.tagId],
-    references: [tags.tagId],
   }),
 }));

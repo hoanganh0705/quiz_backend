@@ -12,6 +12,7 @@ export interface UserMeRow {
   xpTotal: number;
   currentStreak: number;
   longestStreak: number;
+  vipExpiresAt?: string | null;
   settings: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
@@ -66,7 +67,6 @@ export interface UserRepositoryPort {
     showAchievements: boolean;
     showActivity: boolean;
     showRankImprovement: boolean;
-    showTournamentActivity: boolean;
   } | null>;
   getUserRanking(userId: string): Promise<UserRankingRow | null>;
   createUserRanking(userId: string): Promise<UserRankingRow>;
@@ -100,7 +100,6 @@ export interface UserRepositoryPort {
       showAchievements?: boolean;
       showActivity?: boolean;
       showRankImprovement?: boolean;
-      showTournamentActivity?: boolean;
     },
     nowIso: string,
   ): Promise<UserMeRow | null>;

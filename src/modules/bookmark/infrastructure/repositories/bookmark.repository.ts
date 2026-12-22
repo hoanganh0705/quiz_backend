@@ -7,8 +7,6 @@ import {
   bookmarkedQuizzes,
   categories,
   quizzes,
-  quizTags,
-  tags,
 } from '@/core/database/schema';
 import { notDeleted } from '@/common/database/soft-delete.helper';
 import type {
@@ -21,7 +19,6 @@ import type {
   RecentBookmarkRow,
   BulkBookmarkMutationRow,
 } from '@/modules/bookmark/domain/ports';
-import type { BookmarkCollectionAnalytics } from '@/modules/bookmark/domain/types/bookmark-collection-analytics';
 import { BookmarkNotFoundError } from '@/modules/bookmark/domain/errors';
 import { BOOKMARK_NOT_FOUND_MESSAGE } from '@/modules/bookmark/bookmark.constants';
 import {
@@ -344,164 +341,8 @@ export class BookmarkRepository implements BookmarkRepositoryPort {
     return updated;
   }
 
-  async getCollectionAnalytics(collectionId: string): Promise<BookmarkCollectionAnalytics | null> {
-    const [collection] = await this.db
-      .select({
-        collectionId: bookmarkCollections.collectionId,
-        collectionName: bookmarkCollections.name,
-        updatedAt: bookmarkCollections.updatedAt,
-      })
-      .from(bookmarkCollections)
-      .where(eq(bookmarkCollections.collectionId, collectionId))
-      .limit(1);
-
-    if (!collection) {
-      return null;
-    }
-
-    const [summary, topCategories, topTags] = await Promise.all([
-      this.db
-        .select({
-          totalBookmarks: sql<number>`COUNT(DISTINCT ${bookmarkedQuizzes.bookmarkId})::int`,
-          totalQuizzes: sql<number>`COUNT(DISTINCT ${bookmarkedQuizzes.quizId})::int`,
-          averageQuizRating: sql<number>`COALESCE((
-            SELECT ROUND(AVG(qr.rating::numeric), 2)
-            FROM quiz_reviews qr
-            INNER JOIN bookmarked_quizzes bq2 ON bq2.quiz_id = qr.quiz_id
-            INNER JOIN quizzes q2 ON q2.quiz_id = bq2.quiz_id AND q2.deleted_at IS NULL
-            WHERE bq2.collection_id = ${collectionId}
-              AND qr.deleted_at IS NULL
-          ), 0)`,
-          uniqueCategories: sql<number>`COUNT(DISTINCT ${categories.categoryId})::int`,
-          uniqueTags: sql<number>`COUNT(DISTINCT ${tags.tagId})::int`,
-        })
-        .from(bookmarkCollections)
-        .leftJoin(
-          bookmarkedQuizzes,
-          eq(bookmarkCollections.collectionId, bookmarkedQuizzes.collectionId),
-        )
-        .leftJoin(
-          quizzes,
-          and(eq(bookmarkedQuizzes.quizId, quizzes.quizId), notDeleted(quizzes.deletedAt)),
-        )
-        .leftJoin(
-          categories,
-          and(eq(quizzes.categoryId, categories.categoryId), notDeleted(categories.deletedAt)),
-        )
-        .leftJoin(quizTags, eq(quizzes.quizId, quizTags.quizId))
-        .leftJoin(tags, and(eq(quizTags.tagId, tags.tagId), notDeleted(tags.deletedAt)))
-        .where(eq(bookmarkCollections.collectionId, collectionId)),
-      this.db.execute<{
-        category_id: string;
-        name: string;
-        slug: string;
-        bookmark_count: number | string;
-      }>(sql`
-        SELECT category_id, name, slug, bookmark_count
-        FROM (
-          SELECT
-            ${categories.categoryId} AS category_id,
-            ${categories.name} AS name,
-            ${categories.slug} AS slug,
-            COUNT(${bookmarkedQuizzes.bookmarkId})::int AS bookmark_count
-          FROM ${bookmarkedQuizzes}
-          INNER JOIN ${bookmarkCollections}
-            ON ${bookmarkedQuizzes.collectionId} = ${bookmarkCollections.collectionId}
-          INNER JOIN ${quizzes}
-            ON ${bookmarkedQuizzes.quizId} = ${quizzes.quizId}
-          INNER JOIN ${categories}
-            ON ${quizzes.categoryId} = ${categories.categoryId}
-          WHERE ${bookmarkCollections.collectionId} = ${collectionId}::uuid
-            AND ${quizzes.deletedAt} IS NULL
-            AND ${categories.deletedAt} IS NULL
-          GROUP BY ${categories.categoryId}, ${categories.name}, ${categories.slug}
-        ) ranked
-        ORDER BY bookmark_count DESC, name ASC
-        LIMIT 20
-      `),
-      this.db.execute<{
-        tag_id: string;
-        name: string;
-        slug: string;
-        bookmark_count: number | string;
-      }>(sql`
-        SELECT tag_id, name, slug, bookmark_count
-        FROM (
-          SELECT
-            ${tags.tagId} AS tag_id,
-            ${tags.name} AS name,
-            ${tags.slug} AS slug,
-            COUNT(${bookmarkedQuizzes.bookmarkId})::int AS bookmark_count
-          FROM ${bookmarkedQuizzes}
-          INNER JOIN ${bookmarkCollections}
-            ON ${bookmarkedQuizzes.collectionId} = ${bookmarkCollections.collectionId}
-          INNER JOIN ${quizzes}
-            ON ${bookmarkedQuizzes.quizId} = ${quizzes.quizId}
-          INNER JOIN ${quizTags}
-            ON ${quizzes.quizId} = ${quizTags.quizId}
-          INNER JOIN ${tags}
-            ON ${quizTags.tagId} = ${tags.tagId}
-          WHERE ${bookmarkCollections.collectionId} = ${collectionId}::uuid
-            AND ${quizzes.deletedAt} IS NULL
-            AND ${tags.deletedAt} IS NULL
-          GROUP BY ${tags.tagId}, ${tags.name}, ${tags.slug}
-        ) ranked
-        ORDER BY bookmark_count DESC, name ASC
-        LIMIT 20
-      `),
-    ]);
-
-    type TopCategoryRow = {
-      category_id: string;
-      name: string;
-      slug: string;
-      bookmark_count: number | string;
-    };
-    type TopTagRow = {
-      tag_id: string;
-      name: string;
-      slug: string;
-      bookmark_count: number | string;
-    };
-    type SummaryRow = {
-      totalBookmarks: number | null;
-      totalQuizzes: number | null;
-      averageQuizRating: number | null;
-      uniqueCategories: number | null;
-      uniqueTags: number | null;
-    };
-    const topCategoryRows = (topCategories as unknown as { rows: TopCategoryRow[] }).rows ?? [];
-    const topTagRows = (topTags as unknown as { rows: TopTagRow[] }).rows ?? [];
-    const summaryRow = (summary as SummaryRow[])[0];
-
-    return {
-      collectionId: collection.collectionId,
-      collectionName: collection.collectionName,
-      summary: {
-        totalBookmarks: Number(summaryRow?.totalBookmarks ?? 0),
-        totalQuizzes: Number(summaryRow?.totalQuizzes ?? 0),
-        averageQuizRating: Number(summaryRow?.averageQuizRating ?? 0),
-        uniqueCategories: Number(summaryRow?.uniqueCategories ?? 0),
-        uniqueTags: Number(summaryRow?.uniqueTags ?? 0),
-      },
-      topCategories: topCategoryRows.map((category) => ({
-        categoryId: category.category_id,
-        name: category.name,
-        slug: category.slug,
-        bookmarkCount: Number(category.bookmark_count),
-      })),
-      topTags: topTagRows.map((tag) => ({
-        tagId: tag.tag_id,
-        name: tag.name,
-        slug: tag.slug,
-        bookmarkCount: Number(tag.bookmark_count),
-      })),
-      lastUpdated: collection.updatedAt,
-    };
-  }
-
   async getUserBookmarkStats(userId: string): Promise<UserBookmarkStatsRow> {
-    const [summary, favoriteCategory, favoriteTag] = await Promise.all([
+    const [summary, favoriteCategory] = await Promise.all([
       this.db
         .select({
           totalCollections: sql<number>`COUNT(DISTINCT ${bookmarkCollections.collectionId})::int`,
@@ -536,35 +377,10 @@ export class BookmarkRepository implements BookmarkRepositoryPort {
         .groupBy(categories.categoryId, categories.name, categories.slug)
         .orderBy(desc(count()), categories.name)
         .limit(1),
-      this.db
-        .select({
-          tagId: tags.tagId,
-          name: tags.name,
-          slug: tags.slug,
-        })
-        .from(bookmarkCollections)
-        .innerJoin(
-          bookmarkedQuizzes,
-          eq(bookmarkCollections.collectionId, bookmarkedQuizzes.collectionId),
-        )
-        .innerJoin(quizzes, eq(bookmarkedQuizzes.quizId, quizzes.quizId))
-        .innerJoin(quizTags, eq(quizzes.quizId, quizTags.quizId))
-        .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-        .where(
-          and(
-            eq(bookmarkCollections.userId, userId),
-            notDeleted(quizzes.deletedAt),
-            notDeleted(tags.deletedAt),
-          ),
-        )
-        .groupBy(tags.tagId, tags.name, tags.slug)
-        .orderBy(desc(count()), tags.name)
-        .limit(1),
     ]);
 
     const summaryRow = summary[0];
     const categoryRow = favoriteCategory[0];
-    const tagRow = favoriteTag[0];
 
     return {
       totalCollections: Number(summaryRow?.totalCollections ?? 0),
@@ -574,13 +390,6 @@ export class BookmarkRepository implements BookmarkRepositoryPort {
             categoryId: categoryRow.categoryId,
             name: categoryRow.name,
             slug: categoryRow.slug,
-          }
-        : null,
-      favoriteTag: tagRow
-        ? {
-            tagId: tagRow.tagId,
-            name: tagRow.name,
-            slug: tagRow.slug,
           }
         : null,
     };

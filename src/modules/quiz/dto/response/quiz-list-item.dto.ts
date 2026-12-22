@@ -1,6 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { AuthorSummaryDto } from './author-summary.dto';
-import { QuizTagDto } from './quiz-tag.dto';
 import { QuizPublishedVersionPlayerResponseDto } from './quiz-version-response.dto';
 
 export class QuizListItemDto {
@@ -130,12 +129,4 @@ export class QuizListItemDto {
     example: 1240,
   })
   attemptCount!: number;
-
-  @ApiProperty({
-    description:
-      'Tags attached to the quiz. folds the tag batch into the list ' +
-      'projection so cards can render tag chips without a second fetch.',
-    type: () => [QuizTagDto],
-  })
-  tags!: QuizTagDto[];
 }

@@ -11,13 +11,7 @@ import {
   type SeedTx,
 } from '../infrastructure';
 import { SeedLookup } from '../shared/seed-lookup';
-import {
-  quizAnswerOptions,
-  quizQuestions,
-  quizTags,
-  quizVersions,
-  quizzes,
-} from '@/core/database/schema';
+import { quizAnswerOptions, quizQuestions, quizVersions, quizzes } from '@/core/database/schema';
 import { MIN_QUESTIONS_TO_PUBLISH } from '@/modules/quiz/quiz.constants';
 import { QUIZ_SEEDS } from './quiz.fixtures';
 
@@ -37,12 +31,22 @@ async function ensureQuiz(
   const creatorId = await lookup.userIdByUsername(quiz.creatorUsername);
 
   const [existing] = await tx
-    .select({ quizId: quizzes.quizId, publishedVersionId: quizzes.publishedVersionId })
+    .select({
+      quizId: quizzes.quizId,
+      publishedVersionId: quizzes.publishedVersionId,
+      imageUrl: quizzes.imageUrl,
+    })
     .from(quizzes)
     .where(eq(quizzes.slug, quiz.slug))
     .limit(1);
 
   if (existing) {
+    if (quiz.imageUrl && existing.imageUrl !== quiz.imageUrl) {
+      await tx
+        .update(quizzes)
+        .set({ imageUrl: quiz.imageUrl, updatedAt: ctx.nowIso })
+        .where(eq(quizzes.quizId, existing.quizId));
+    }
     return {
       quizId: existing.quizId,
       creatorId,
@@ -58,6 +62,7 @@ async function ensureQuiz(
       title: quiz.title,
       slug: quiz.slug,
       description: quiz.description,
+      imageUrl: quiz.imageUrl ?? null,
       isFeatured: quiz.isFeatured,
       isHidden: quiz.isHidden,
       isVerified: false,
@@ -83,7 +88,7 @@ async function ensureTaxonomy(
   ctx: SeedContext,
   quizId: string,
   quiz: QuizSeed,
-): Promise<{ categoryId: string | null; categorySlug: string | null; tagIds: string[] }> {
+): Promise<{ categoryId: string | null; categorySlug: string | null }> {
   let categoryId: string | null = null;
   let categorySlug: string | null = null;
 
@@ -102,21 +107,7 @@ async function ensureTaxonomy(
     }
   }
 
-  const tagIds: string[] = [];
-  for (const tagSlug of quiz.tagSlugs ?? []) {
-    const tagId = await lookup.tagIdBySlug(tagSlug);
-    if (tagId) {
-      tagIds.push(tagId);
-      await tx
-        .insert(quizTags)
-        .values({ quizId, tagId, createdAt: ctx.nowIso })
-        .onConflictDoNothing();
-    } else {
-      logger.warn(`Quiz taxonomy: tag "${tagSlug}" not found for quiz "${quiz.slug}", skipping`);
-    }
-  }
-
-  return { categoryId, categorySlug, tagIds };
+  return { categoryId, categorySlug };
 }
 
 async function ensureQuizVersion(
@@ -179,6 +170,7 @@ async function ensureQuestions(
         quizVersionId,
         position: question.position,
         questionText: question.questionText,
+        explanation: question.explanation ?? null,
         imageUrl: question.imageUrl ?? null,
         createdAt: ctx.nowIso,
         updatedAt: ctx.nowIso,
@@ -197,6 +189,7 @@ async function ensureQuestions(
           position: opt.position,
           value: opt.value,
           isCorrect: opt.isCorrect,
+          explanation: opt.explanation ?? null,
           createdAt: ctx.nowIso,
         })),
       )
@@ -296,7 +289,6 @@ export const createQuizDomain = (): SeedDomain => ({
             creator: quiz.creatorUsername,
             versions: String(quiz.versions.length),
             category: taxonomy.categorySlug ?? '',
-            tags: (quiz.tagSlugs ?? []).join(', '),
           },
           details: {
             quizId,
@@ -310,7 +302,6 @@ export const createQuizDomain = (): SeedDomain => ({
             publishedVersionId: effectivePublishedVersionId,
             categoryId: taxonomy.categoryId,
             categorySlug: taxonomy.categorySlug,
-            tagIds: taxonomy.tagIds,
             createdAt: ctx.nowIso,
             updatedAt: ctx.nowIso,
           },

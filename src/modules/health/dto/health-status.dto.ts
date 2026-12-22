@@ -86,8 +86,6 @@ export class QueueProbeDto {
 
 export class EmailQueueProbeDto extends QueueProbeDto {}
 
-export class TournamentQueueProbeDto extends QueueProbeDto {}
-
 export class HealthStatusDto {
   @ApiProperty({
     description: 'Aggregate health status',
@@ -114,12 +112,6 @@ export class HealthStatusDto {
     type: EmailQueueProbeDto,
   })
   emailQueue!: EmailQueueProbeDto;
-
-  @ApiProperty({
-    description: 'Tournament-events queue depth, stalled jobs, and worker state',
-    type: TournamentQueueProbeDto,
-  })
-  tournamentEventsQueue!: TournamentQueueProbeDto;
 
   @ApiProperty({
     description: 'In-process Redis circuit-breaker state',

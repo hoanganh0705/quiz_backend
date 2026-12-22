@@ -11,10 +11,7 @@ import {
 import { CHAT_MESSAGE_MAX_LENGTH } from '../types';
 import { ChatService } from './chat.service';
 
-import type {
-  BlockRepositoryPort,
-  FriendshipRepositoryPort,
-} from '@/modules/social/domain/ports';
+import type { BlockRepositoryPort, FriendshipRepositoryPort } from '@/modules/social/domain/ports';
 import type { ChatRepositoryPort, ConversationRecord, ConversationWithPeerRow } from '../ports';
 import type { DirectMessageItem } from '../types';
 
@@ -106,11 +103,7 @@ describe('ChatService', () => {
       updatedAt: new Date(),
     });
 
-    service = new ChatService(
-      chatRepo,
-      friendshipRepo as unknown as FriendshipRepositoryPort,
-      blockRepo as unknown as BlockRepositoryPort,
-    );
+    service = new ChatService(chatRepo, friendshipRepo, blockRepo);
   });
 
   describe('startConversation', () => {
@@ -152,9 +145,7 @@ describe('ChatService', () => {
           peer: { userId: USER_C, username: 'blocked_c', displayName: null, avatarUrl: null },
         }),
       ]);
-      friendshipRepo.findAcceptedFriendship
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(null);
+      friendshipRepo.findAcceptedFriendship.mockResolvedValueOnce(null).mockResolvedValueOnce(null);
       blockRepo.isBlocked
         .mockResolvedValueOnce(false)
         .mockResolvedValueOnce(false)
@@ -171,9 +162,9 @@ describe('ChatService', () => {
 
   describe('sendMessage', () => {
     it('rejects empty or oversized content', async () => {
-      await expect(
-        service.sendMessage(USER_A, CONV_ID, { content: '   ' }),
-      ).rejects.toThrow(ChatInvalidContentError);
+      await expect(service.sendMessage(USER_A, CONV_ID, { content: '   ' })).rejects.toThrow(
+        ChatInvalidContentError,
+      );
 
       await expect(
         service.sendMessage(USER_A, CONV_ID, { content: 'a'.repeat(CHAT_MESSAGE_MAX_LENGTH + 1) }),
@@ -183,18 +174,18 @@ describe('ChatService', () => {
     it('rejects non-participants', async () => {
       chatRepo.findConversationById.mockResolvedValueOnce(makeConv());
 
-      await expect(
-        service.sendMessage(USER_C, CONV_ID, { content: 'hi' }),
-      ).rejects.toThrow(ChatConversationNotFoundError);
+      await expect(service.sendMessage(USER_C, CONV_ID, { content: 'hi' })).rejects.toThrow(
+        ChatConversationNotFoundError,
+      );
     });
 
     it('rejects sending when unfriended', async () => {
       chatRepo.findConversationById.mockResolvedValueOnce(makeConv());
       friendshipRepo.findAcceptedFriendship.mockResolvedValueOnce(null);
 
-      await expect(
-        service.sendMessage(USER_A, CONV_ID, { content: 'hi' }),
-      ).rejects.toThrow(ChatNotFriendsError);
+      await expect(service.sendMessage(USER_A, CONV_ID, { content: 'hi' })).rejects.toThrow(
+        ChatNotFriendsError,
+      );
     });
 
     it('trims content, passes clientMessageId, and returns created flag', async () => {
@@ -240,9 +231,7 @@ describe('ChatService', () => {
     it('throws when message is not found', async () => {
       chatRepo.findMessageById.mockResolvedValueOnce(null);
 
-      await expect(service.deleteMessage(USER_A, MSG_ID)).rejects.toThrow(
-        ChatMessageNotFoundError,
-      );
+      await expect(service.deleteMessage(USER_A, MSG_ID)).rejects.toThrow(ChatMessageNotFoundError);
     });
 
     it('forbids deleting another user’s message', async () => {
@@ -284,7 +273,14 @@ describe('ChatService', () => {
 
     it('returns total unread count excluding blocked users', async () => {
       blockRepo.getBlockedUsers.mockResolvedValueOnce([
-        { blockId: 'b1', blockedId: USER_C, username: 'c', avatarUrl: null, reason: null, blockedAt: new Date() },
+        {
+          blockId: 'b1',
+          blockedId: USER_C,
+          username: 'c',
+          avatarUrl: null,
+          reason: null,
+          blockedAt: new Date(),
+        },
       ]);
       chatRepo.getTotalUnreadCount.mockResolvedValueOnce(4);
 

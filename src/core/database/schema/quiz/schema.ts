@@ -32,7 +32,6 @@ import {
 } from '../shared';
 import { users } from '../auth/schema';
 import { categories } from '../taxonomy/schema';
-import { tags } from '..';
 
 export const quizzes = pgTable(
   'quizzes',
@@ -192,6 +191,7 @@ export const quizQuestions = pgTable(
     quizVersionId: uuid('quiz_version_id').notNull(),
     position: integer().notNull(),
     questionText: text('question_text').notNull(),
+    explanation: text('explanation'),
     imageUrl: text('image_url'),
     imagePublicId: text('image_public_id'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
@@ -228,6 +228,7 @@ export const quizAnswerOptions = pgTable(
     position: integer().notNull(),
     value: text().notNull(),
     isCorrect: boolean('is_correct').default(false).notNull(),
+    explanation: text('explanation'),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
       .defaultNow()
       .notNull(),
@@ -244,39 +245,6 @@ export const quizAnswerOptions = pgTable(
     unique('uq_quiz_answer_options_question_position').on(table.questionId, table.position),
     check('quiz_answer_options_position_positive', sql`"position" > 0`),
     check('quiz_answer_options_value_nonblank', sql`length(btrim(value)) > 0`),
-  ],
-);
-
-// =============================================================================
-// quizTags (quiz ↔ taxonomy join)
-// =============================================================================
-
-export const quizTags = pgTable(
-  'quiz_tags',
-  {
-    quizTagId: uuid('quiz_tag_id')
-      .default(sql`uuidv7()`)
-      .primaryKey()
-      .notNull(),
-    quizId: uuid('quiz_id').notNull(),
-    tagId: uuid('tag_id').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' })
-      .defaultNow()
-      .notNull(),
-  },
-  (table) => [
-    index('idx_quiz_tags_tag_id').using('btree', table.tagId.asc().nullsLast().op('uuid_ops')),
-    foreignKey({
-      columns: [table.quizId],
-      foreignColumns: [(quizzes as { quizId: AnyPgColumn }).quizId],
-      name: 'quiz_tags_quiz_id_fkey',
-    }).onDelete('cascade'),
-    foreignKey({
-      columns: [table.tagId],
-      foreignColumns: [tags.tagId],
-      name: 'quiz_tags_tag_id_fkey',
-    }).onDelete('cascade'),
-    unique('uq_quiz_tags_pair').on(table.quizId, table.tagId),
   ],
 );
 

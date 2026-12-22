@@ -31,6 +31,7 @@ export class UserAccountRepository {
         xpTotal: sql<number>`COALESCE(${userRanking.allTimeXp}, 0)`,
         currentStreak: activeCurrentStreakSql(users.currentStreak, users.lastStreakDay),
         longestStreak: users.longestStreak,
+        vipExpiresAt: users.vipExpiresAt,
         settings: users.settings,
         createdAt: users.createdAt,
         updatedAt: users.updatedAt,

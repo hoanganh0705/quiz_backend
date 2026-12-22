@@ -33,6 +33,7 @@ import type {
   ConversationCursorPayload,
   ConversationSummary,
   DirectMessageItem,
+  DirectMessageReaction,
   MessageCursorPayload,
 } from '../types';
 
@@ -76,8 +77,16 @@ function getPeerId(conversation: ConversationRecord, userId: string): string {
     : conversation.participantAId;
 }
 
+function stripReplyPrefix(content: string): string {
+  const withId = content.match(/^> \[reply:[^\]]+\] [^\n]+\n\n([\s\S]*)$/);
+  if (withId) return withId[1] ?? content;
+  const legacy = content.match(/^> Replying to [^:\n]+: [^\n]+\n\n([\s\S]*)$/);
+  if (legacy) return legacy[1] ?? content;
+  return content;
+}
+
 function buildPreview(content: string): string {
-  const collapsed = content.replace(/\s+/g, ' ').trim();
+  const collapsed = stripReplyPrefix(content).replace(/\s+/g, ' ').trim();
   if (collapsed.length <= CHAT_PREVIEW_MAX_LENGTH) {
     return collapsed;
   }
@@ -86,9 +95,9 @@ function buildPreview(content: string): string {
 
 function sanitizeMessage(message: DirectMessageItem): DirectMessageItem {
   if (message.deletedAt !== null) {
-    return { ...message, content: '' };
+    return { ...message, content: '', reactions: [] };
   }
-  return message;
+  return { ...message, reactions: message.reactions ?? [] };
 }
 
 @Injectable()
@@ -393,6 +402,45 @@ export class ChatService {
       conversationId: existing.conversationId,
       messageId: existing.messageId,
       deletedAt: updated?.deletedAt ?? deletedAtIso,
+      peerId,
+    };
+  }
+
+  async toggleReaction(
+    userId: string,
+    messageId: string,
+    emoji: string,
+  ): Promise<{
+    conversationId: string;
+    messageId: string;
+    reactions: DirectMessageReaction[];
+    peerId: string;
+  }> {
+    const trimmed = emoji.trim();
+    if (trimmed.length === 0 || trimmed.length > 16) {
+      throw new ChatInvalidContentError('Invalid reaction emoji');
+    }
+
+    const existing = await this.chatRepository.findMessageById(messageId);
+    if (!existing || existing.deletedAt !== null) {
+      throw new ChatMessageNotFoundError(messageId);
+    }
+
+    const { peerId } = await this.assertParticipant(existing.conversationId, userId);
+    if (await this.isEitherBlocked(userId, peerId)) {
+      throw new ChatBlockedError();
+    }
+
+    const { reactions } = await this.chatRepository.toggleMessageReaction({
+      messageId,
+      userId,
+      emoji: trimmed,
+    });
+
+    return {
+      conversationId: existing.conversationId,
+      messageId: existing.messageId,
+      reactions,
       peerId,
     };
   }

@@ -6,13 +6,16 @@ import type {
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
   DailyChallengeRow,
+  StreakFreezeBalanceRow,
 } from '../types/daily-challenge.types';
+import type { StreakFreezeMilestone } from '../daily-challenge-streak.util';
 
 export type {
   DailyChallengeAttemptRow,
   DailyChallengeHistoryCursor,
   DailyChallengeHistoryItem,
   DailyChallengeRow,
+  StreakFreezeBalanceRow,
 };
 
 export type DailyChallengeTx = PgTransaction<
@@ -46,6 +49,20 @@ export interface DailyChallengeRepositoryPort {
     createdAt: string;
   }): Promise<{ challengeId: string }>;
   getCompletedChallengeDatesDesc(userId: string, maxDate: string): Promise<string[]>;
+  getStreakFreezeBalance?(userId: string): Promise<StreakFreezeBalanceRow>;
+  getFrozenChallengeDatesDesc?(userId: string, maxDate: string): Promise<string[]>;
+  consumeStreakFreezeForDate?(params: {
+    userId: string;
+    frozenDate: string;
+    nowIso: string;
+  }): Promise<{ applied: boolean; freezeCount: number; lastMilestoneAwarded: number }>;
+  awardStreakFreezeMilestone?(params: {
+    userId: string;
+    milestone: StreakFreezeMilestone;
+    maxFreezes: number;
+    nowIso: string;
+  }): Promise<{ awarded: boolean; freezeCount: number; lastMilestoneAwarded: number }>;
+  resetStreakFreezeMilestone?(userId: string, nowIso: string): Promise<void>;
   pickFeaturedQuizForRotation(): Promise<{
     quizId: string;
     quizVersionId: string;

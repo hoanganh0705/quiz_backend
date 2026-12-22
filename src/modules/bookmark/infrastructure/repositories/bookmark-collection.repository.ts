@@ -62,6 +62,17 @@ export class BookmarkCollectionRepository implements BookmarkCollectionRepositor
     return rows;
   }
 
+  async countCollectionsByUser(userId: string): Promise<number> {
+    const [row] = await this.db
+      .select({
+        count: sql<number>`count(*)::int`,
+      })
+      .from(bookmarkCollections)
+      .where(eq(bookmarkCollections.userId, userId));
+
+    return row?.count ?? 0;
+  }
+
   async createCollection(params: {
     userId: string;
     name: string;

@@ -120,25 +120,6 @@ export const collectionBookmarksInternalErrorExample = withInstance(
   COLLECTION_PATH,
 );
 
-// ─── GET /bookmarks/collections/:collectionId/analytics ─────────────────────
-
-export const analyticsBadRequestExample = {
-  ...withInstance(ErrorResponseExamples.badRequest, `${COLLECTION_PATH}/analytics`),
-  detail: 'Validation failed (uuid is expected)',
-};
-export const analyticsUnauthorizedExample = withInstance(
-  ErrorResponseExamples.unauthorized,
-  `${COLLECTION_PATH}/analytics`,
-);
-export const analyticsNotFoundExample = withInstance(
-  ErrorResponseExamples.notFound,
-  `${COLLECTION_PATH}/analytics`,
-);
-export const analyticsInternalErrorExample = withInstance(
-  ErrorResponseExamples.internalServerError,
-  `${COLLECTION_PATH}/analytics`,
-);
-
 // ─── POST /bookmarks/collections/:collectionId/quizzes ──────────────────────
 
 export const addBookmarkBadRequestExample = {

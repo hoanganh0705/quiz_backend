@@ -145,40 +145,6 @@ export const BOOKMARK_LIST_EXAMPLE = {
   meta: { timestamp: EXAMPLE_TIMESTAMP },
 } as const;
 
-// ─── GET /bookmarks/collections/:collectionId/analytics ──────────────────────
-
-export const BOOKMARK_COLLECTION_ANALYTICS_EXAMPLE = {
-  data: {
-    collectionId: '770e8400-e29b-71d4-a716-446655440000',
-    collectionName: 'Frontend Study List',
-    summary: {
-      totalBookmarks: 24,
-      totalQuizzes: 24,
-      averageQuizRating: 4.2,
-      uniqueCategories: 6,
-      uniqueTags: 11,
-    },
-    topCategories: [
-      {
-        categoryId: '550e8400-e29b-71d4-a716-446655440001',
-        name: 'Science',
-        slug: 'science',
-        bookmarkCount: 8,
-      },
-    ],
-    topTags: [
-      {
-        tagId: '550e8400-e29b-71d4-a716-446655440002',
-        name: 'Physics',
-        slug: 'physics',
-        bookmarkCount: 5,
-      },
-    ],
-    lastUpdated: '2026-07-15T01:00:00.000Z',
-  },
-  meta: { timestamp: EXAMPLE_TIMESTAMP },
-} as const;
-
 // ─── POST /bookmarks/collections/:collectionId/quizzes ──────────────────────
 
 export const BOOKMARK_ADDED_EXAMPLE = {
@@ -255,11 +221,6 @@ export const BOOKMARK_STATS_EXAMPLE = {
       categoryId: '550e8400-e29b-71d4-a716-446655440001',
       name: 'Science',
       slug: 'science',
-    },
-    favoriteTag: {
-      tagId: '550e8400-e29b-71d4-a716-446655440002',
-      name: 'Physics',
-      slug: 'physics',
     },
   },
   meta: { timestamp: EXAMPLE_TIMESTAMP },

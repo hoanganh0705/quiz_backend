@@ -346,13 +346,28 @@ export const validateEnv = (env: Record<string, unknown>) => {
   );
   const sessionBindingStrict = parseBoolean(env, 'SESSION_BINDING_STRICT', false);
 
-  // Email Verification
-  const emailVerificationTokenTtlSeconds = parsePositiveInteger(
+  // Email Verification (6-digit OTP)
+  const emailVerificationOtpSecret = parseHighEntropyString(env, 'EMAIL_VERIFICATION_OTP_SECRET');
+  const emailVerificationOtpTtlSeconds = parsePositiveInteger(
     env,
-    'EMAIL_VERIFICATION_TOKEN_TTL_SECONDS',
-    1_800,
+    'EMAIL_VERIFICATION_OTP_TTL_SECONDS',
+    600,
   );
-  const emailVerificationBaseUrl = parseOptionalUrl(env, 'EMAIL_VERIFICATION_BASE_URL', '');
+  const emailVerificationOtpMaxAttempts = parsePositiveInteger(
+    env,
+    'EMAIL_VERIFICATION_OTP_MAX_ATTEMPTS',
+    5,
+  );
+  const emailVerificationOtpResendCooldownSeconds = parsePositiveInteger(
+    env,
+    'EMAIL_VERIFICATION_OTP_RESEND_COOLDOWN_SECONDS',
+    60,
+  );
+  const emailVerificationOtpResendHourlyLimit = parsePositiveInteger(
+    env,
+    'EMAIL_VERIFICATION_OTP_RESEND_HOURLY_LIMIT',
+    5,
+  );
 
   const passwordResetTokenTtlSeconds = parsePositiveInteger(
     env,
@@ -487,13 +502,6 @@ export const validateEnv = (env: Record<string, unknown>) => {
   }
   const googleHostedDomain = parseStringWithDefault(env, 'GOOGLE_HOSTED_DOMAIN', '');
 
-  // Coin admin guardrails
-  const coinAdminDailyCapPerAdmin = parsePositiveInteger(
-    env,
-    'COIN_ADMIN_DAILY_CAP_PER_ADMIN',
-    10_000_000,
-  );
-
   // Runtime feature toggles
   const authThrottleDisabled = parseBoolean(env, 'AUTH_THROTTLE_DISABLED', false);
   if (isProduction && authThrottleDisabled) {
@@ -503,19 +511,11 @@ export const validateEnv = (env: Record<string, unknown>) => {
   const disableRedisSocketAdapter = parseBoolean(env, 'DISABLE_REDIS_SOCKET_ADAPTER', false);
   const swaggerEnabled = parseBoolean(env, 'SWAGGER_ENABLED', false);
 
-  // Tournament queue concurrency (BullMQ consumer pool)
-  const tournamentQueueConcurrency = parsePositiveInteger(env, 'TOURNAMENT_QUEUE_CONCURRENCY', 5);
-
   // Retry queue DLQ keys (per tier) — must match event bus producers
   const retryQueueDlqAttemptKey = parseStringWithDefault(
     env,
     'RETRY_QUEUE_DLQ_ATTEMPT_KEY',
     DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt,
-  );
-  const retryQueueDlqCoinKey = parseStringWithDefault(
-    env,
-    'RETRY_QUEUE_DLQ_COIN_KEY',
-    DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin,
   );
   const retryQueueDlqCommentKey = parseStringWithDefault(
     env,
@@ -666,7 +666,11 @@ export const validateEnv = (env: Record<string, unknown>) => {
     REMEMBER_ME_SESSION_TTL_SECONDS: rememberMeSessionTtlSeconds,
     MAX_ACTIVE_SESSIONS_PER_USER: maxActiveSessionsPerUser,
     REFRESH_TOKEN_REUSE_GRACE_WINDOW_SECONDS: refreshTokenReuseGraceWindowSeconds,
-    EMAIL_VERIFICATION_TOKEN_TTL_SECONDS: emailVerificationTokenTtlSeconds,
+    EMAIL_VERIFICATION_OTP_SECRET: emailVerificationOtpSecret,
+    EMAIL_VERIFICATION_OTP_TTL_SECONDS: emailVerificationOtpTtlSeconds,
+    EMAIL_VERIFICATION_OTP_MAX_ATTEMPTS: emailVerificationOtpMaxAttempts,
+    EMAIL_VERIFICATION_OTP_RESEND_COOLDOWN_SECONDS: emailVerificationOtpResendCooldownSeconds,
+    EMAIL_VERIFICATION_OTP_RESEND_HOURLY_LIMIT: emailVerificationOtpResendHourlyLimit,
     JWT_ACCESS_TOKEN_ISSUER: jwtAccessTokenIssuer,
     JWT_ACCESS_TOKEN_AUDIENCE: jwtAccessTokenAudience,
     SESSION_BINDING_STRICT: sessionBindingStrict,
@@ -674,7 +678,6 @@ export const validateEnv = (env: Record<string, unknown>) => {
     PORT: port,
     NODE_ENV: nodeEnv,
     CORS_ORIGINS: corsOrigins,
-    EMAIL_VERIFICATION_BASE_URL: emailVerificationBaseUrl,
     PASSWORD_RESET_TOKEN_TTL_SECONDS: passwordResetTokenTtlSeconds,
     PASSWORD_RESET_BASE_URL: passwordResetBaseUrl,
     PROMETHEUS_SCRAPE_TOKEN: prometheusScrapeToken,
@@ -709,12 +712,9 @@ export const validateEnv = (env: Record<string, unknown>) => {
     AUTH_SESSION_INVALIDATION_CHANNEL: authSessionInvalidationChannel,
     GOOGLE_CLIENT_ID: googleClientId,
     GOOGLE_HOSTED_DOMAIN: googleHostedDomain,
-    COIN_ADMIN_DAILY_CAP_PER_ADMIN: coinAdminDailyCapPerAdmin,
     DISABLE_REDIS_SOCKET_ADAPTER: disableRedisSocketAdapter,
     SWAGGER_ENABLED: swaggerEnabled,
-    TOURNAMENT_QUEUE_CONCURRENCY: tournamentQueueConcurrency,
     RETRY_QUEUE_DLQ_ATTEMPT_KEY: retryQueueDlqAttemptKey,
-    RETRY_QUEUE_DLQ_COIN_KEY: retryQueueDlqCoinKey,
     RETRY_QUEUE_DLQ_COMMENT_KEY: retryQueueDlqCommentKey,
     PAYMENTS_ENABLED: paymentsEnabled,
     PAYMENT_GATEWAY_ADAPTER: paymentGatewayAdapter,

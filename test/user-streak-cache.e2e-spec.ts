@@ -210,7 +210,7 @@ describe('0011_user_streak_cache — repository e2e (e2e)', () => {
       const repoFile = path.resolve(
         __dirname,
         '..',
-        'src/modules/user/infrastructure/repositories/user.repository.ts',
+        'src/modules/user/infrastructure/repositories/aggregates/user-account.repository.ts',
       );
       const source = fs.readFileSync(repoFile, 'utf8');
       expect(source).toMatch(/updateStreakCache/);

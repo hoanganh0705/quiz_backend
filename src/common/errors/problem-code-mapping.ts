@@ -25,7 +25,6 @@ import { AuthProblemCodeMapping } from './problem-code-mappings/auth.problem-cod
 import { BookmarkProblemCodeMapping } from './problem-code-mappings/bookmark.problem-codes';
 import { CategoryProblemCodeMapping } from './problem-code-mappings/category.problem-codes';
 import { ChatProblemCodeMapping } from './problem-code-mappings/chat.problem-codes';
-import { CoinProblemCodeMapping } from './problem-code-mappings/coin.problem-codes';
 import { CommentProblemCodeMapping } from './problem-code-mappings/comment.problem-codes';
 import { CommonProblemCodeMapping } from './problem-code-mappings/common.problem-codes';
 import { DailyChallengeProblemCodeMapping } from './problem-code-mappings/daily-challenge.problem-codes';
@@ -36,9 +35,8 @@ import { QuizProblemCodeMapping } from './problem-code-mappings/quiz.problem-cod
 import { RankingProblemCodeMapping } from './problem-code-mappings/ranking.problem-codes';
 import { ReviewProblemCodeMapping } from './problem-code-mappings/review.problem-codes';
 import { SocialProblemCodeMapping } from './problem-code-mappings/social.problem-codes';
-import { TagProblemCodeMapping } from './problem-code-mappings/tag.problem-codes';
-import { TournamentProblemCodeMapping } from './problem-code-mappings/tournament.problem-codes';
 import { UserProblemCodeMapping } from './problem-code-mappings/user.problem-codes';
+import { VipProblemCodeMapping } from './problem-code-mappings/vip.problem-codes';
 
 import type { ProblemCodeInfo } from './problem-code.types';
 
@@ -49,8 +47,6 @@ export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Obj
   ...AttemptProblemCodeMapping,
   ...UserProblemCodeMapping,
   ...CategoryProblemCodeMapping,
-  ...TagProblemCodeMapping,
-  ...TournamentProblemCodeMapping,
   ...ReviewProblemCodeMapping,
   ...BookmarkProblemCodeMapping,
   ...InstanceProblemCodeMapping,
@@ -60,9 +56,9 @@ export const ProblemCodeMapping: Readonly<Record<string, ProblemCodeInfo>> = Obj
   ...CommentProblemCodeMapping,
   ...RankingProblemCodeMapping,
   ...NotificationProblemCodeMapping,
-  ...CoinProblemCodeMapping,
   ...DailyChallengeProblemCodeMapping,
   ...PaymentProblemCodeMapping,
+  ...VipProblemCodeMapping,
 });
 
 /**

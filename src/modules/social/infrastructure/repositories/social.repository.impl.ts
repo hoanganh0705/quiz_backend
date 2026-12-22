@@ -81,6 +81,10 @@ export class SocialRepository implements SocialRepositoryPort {
     }
 
     const targetSet = new Set(targetIds);
+    const targetIdsArray = sql`ARRAY[${sql.join(
+      targetIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]::uuid[]`;
 
     const rows = await this.db.execute(sql<{
       target_id: string;
@@ -93,8 +97,8 @@ export class SocialRepository implements SocialRepositoryPort {
             'friend' AS relationship_type
           FROM friendships f
           WHERE (
-              (f.requester_id = ${userId}::uuid AND f.addressee_id = ANY(${targetIds}::uuid[]))
-              OR (f.addressee_id = ${userId}::uuid AND f.requester_id = ANY(${targetIds}::uuid[]))
+              (f.requester_id = ${userId}::uuid AND f.addressee_id = ANY(${targetIdsArray}))
+              OR (f.addressee_id = ${userId}::uuid AND f.requester_id = ANY(${targetIdsArray}))
             )
             AND f.status = 'accepted'
             AND f.deleted_at IS NULL
@@ -103,7 +107,7 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT addressee_id AS target_id, 'pending_sent' AS relationship_type
           FROM friendships
           WHERE requester_id = ${userId}::uuid
-            AND addressee_id = ANY(${targetIds}::uuid[])
+            AND addressee_id = ANY(${targetIdsArray})
             AND status = 'pending'
             AND deleted_at IS NULL
         ),
@@ -111,7 +115,7 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT requester_id AS target_id, 'pending_received' AS relationship_type
           FROM friendships
           WHERE addressee_id = ${userId}::uuid
-            AND requester_id = ANY(${targetIds}::uuid[])
+            AND requester_id = ANY(${targetIdsArray})
             AND status = 'pending'
             AND deleted_at IS NULL
         ),
@@ -119,14 +123,14 @@ export class SocialRepository implements SocialRepositoryPort {
           SELECT blocked_id AS target_id, 'blocked' AS relationship_type
           FROM blocked_users
           WHERE blocker_id = ${userId}::uuid
-            AND blocked_id = ANY(${targetIds}::uuid[])
+            AND blocked_id = ANY(${targetIdsArray})
             AND deleted_at IS NULL
         ),
         blocked_by_cte AS (
           SELECT blocker_id AS target_id, 'blocked_by' AS relationship_type
           FROM blocked_users
           WHERE blocked_id = ${userId}::uuid
-            AND blocker_id = ANY(${targetIds}::uuid[])
+            AND blocker_id = ANY(${targetIdsArray})
             AND deleted_at IS NULL
         ),
         all_relationships AS (

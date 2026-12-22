@@ -9,7 +9,6 @@ export type ListQuizzesQuery = {
   filters?: {
     difficulty?: QuizDifficulty;
     categoryId?: string;
-    tagIds?: string[];
     creatorId?: string;
     q?: string;
     sort?: ListQuizzesSort;

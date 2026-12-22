@@ -1,6 +1,27 @@
 import type { AuthIdentity } from '../../types/auth-context.types';
 import type { RevokedSessionRef } from './session-repository.port';
 
+export interface IssueEmailVerificationOtpParams {
+  userId: string;
+  otpId: string;
+  otpHash: string;
+  expiresAtIso: string;
+  maxAttempts: number;
+  nowIso: string;
+}
+
+export interface VerifyEmailWithOtpParams {
+  email: string;
+  nowIso: string;
+  verifyHash: (ctx: { otpId: string; userId: string; storedHash: string }) => boolean;
+}
+
+export type VerifyEmailOtpOutcome =
+  | { status: 'verified'; userId: string; otpId: string }
+  | { status: 'invalid'; userId?: string; otpId?: string }
+  | { status: 'expired'; userId: string; otpId: string }
+  | { status: 'max_attempts'; userId: string; otpId: string };
+
 export interface UserRepositoryPort {
   /**
    * Finds an active user by email for OAuth linking decisions.
@@ -64,20 +85,13 @@ export interface UserRepositoryPort {
     isVerified: boolean;
   } | null>;
 
-  setEmailVerificationToken(userId: string, tokenHash: string, expiresAtIso: string): Promise<void>;
+  issueEmailVerificationOtp(params: IssueEmailVerificationOtpParams): Promise<boolean>;
 
-  markEmailAsVerified(userId: string, nowIso: string): Promise<void>;
-
-  findUserByActiveVerificationToken(
-    tokenHash: string,
-    nowIso: string,
-  ): Promise<{ userId: string; email: string } | null>;
+  verifyEmailWithOtp(params: VerifyEmailWithOtpParams): Promise<VerifyEmailOtpOutcome>;
 
   findActiveVerificationStatusByEmail(
     email: string,
   ): Promise<{ userId: string; email: string; isVerified: boolean } | null>;
-
-  isEmailAvailable(email: string): Promise<boolean>;
 
   isUsernameAvailable(username: string): Promise<boolean>;
 

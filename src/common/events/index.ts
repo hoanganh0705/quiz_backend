@@ -28,12 +28,3 @@ export {
   type SharedRankingDomainEvent,
   type SharedRankingEventBusPort,
 } from './ranking-shared-events';
-
-export {
-  SHARED_TOURNAMENT_EVENT_BUS,
-  type SharedTournamentJoinedEvent,
-  type SharedTournamentParticipantWithdrawnEvent,
-  type SharedTournamentWonEvent,
-  type SharedTournamentDomainEvent,
-  type SharedTournamentEventBusPort,
-} from './tournament-shared-events';

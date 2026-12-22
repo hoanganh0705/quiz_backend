@@ -2,7 +2,6 @@ import { registerAs } from '@nestjs/config';
 
 export const DEFAULT_RETRY_QUEUE_DLQ_KEYS = {
   attempt: 'attempt:event_dead_letter',
-  coin: 'coin:event_dead_letter',
   comment: 'comment:event_dead_letter',
 } as const;
 
@@ -14,7 +13,6 @@ const readEnvKey = (envVar: string, fallback: string): string => {
 export const retryQueueConfig = registerAs('retryQueue', () => ({
   dlqKeys: {
     attempt: readEnvKey('RETRY_QUEUE_DLQ_ATTEMPT_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.attempt),
-    coin: readEnvKey('RETRY_QUEUE_DLQ_COIN_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.coin),
     comment: readEnvKey('RETRY_QUEUE_DLQ_COMMENT_KEY', DEFAULT_RETRY_QUEUE_DLQ_KEYS.comment),
   },
 }));

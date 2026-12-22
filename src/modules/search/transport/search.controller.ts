@@ -24,7 +24,7 @@ export class SearchController {
   @Throttle({ default: SEARCH_THROTTLE_VALUES.search })
   @ApiOkResource(SearchResponseDto, {
     description:
-      'Aggregated full-text search results across users, quizzes, comments, categories, and tags',
+      'Aggregated full-text search results across users, quizzes, comments, and categories',
   })
   async getSearchResults(@Query() query: SearchQueryDto) {
     const result = await this.searchApplicationService.search(query.q, query.limit);

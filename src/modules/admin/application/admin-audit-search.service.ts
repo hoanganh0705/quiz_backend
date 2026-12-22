@@ -89,6 +89,23 @@ export function formatAuditRowsAsCsv(rows: readonly AdminAuditRowDto[]): string 
 export class AdminAuditSearchService {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDB) {}
 
+  async findById(auditLogId: string): Promise<AdminAuditRowDto | null> {
+    const [row] = await this.db
+      .select({
+        auditLogId: authAuditLogs.auditLogId,
+        userId: authAuditLogs.userId,
+        eventType: authAuditLogs.eventType,
+        ipAddress: authAuditLogs.ipAddress,
+        metadata: authAuditLogs.metadata,
+        createdAt: authAuditLogs.createdAt,
+      })
+      .from(authAuditLogs)
+      .where(eq(authAuditLogs.auditLogId, auditLogId))
+      .limit(1);
+
+    return row ? mapAuditRow(row) : null;
+  }
+
   async search(query: AdminAuditSearchQueryDto): Promise<{
     items: AdminAuditRowDto[];
     page: number;

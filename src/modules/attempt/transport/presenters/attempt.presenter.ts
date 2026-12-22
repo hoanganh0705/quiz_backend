@@ -7,6 +7,10 @@ import type { AttemptAnswersResponseDto } from '../../dto/response/attempt-answe
 import type { AttemptResponseDto } from '../../dto/response/attempt-response.dto';
 import type { AttemptReviewResponseDto } from '../../dto/response/attempt-review-response.dto';
 import type { CompleteAttemptResponseDto } from '../../dto/response/complete-attempt-response.dto';
+import type {
+  CheckMissedQuestionResponseDto,
+  PracticeMissedQuestionsResponseDto,
+} from '../../dto/response/practice-missed-questions-response.dto';
 import type { SubmitAnswerResponseDto } from '../../dto/response/submit-answer-response.dto';
 import type { UserAttemptStatsResponseDto } from '../../dto/response/user-attempt-stats-response.dto';
 import type { WithdrawAnswerResponseDto } from '../../dto/response/withdraw-answer-response.dto';
@@ -27,7 +31,14 @@ import type { WithdrawAnswerResponseDto } from '../../dto/response/withdraw-answ
 const wrapPaginatedDto = <T>(payload: {
   items: readonly T[];
   pagination: { limit: number; hasNextPage: boolean; nextCursor: string | null };
-}): ApiResponseEnvelope<T[]> => ({
+  historyWindowDays?: number | null;
+  hasOlderHistory?: boolean;
+}): ApiResponseEnvelope<T[]> & {
+  meta: ApiResponseEnvelope<T[]>['meta'] & {
+    historyWindowDays?: number | null;
+    hasOlderHistory?: boolean;
+  };
+} => ({
   data: [...payload.items],
   meta: {
     timestamp: new Date().toISOString(),
@@ -37,6 +48,10 @@ const wrapPaginatedDto = <T>(payload: {
       hasNextPage: payload.pagination.hasNextPage,
       nextCursor: payload.pagination.nextCursor,
     },
+    ...(payload.historyWindowDays !== undefined
+      ? { historyWindowDays: payload.historyWindowDays }
+      : {}),
+    ...(payload.hasOlderHistory !== undefined ? { hasOlderHistory: payload.hasOlderHistory } : {}),
   },
 });
 
@@ -67,4 +82,6 @@ export class AttemptPresenter {
   readonly getMyAttemptStats = AttemptPresenter.ok<UserAttemptStatsResponseDto>;
   readonly getAttemptAnswers = AttemptPresenter.ok<AttemptAnswersResponseDto>;
   readonly getAttemptReview = AttemptPresenter.ok<AttemptReviewResponseDto>;
+  readonly getMissedQuestions = AttemptPresenter.ok<PracticeMissedQuestionsResponseDto>;
+  readonly checkMissedQuestion = AttemptPresenter.ok<CheckMissedQuestionResponseDto>;
 }

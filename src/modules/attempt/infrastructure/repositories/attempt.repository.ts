@@ -165,7 +165,6 @@ export class AttemptRepository implements AttemptRepositoryPort {
     status?: 'started' | 'completed' | 'abandoned';
     quizId?: string;
     categoryId?: string;
-    tagId?: string;
     fromDate?: string;
     toDate?: string;
     sortBy: AttemptListSortField;
@@ -236,17 +235,6 @@ export class AttemptRepository implements AttemptRepositoryPort {
       filters.push(sql`${QUIZ_COLUMNS.categoryId} = ${params.categoryId}`);
     }
 
-    if (params.tagId) {
-      filters.push(
-        sql`EXISTS (
-          SELECT 1
-          FROM quiz_tags qt
-          WHERE qt.quiz_id = ${QUIZ_COLUMNS.quizId}
-            AND qt.tag_id = ${params.tagId}
-        )`,
-      );
-    }
-
     if (params.fromDate) {
       filters.push(sql`${quizAttempts.createdAt} >= ${params.fromDate}`);
     }
@@ -298,6 +286,27 @@ export class AttemptRepository implements AttemptRepositoryPort {
       .limit(params.limit + 1);
 
     return rows as AttemptListRow[];
+  }
+
+  async hasAttemptsBefore(userId: string, beforeIso: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ attemptId: quizAttempts.attemptId })
+      .from(quizAttempts)
+      .innerJoin(
+        quizVersions,
+        eq(QUIZ_ATTEMPT_COLUMNS.quizVersionId, QUIZ_VERSION_COLUMNS.quizVersionId),
+      )
+      .innerJoin(quizzes, eq(QUIZ_VERSION_COLUMNS.quizId, QUIZ_COLUMNS.quizId))
+      .where(
+        and(
+          eq(quizAttempts.userId, userId),
+          notDeleted(QUIZ_COLUMNS.deletedAt),
+          sql`${quizAttempts.createdAt} < ${beforeIso}`,
+        ),
+      )
+      .limit(1);
+
+    return row !== undefined;
   }
 
   async createAttempt(params: {
@@ -499,7 +508,7 @@ export class AttemptRepository implements AttemptRepositoryPort {
             AND qa.status = 'completed'
         ) AS exists
       `);
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+
       const hasPriorCompletionForQuiz = Boolean(
         (priorPlayerResult.rows[0] as { exists?: boolean } | undefined)?.exists,
       );
@@ -644,7 +653,14 @@ export class AttemptRepository implements AttemptRepositoryPort {
     });
   }
 
-  async getUserAttemptStats(userId: string): Promise<UserAttemptStatsRow> {
+  async getUserAttemptStats(
+    userId: string,
+    options?: { readonly fromDate?: string },
+  ): Promise<UserAttemptStatsRow> {
+    const fromDateFilter = options?.fromDate
+      ? sql`AND a.created_at >= ${options.fromDate}::timestamptz`
+      : sql``;
+
     // Drizzle raw SQL returns untyped rows
     // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
     const result = await this.db.execute(
@@ -657,8 +673,6 @@ export class AttemptRepository implements AttemptRepositoryPort {
         lastAttemptAt: string | null;
         favoriteCategoryId: string | null;
         favoriteCategoryName: string | null;
-        favoriteTagId: string | null;
-        favoriteTagName: string | null;
       }>`
         WITH summary AS (
           SELECT
@@ -676,6 +690,7 @@ export class AttemptRepository implements AttemptRepositoryPort {
             MAX(a.started_at) AS "lastAttemptAt"
           FROM quiz_attempts a
           WHERE a.user_id = ${userId}::uuid
+            ${fromDateFilter}
         ),
         category_counts AS (
           SELECT
@@ -691,23 +706,8 @@ export class AttemptRepository implements AttemptRepositoryPort {
           INNER JOIN categories c ON c.category_id = q.category_id
           WHERE a.user_id = ${userId}::uuid
             AND c.deleted_at IS NULL
+            ${fromDateFilter}
           GROUP BY c.category_id, c.name
-        ),
-        tag_counts AS (
-          SELECT
-            t.tag_id AS "tagId",
-            t.name AS "name",
-            COUNT(*)::bigint AS cnt,
-            ROW_NUMBER() OVER (
-              ORDER BY COUNT(*) DESC, t.name ASC
-            ) AS rn
-          FROM quiz_attempts a
-          INNER JOIN quiz_versions v ON v.quiz_version_id = a.quiz_version_id
-          INNER JOIN quiz_tags qt ON qt.quiz_id = v.quiz_id
-          INNER JOIN tags t ON t.tag_id = qt.tag_id
-          WHERE a.user_id = ${userId}::uuid
-            AND t.deleted_at IS NULL
-          GROUP BY t.tag_id, t.name
         )
         SELECT
           s."totalAttempts",
@@ -717,9 +717,7 @@ export class AttemptRepository implements AttemptRepositoryPort {
           s."totalTimeTakenMs",
           s."lastAttemptAt",
           (SELECT "categoryId" FROM category_counts WHERE rn = 1) AS "favoriteCategoryId",
-          (SELECT name FROM category_counts WHERE rn = 1) AS "favoriteCategoryName",
-          (SELECT "tagId" FROM tag_counts WHERE rn = 1) AS "favoriteTagId",
-          (SELECT name FROM tag_counts WHERE rn = 1) AS "favoriteTagName"
+          (SELECT name FROM category_counts WHERE rn = 1) AS "favoriteCategoryName"
         FROM summary s
       `,
     );
@@ -735,8 +733,6 @@ export class AttemptRepository implements AttemptRepositoryPort {
           lastAttemptAt: string | null;
           favoriteCategoryId: string | null;
           favoriteCategoryName: string | null;
-          favoriteTagId: string | null;
-          favoriteTagName: string | null;
         }
       | undefined;
 
@@ -753,10 +749,6 @@ export class AttemptRepository implements AttemptRepositoryPort {
               categoryId: row.favoriteCategoryId,
               name: row.favoriteCategoryName,
             }
-          : null,
-      favoriteTag:
-        row?.favoriteTagId && row?.favoriteTagName
-          ? { tagId: row.favoriteTagId, name: row.favoriteTagName }
           : null,
     };
   }

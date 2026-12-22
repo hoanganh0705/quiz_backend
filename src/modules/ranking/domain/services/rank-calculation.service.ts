@@ -258,6 +258,7 @@ export class RankCalculationService {
           await this.rankingRepository.batchUpdateRanks({ updates, now });
         }
       }
+      await this.cacheVersionService.bumpAllPeriods();
       fixed += 1;
     }
 

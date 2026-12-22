@@ -90,7 +90,7 @@ export class UserDomainService {
   async assertPrivacyFlag(
     targetUserId: string,
     requesterId: string | null,
-    flag: 'showStatistics' | 'showAchievements' | 'showActivity' | 'showTournamentActivity',
+    flag: 'showStatistics' | 'showAchievements' | 'showActivity',
   ): Promise<void> {
     const user = await this.userRepository.findMeById(targetUserId);
     if (!user) {

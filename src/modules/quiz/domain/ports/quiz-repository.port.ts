@@ -7,12 +7,6 @@ export type QuizRecordRow = {
   publishedVersionId: string | null;
 };
 
-export type QuizTagRow = {
-  tagId: string;
-  name: string;
-  slug: string;
-};
-
 export type AuthorSummaryRow = {
   userId: string;
   username: string;
@@ -73,7 +67,6 @@ export type QuizWithPublishedVersionRow = {
 export type QuizListFilters = {
   difficulty?: QuizDifficulty;
   categoryId?: string;
-  tagIds?: string[];
   creatorId?: string;
   q?: string;
   sort?: 'newest' | 'popular' | 'top_rated' | 'trending';
@@ -110,7 +103,6 @@ export type CreateQuizPayload = {
     rewardXp: number;
   };
   categoryId: string | null;
-  tagIds: string[];
   nowIso: string;
 };
 
@@ -154,10 +146,6 @@ export interface QuizRepositoryPort {
     options?: { includeHidden?: boolean },
   ): Promise<QuizWithPublishedVersionRow | null>;
 
-  getTagsForQuiz(quizId: string, options?: { usePrimary?: boolean }): Promise<QuizTagRow[]>;
-
-  getTagsForQuizIds(quizIds: string[]): Promise<Map<string, QuizTagRow[]>>;
-
   getAuthorSummaries(userIds: string[]): Promise<Map<string, AuthorSummaryRow>>;
 
   getCategorySummaries(categoryIds: string[]): Promise<Map<string, CategorySummaryRow>>;
@@ -199,21 +187,14 @@ export interface QuizRepositoryPort {
 
   getQuizStats(quizId: string): Promise<QuizStatsRow | null>;
 
-  createQuizWithInitialVersion(payload: CreateQuizPayload): Promise<{
-    row: QuizWithPublishedVersionRow;
-    tags: QuizTagRow[];
-  }>;
+  createQuizWithInitialVersion(payload: CreateQuizPayload): Promise<QuizWithPublishedVersionRow>;
 
   updateQuizWithLinks(params: {
     quizId: string;
     patch: UpdateQuizPatch;
     categoryId?: string | null;
-    tagIds: string[] | null;
     nowIso: string;
-  }): Promise<{
-    row: QuizWithPublishedVersionRow;
-    tags: QuizTagRow[];
-  } | null>;
+  }): Promise<QuizWithPublishedVersionRow | null>;
 
   softDeleteQuiz(quizId: string, nowIso: string): Promise<void>;
 

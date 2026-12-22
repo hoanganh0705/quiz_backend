@@ -7,10 +7,7 @@ import type { PinoLogger } from 'nestjs-pino';
 import type { Server, Socket } from 'socket.io';
 import type { JwtPayload } from '@/common/guards/jwt.guard';
 import type { WsJwtGuard } from '@/common/guards/ws-jwt.guard';
-import type {
-  BlockRepositoryPort,
-  FriendshipRepositoryPort,
-} from '@/modules/social/domain/ports';
+import type { BlockRepositoryPort, FriendshipRepositoryPort } from '@/modules/social/domain/ports';
 import type { ChatRepositoryPort } from '../../domain/ports';
 
 const USER_A = '00000000-0000-7000-8000-000000000001';
@@ -74,13 +71,7 @@ describe('ChatGateway', () => {
     roomEmit = jest.fn();
     serverTo = jest.fn(() => ({ emit: roomEmit }));
 
-    gateway = new ChatGateway(
-      wsJwtGuard as unknown as WsJwtGuard,
-      chatRepo as unknown as ChatRepositoryPort,
-      friendshipRepo as unknown as FriendshipRepositoryPort,
-      blockRepo as unknown as BlockRepositoryPort,
-      logger,
-    );
+    gateway = new ChatGateway(wsJwtGuard, chatRepo, friendshipRepo, blockRepo, logger);
     gateway.server = { to: serverTo } as unknown as Server;
   });
 

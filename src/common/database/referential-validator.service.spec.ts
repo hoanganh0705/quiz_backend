@@ -2,7 +2,13 @@
 import { ReferentialValidatorService } from './referential-validator.service';
 import type { DrizzleDB } from '@/core/database/database.module';
 import type { CacheProvider } from '@/common/ports/cache.provider';
-import { ReferencedEntityNotFoundError } from './references.types';
+import {
+  ReferencedEntityInvalidError,
+  ReferencedEntityNotFoundError,
+  asReferencedEntity,
+  isReferencedEntity,
+  type ReferencedEntity,
+} from './references.types';
 
 function makeSelectChain(rows: unknown[]) {
   const chain: any = {};
@@ -155,38 +161,13 @@ describe('ReferentialValidatorService', () => {
     expect(selectMock).not.toHaveBeenCalled();
   });
 
-  it('validates tip/admin references against the users table', async () => {
+  it('validates admin references against the users table', async () => {
     const { cache } = makeCache();
     const { db, selectMock } = makeDb([{}]);
     const svc = new ReferentialValidatorService(db, cache);
 
-    await expect(svc.exists({ kind: 'tip', id: 'u1' })).resolves.toBe(true);
     await expect(svc.exists({ kind: 'admin', id: 'u1' })).resolves.toBe(true);
-    expect(selectMock).toHaveBeenCalledTimes(2);
-  });
-
-  it('validates flair references against userBadges', async () => {
-    const { cache } = makeCache();
-    const { db } = makeDb([{}]);
-    const svc = new ReferentialValidatorService(db, cache);
-
-    await expect(svc.exists({ kind: 'flair', id: 'ub1' })).resolves.toBe(true);
-  });
-
-  it('validates suppress references against quizzes', async () => {
-    const { cache } = makeCache();
-    const { db } = makeDb([{}]);
-    const svc = new ReferentialValidatorService(db, cache);
-
-    await expect(svc.exists({ kind: 'suppress', id: 'q1' })).resolves.toBe(true);
-  });
-
-  it('validates tournament references against the tournaments table', async () => {
-    const { cache } = makeCache();
-    const { db } = makeDb([{}]);
-    const svc = new ReferentialValidatorService(db, cache);
-
-    await expect(svc.exists({ kind: 'tournament', id: 't1' })).resolves.toBe(true);
+    expect(selectMock).toHaveBeenCalledTimes(1);
   });
 
   it('validates daily_challenge references against dailyChallengeAttempt', async () => {
@@ -222,5 +203,71 @@ describe('ReferentialValidatorService', () => {
     const svc = new ReferentialValidatorService(db, cache);
 
     await expect(svc.invalidate({ kind: 'attempt', id: 'a1' })).resolves.toBeUndefined();
+  });
+});
+
+describe('references.types', () => {
+  describe('isReferencedEntity', () => {
+    it.each([
+      { kind: 'attempt', id: 'a1' },
+      { kind: 'daily_challenge', id: 'dc1' },
+      { kind: 'streak', id: '7' },
+      { kind: 'badge', id: 'b1' },
+      { kind: 'admin', id: 'u2' },
+    ] as ReferencedEntity[])('accepts $kind + $id', (entity) => {
+      expect(isReferencedEntity(entity)).toBe(true);
+    });
+
+    it.each([
+      null,
+      undefined,
+      'string',
+      42,
+      {},
+      { kind: 'attempt' },
+      { kind: 'attempt', id: '' },
+      { id: 'a1' },
+      { kind: 'unknown', id: 'x' },
+      { kind: 'attempt', id: 123 },
+    ])('rejects %p', (value) => {
+      expect(isReferencedEntity(value)).toBe(false);
+    });
+  });
+
+  describe('asReferencedEntity', () => {
+    it('returns a typed entity for valid input', () => {
+      const result = asReferencedEntity({ kind: 'attempt', id: 'a1' });
+      expect(result).toEqual({ kind: 'attempt', id: 'a1' });
+    });
+
+    it('throws ReferencedEntityInvalidError when the value is not an object', () => {
+      expect(() => asReferencedEntity('not-an-object')).toThrow(ReferencedEntityInvalidError);
+    });
+
+    it('throws ReferencedEntityInvalidError when id is empty', () => {
+      expect(() => asReferencedEntity({ kind: 'attempt', id: '' })).toThrow(
+        ReferencedEntityInvalidError,
+      );
+    });
+
+    it('throws ReferencedEntityInvalidError when kind is unknown', () => {
+      expect(() => asReferencedEntity({ kind: 'mystery', id: 'x' })).toThrow(
+        ReferencedEntityInvalidError,
+      );
+    });
+  });
+
+  describe('ReferencedEntityNotFoundError', () => {
+    it('carries the offending entity', () => {
+      const entity: ReferencedEntity = { kind: 'attempt', id: 'missing' };
+      try {
+        throw new ReferencedEntityNotFoundError(entity);
+      } catch (err) {
+        expect(err).toBeInstanceOf(ReferencedEntityNotFoundError);
+        expect((err as ReferencedEntityNotFoundError).entity).toEqual(entity);
+        expect((err as ReferencedEntityNotFoundError).message).toContain('attempt');
+        expect((err as ReferencedEntityNotFoundError).message).toContain('missing');
+      }
+    });
   });
 });

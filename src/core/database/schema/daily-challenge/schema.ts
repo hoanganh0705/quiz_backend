@@ -191,3 +191,70 @@ export const dailyChallengeAttempt = pgTable(
     ),
   ],
 );
+
+// =============================================================================
+// userStreakFreezeBalances
+// =============================================================================
+
+export const userStreakFreezeBalances = pgTable(
+  'user_streak_freeze_balances',
+  {
+    userId: uuid('user_id').primaryKey().notNull(),
+    freezeCount: integer('freeze_count').default(0).notNull(),
+    lastMilestoneAwarded: integer('last_milestone_awarded').default(0).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [users.userId],
+      name: 'user_streak_freeze_balances_user_id_fkey',
+    }).onDelete('cascade'),
+    check(
+      'chk_user_streak_freeze_count_range',
+      sql`${table.freezeCount} >= 0 AND ${table.freezeCount} <= 3`,
+    ),
+    check(
+      'chk_user_streak_freeze_milestone_valid',
+      sql`${table.lastMilestoneAwarded} IN (0, 3, 7, 14)`,
+    ),
+  ],
+);
+
+// =============================================================================
+// dailyChallengeFreezeDays
+// =============================================================================
+
+export const dailyChallengeFreezeDays = pgTable(
+  'daily_challenge_freeze_days',
+  {
+    freezeDayId: uuid('freeze_day_id')
+      .default(sql`uuidv7()`)
+      .primaryKey()
+      .notNull(),
+    userId: uuid('user_id').notNull(),
+    frozenDate: date('frozen_date').notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true, mode: 'string' })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('uq_dc_freeze_days_user_date').using(
+      'btree',
+      table.userId.asc().nullsLast().op('uuid_ops'),
+      table.frozenDate.asc().nullsLast().op('date_ops'),
+    ),
+    index('idx_dc_freeze_days_user_date_desc').using(
+      'btree',
+      table.userId.asc().nullsLast().op('uuid_ops'),
+      table.frozenDate.desc().nullsLast().op('date_ops'),
+    ),
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [users.userId],
+      name: 'daily_challenge_freeze_days_user_id_fkey',
+    }).onDelete('cascade'),
+  ],
+);

@@ -191,24 +191,11 @@ export class PaymentReconciliationService {
   }
 
   async runDailyIntegrityAudit(): Promise<{
-    missingCoinLedgerCount: number;
     refundSumDriftCount: number;
   }> {
-    const [missingLedger, refundDrift] = await Promise.all([
-      this.repository.findFulfilledOrdersMissingCoinLedger(),
-      this.repository.findOrdersWithRefundSumDrift(),
-    ]);
+    const refundDrift = await this.repository.findOrdersWithRefundSumDrift();
 
-    this.metrics.setAuditDrift('missing_coin_ledger', missingLedger.length);
     this.metrics.setAuditDrift('refund_sum_drift', refundDrift.length);
-
-    for (const row of missingLedger) {
-      this.logger.error({
-        event: 'payment_audit_missing_coin_ledger',
-        orderId: row.orderId,
-        userId: row.userId,
-      });
-    }
 
     for (const row of refundDrift) {
       this.logger.error({
@@ -220,7 +207,6 @@ export class PaymentReconciliationService {
     }
 
     return {
-      missingCoinLedgerCount: missingLedger.length,
       refundSumDriftCount: refundDrift.length,
     };
   }

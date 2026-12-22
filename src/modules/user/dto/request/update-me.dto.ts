@@ -4,7 +4,7 @@ import { ApiPropertyOptional } from '@nestjs/swagger';
 import { trimStringToNullIfBlank } from '@/common/utils/text.util';
 import {
   STORAGE_PUBLIC_ID_INVALID_MESSAGE,
-  STORAGE_PUBLIC_ID_TAIL_PATTERN,
+  STORAGE_PUBLIC_ID_PATTERN,
 } from '@/common/utils/storage-public-id.util';
 import {
   PROFILE_AVATAR_URL_MAX_LENGTH,
@@ -83,7 +83,7 @@ export class UpdateMeDto {
   @IsOptional()
   @Transform(({ value }: { value: unknown }) => trimStringToNullIfBlank(value))
   @IsString()
-  @Matches(STORAGE_PUBLIC_ID_TAIL_PATTERN, {
+  @Matches(STORAGE_PUBLIC_ID_PATTERN, {
     message: STORAGE_PUBLIC_ID_INVALID_MESSAGE,
   })
   avatarPublicId?: string | null;

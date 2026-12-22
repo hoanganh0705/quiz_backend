@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { notDeleted } from '@/common/database/soft-delete.helper';
 import { DRIZZLE, DRIZZLE_READ } from '@/core/database/drizzle.constants';
 import type { DrizzleDB } from '@/core/database/database.module';
@@ -7,10 +7,8 @@ import {
   categories,
   quizQuestions,
   quizStats,
-  quizTags,
   quizVersions,
   quizzes,
-  tags,
   userProfiles,
   users,
 } from '@/core/database/schema';
@@ -25,7 +23,6 @@ import type {
   QuizRecordRow,
   QuizRepositoryPort,
   QuizStatsRow,
-  QuizTagRow,
   QuizWithPublishedVersionRow,
 } from '@/modules/quiz/domain/ports';
 import { QUIZ_COLUMNS, QUIZ_VERSION_COLUMNS } from './quiz.repository.columns';
@@ -106,45 +103,6 @@ export class QuizRepository implements QuizRepositoryPort {
       .limit(1);
 
     return (row as QuizWithPublishedVersionRow | undefined) ?? null;
-  }
-
-  async getTagsForQuiz(quizId: string, options?: { usePrimary?: boolean }): Promise<QuizTagRow[]> {
-    const client = options?.usePrimary ? this.db : this.dbRead;
-    const rows = await client
-      .select({
-        tagId: tags.tagId,
-        name: tags.name,
-        slug: tags.slug,
-      })
-      .from(quizTags)
-      .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-      .where(and(eq(quizTags.quizId, quizId), notDeleted(tags.deletedAt)))
-      .orderBy(asc(tags.name));
-
-    return rows;
-  }
-
-  async getTagsForQuizIds(quizIds: string[]): Promise<Map<string, QuizTagRow[]>> {
-    if (quizIds.length === 0) return new Map();
-    const rows = await this.dbRead
-      .select({
-        quizId: quizTags.quizId,
-        tagId: tags.tagId,
-        name: tags.name,
-        slug: tags.slug,
-      })
-      .from(quizTags)
-      .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-      .where(and(inArray(quizTags.quizId, quizIds), notDeleted(tags.deletedAt)))
-      .orderBy(asc(quizTags.quizId), asc(tags.name));
-
-    const out = new Map<string, QuizTagRow[]>();
-    for (const row of rows) {
-      const list = out.get(row.quizId) ?? [];
-      list.push({ tagId: row.tagId, name: row.name, slug: row.slug });
-      out.set(row.quizId, list);
-    }
-    return out;
   }
 
   async getAuthorSummaries(userIds: string[]): Promise<Map<string, AuthorSummaryRow>> {
@@ -248,7 +206,9 @@ export class QuizRepository implements QuizRepositoryPort {
     cursor?: QuizCursor | null;
     filters?: QuizListFilters;
   }): Promise<QuizWithPublishedVersionRow[]> {
-    return this.runListQuery(params.filters ?? null, params.cursor, params.limit);
+    return this.runListQuery(params.filters ?? null, params.cursor, params.limit, [
+      sql`${QUIZ_COLUMNS.publishedVersionId} IS NOT NULL`,
+    ]);
   }
 
   /**
@@ -306,19 +266,18 @@ export class QuizRepository implements QuizRepositoryPort {
     cursor?: QuizCursor | null;
     filters?: QuizListFilters;
   }): Promise<QuizWithPublishedVersionRow[]> {
-    // Delegate to `listQuizzes` so the creator-scoped routes inherit
-    // the same filter surface (difficulty / categoryId / tagIds / q /
-    // sort / minRating). The `creatorId` filter pins ownership; the
-    // public `isHidden = false` default is preserved unless the caller
-    // overrides it via `filters.isHidden`.
-    return this.listQuizzes({
-      limit: params.limit,
-      cursor: params.cursor,
-      filters: {
+    // Delegate to `runListQuery` (not `listQuizzes`) so creator-scoped
+    // `/quizzes/me` includes both drafts and published quizzes while
+    // inheriting the same filter surface (difficulty / categoryId / q /
+    // sort / minRating).
+    return this.runListQuery(
+      {
         ...(params.filters ?? {}),
         creatorId: params.creatorId,
       },
-    });
+      params.cursor,
+      params.limit,
+    );
   }
 
   async listPublishedByCreatorId(params: {
@@ -407,66 +366,19 @@ export class QuizRepository implements QuizRepositoryPort {
       return [];
     }
 
-    // Step 2: pull the source quiz's tag IDs in one indexed query.
-    const sourceTagRows = await this.dbRead
-      .select({ tagId: quizTags.tagId })
-      .from(quizTags)
-      .where(eq(quizTags.quizId, sourceRow.quizId as string));
-
-    const sourceTagIds = sourceTagRows.map((r) => r.tagId);
     const sourceCategoryId = sourceRow.categoryId;
     const hasSourceCategory = sourceCategoryId !== null && sourceCategoryId !== undefined;
-    const hasSourceTags = sourceTagIds.length > 0;
 
-    // No overlap possible when the source quiz has no category and no
-    // tags — short-circuit to an empty list.
-    if (!hasSourceCategory && !hasSourceTags) {
+    if (!hasSourceCategory) {
       return [];
     }
 
-    // Step 3: run the candidate scan with predicates expressed as
-    // concrete values rather than correlated subqueries against
-    // `quizzes.slug = $slug`. The category match becomes a simple
-    // equality predicate; the tag match becomes a `quiz_tags.tag_id IN
-    // ($sourceTagIds)` predicate against an indexed column.
-    const tagOverlapExistsFilter = hasSourceTags
-      ? hasSourceCategory
-        ? or(
-            eq(QUIZ_COLUMNS.categoryId, sourceCategoryId as string),
-            sql`exists (
-                select 1
-                from ${quizTags}
-                where ${quizTags.quizId} = ${QUIZ_COLUMNS.quizId}
-                  and ${inArray(quizTags.tagId, sourceTagIds)}
-              )`,
-          )
-        : sql`exists (
-              select 1
-              from ${quizTags}
-              where ${quizTags.quizId} = ${QUIZ_COLUMNS.quizId}
-                and ${inArray(quizTags.tagId, sourceTagIds)}
-            )`
-      : hasSourceCategory
-        ? eq(QUIZ_COLUMNS.categoryId, sourceCategoryId as string)
-        : sql`false`;
-
     const categoryMatchOrder = sql<number>`CASE WHEN ${QUIZ_COLUMNS.categoryId} = ${sourceCategoryId ?? sql`NULL`} THEN 1 ELSE 0 END`;
-    const tagMatchOrder = hasSourceTags
-      ? sql<number>`(
-          SELECT COUNT(DISTINCT ${quizTags.tagId})::int
-          FROM ${quizTags}
-          WHERE ${quizTags.quizId} = ${QUIZ_COLUMNS.quizId}
-            AND ${inArray(quizTags.tagId, sourceTagIds)}
-        )`
-      : sql<number>`0`;
 
     const rows = await this.dbRead
       .select({
         ...QUIZ_WITH_VERSION_PROJECTION,
-        categoryMatchCount: hasSourceCategory
-          ? sql<number>`CASE WHEN ${QUIZ_COLUMNS.categoryId} = ${sourceCategoryId} THEN 1 ELSE 0 END`
-          : sql<number>`0`,
-        tagMatchCount: tagMatchOrder,
+        categoryMatchCount: sql<number>`CASE WHEN ${QUIZ_COLUMNS.categoryId} = ${sourceCategoryId} THEN 1 ELSE 0 END`,
         popularityScoreSort: sql<number>`COALESCE(${quizStats.popularityScore}::numeric, 0)`,
       })
       .from(quizzes)
@@ -481,12 +393,11 @@ export class QuizRepository implements QuizRepositoryPort {
           eq(QUIZ_COLUMNS.isHidden, false),
           sql`${QUIZ_COLUMNS.publishedVersionId} IS NOT NULL`,
           sql`${QUIZ_COLUMNS.quizId} <> ${sourceRow.quizId}`,
-          tagOverlapExistsFilter,
+          eq(QUIZ_COLUMNS.categoryId, sourceCategoryId),
         ),
       )
       .orderBy(
         desc(categoryMatchOrder),
-        desc(tagMatchOrder),
         desc(sql`COALESCE(${quizStats.popularityScore}::numeric, 0)`),
         desc(QUIZ_COLUMNS.createdAt),
         desc(QUIZ_COLUMNS.quizId),
@@ -523,7 +434,7 @@ export class QuizRepository implements QuizRepositoryPort {
 
   async createQuizWithInitialVersion(
     payload: CreateQuizPayload,
-  ): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] }> {
+  ): Promise<QuizWithPublishedVersionRow> {
     const { nowIso } = payload;
 
     try {
@@ -566,30 +477,6 @@ export class QuizRepository implements QuizRepositoryPort {
           updatedAt: nowIso,
         });
 
-        let tagRows: QuizTagRow[] = [];
-        if (payload.tagIds.length > 0) {
-          await tx.insert(quizTags).values(
-            payload.tagIds.map((tagId) => ({
-              quizId,
-              tagId,
-              createdAt: nowIso,
-            })),
-          );
-
-          const resolvedTags = await tx
-            .select({
-              tagId: tags.tagId,
-              name: tags.name,
-              slug: tags.slug,
-            })
-            .from(quizTags)
-            .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-            .where(and(eq(quizTags.quizId, quizId), notDeleted(tags.deletedAt)))
-            .orderBy(asc(tags.name));
-
-          tagRows = resolvedTags;
-        }
-
         const row: QuizWithPublishedVersionRow = {
           quizId,
           creatorId: payload.creatorId,
@@ -620,7 +507,7 @@ export class QuizRepository implements QuizRepositoryPort {
           publishedVersionUpdatedAt: null,
         };
 
-        return { row, tags: tagRows };
+        return row;
       });
 
       return result;
@@ -642,9 +529,8 @@ export class QuizRepository implements QuizRepositoryPort {
       isHidden?: boolean;
     };
     categoryId?: string | null;
-    tagIds: string[] | null;
     nowIso: string;
-  }): Promise<{ row: QuizWithPublishedVersionRow; tags: QuizTagRow[] } | null> {
+  }): Promise<QuizWithPublishedVersionRow | null> {
     try {
       const result = await this.db.transaction(async (tx) => {
         const updatePayload: {
@@ -674,20 +560,6 @@ export class QuizRepository implements QuizRepositoryPort {
             .where(and(eq(QUIZ_COLUMNS.quizId, params.quizId), notDeleted(QUIZ_COLUMNS.deletedAt)));
         }
 
-        if (params.tagIds) {
-          await tx.delete(quizTags).where(eq(QUIZ_COLUMNS.quizId, params.quizId));
-
-          if (params.tagIds.length > 0) {
-            await tx.insert(quizTags).values(
-              params.tagIds.map((tagId) => ({
-                quizId: params.quizId,
-                tagId,
-                createdAt: params.nowIso,
-              })),
-            );
-          }
-        }
-
         const [row] = await tx
           .select(QUIZ_WITH_VERSION_PROJECTION)
           .from(quizzes)
@@ -702,18 +574,7 @@ export class QuizRepository implements QuizRepositoryPort {
           return null;
         }
 
-        const tagRows = (await tx
-          .select({
-            tagId: tags.tagId,
-            name: tags.name,
-            slug: tags.slug,
-          })
-          .from(quizTags)
-          .innerJoin(tags, eq(quizTags.tagId, tags.tagId))
-          .where(and(eq(quizTags.quizId, params.quizId), notDeleted(tags.deletedAt)))
-          .orderBy(asc(tags.name))) as QuizTagRow[];
-
-        return { row: row as QuizWithPublishedVersionRow, tags: tagRows };
+        return row as QuizWithPublishedVersionRow;
       });
 
       return result;

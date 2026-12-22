@@ -1,7 +1,6 @@
 /**
  * Discriminated union for the polymorphic FK columns used across the
- * schema (`coin_transactions.reference_type` + `reference_id` and
- * `quiz_attempts.context_type` + `context_ref_id`).
+ * schema (`quiz_attempts.context_type` + `context_ref_id`).
  *
  * Each referent is a concrete aggregate that the application code
  * can validate via a repository before persisting a row that points
@@ -23,42 +22,14 @@ export type ReferencedEntity =
   | { kind: 'daily_challenge'; id: string }
   | { kind: 'streak'; id: string }
   | { kind: 'badge'; id: string }
-  | { kind: 'tournament'; id: string }
-  | { kind: 'tip'; id: string }
-  | { kind: 'flair'; id: string }
-  | { kind: 'suppress'; id: string }
   | { kind: 'admin'; id: string };
 
 /**
- * The subset of `ReferencedEntity` whose `kind` doubles as a
- * `coin_transactions.reference_type` value. The mapping lives in
- * `mapReferenceKindToCoinType` below and is intentionally hand-
- * written to keep callers from accidentally introducing a referent
- * that the coin domain doesn't know how to render.
- */
-export type CoinReferencedEntity = Extract<
-  ReferencedEntity,
-  {
-    kind:
-      | 'attempt'
-      | 'daily_challenge'
-      | 'streak'
-      | 'badge'
-      | 'tournament'
-      | 'tip'
-      | 'flair'
-      | 'suppress'
-      | 'admin';
-  }
->;
-
-/**
  * The subset of `ReferencedEntity` that can serve as
- * `quiz_attempts.context_ref_id`. Currently the schema enum
- * allows `solo` and `tournament`; only `tournament` carries a
- * referent.
+ * `quiz_attempts.context_ref_id`. Currently only `solo` is supported,
+ * which carries no referent.
  */
-export type QuizAttemptContextReference = Extract<ReferencedEntity, { kind: 'tournament' }>;
+export type QuizAttemptContextReference = never;
 
 /**
  * Application-level error thrown when a referent does not exist in
@@ -105,10 +76,6 @@ export function isReferencedEntity(value: unknown): value is ReferencedEntity {
     case 'daily_challenge':
     case 'streak':
     case 'badge':
-    case 'tournament':
-    case 'tip':
-    case 'flair':
-    case 'suppress':
     case 'admin':
       return true;
     default:
@@ -134,10 +101,6 @@ export function asReferencedEntity(value: unknown): ReferencedEntity {
     case 'daily_challenge':
     case 'streak':
     case 'badge':
-    case 'tournament':
-    case 'tip':
-    case 'flair':
-    case 'suppress':
     case 'admin':
       return { kind, id };
     default:
@@ -146,17 +109,4 @@ export function asReferencedEntity(value: unknown): ReferencedEntity {
         `unknown kind ${String(kind)}`,
       );
   }
-}
-
-/**
- * Map a `ReferencedEntity` to the column-shaped pair used by
- * `coin_transactions`. The mapping is exhaustive over the coin
- * subset so a new `ReferencedEntity` kind requires a deliberate
- * decision about whether it can appear in a coin ledger row.
- */
-export function mapReferenceKindToCoinType(entity: CoinReferencedEntity): {
-  referenceType: string;
-  referenceId: string;
-} {
-  return { referenceType: entity.kind, referenceId: entity.id };
 }

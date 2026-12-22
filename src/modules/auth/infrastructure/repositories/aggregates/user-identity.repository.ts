@@ -103,16 +103,6 @@ export class UserIdentityRepository {
     return user ?? null;
   }
 
-  async isEmailAvailable(email: string): Promise<boolean> {
-    const result = await this.db
-      .select({ userId: users.userId })
-      .from(users)
-      .where(and(notDeleted(users.deletedAt), eq(users.email, email)))
-      .limit(1);
-
-    return (result?.length ?? 0) === 0;
-  }
-
   async isUsernameAvailable(username: string): Promise<boolean> {
     const result = await this.db
       .select({ userId: users.userId })

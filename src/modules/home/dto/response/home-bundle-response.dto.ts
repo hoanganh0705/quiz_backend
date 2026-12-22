@@ -34,7 +34,7 @@ export class HomeBundleResponseDto {
   categories!: CategoryResponseDto[];
 
   @ApiProperty({
-    description: 'Recent tournament winners (last 10)',
+    description: 'Recent period winners (last 10)',
     type: () => RecentWinnersResponseDto,
   })
   recentWinners!: RecentWinnersResponseDto;

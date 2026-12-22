@@ -1,11 +1,11 @@
 import type { PinoLogger } from 'nestjs-pino';
-import { LeaderboardService } from './leaderboard.service';
-import { RankingPeriod } from '../types/ranking.types';
-import { LeaderboardPeriodEnum } from '../../dto/request/leaderboard-query.dto';
-import type { RankingRepositoryPort, LeaderboardRow } from '../ports/ranking-repository.port';
 import type { CacheProvider } from '@/common/ports/cache.provider';
+import { LeaderboardPeriodEnum, RankingPeriodEnum } from '../../dto/request/leaderboard-query.dto';
+import type { LeaderboardRow, RankingRepositoryPort } from '../ports/ranking-repository.port';
+import { RankingPeriod } from '../types/ranking.types';
+import { LeaderboardService } from './leaderboard.service';
 import type { PeriodResetService } from './period-reset.service';
-import type { RankingCacheVersionService } from './ranking-cache-version.service';
+import { RankingCacheVersionService } from './ranking-cache-version.service';
 
 function makeLogger(): PinoLogger {
   return {
@@ -18,7 +18,7 @@ function makeLogger(): PinoLogger {
   } as unknown as PinoLogger;
 }
 
-function makeCache(): CacheProvider {
+function makePassThroughCache(): CacheProvider {
   return {
     get: jest.fn().mockResolvedValue(null),
     set: jest.fn().mockResolvedValue(undefined),
@@ -40,7 +40,44 @@ function makeCache(): CacheProvider {
     incrementWindowCounter: jest.fn(),
     incrementCounterWithInitialTtlSeconds: jest.fn(),
     setIfNotExistsWithTtlSeconds: jest.fn(),
+    listLength: jest.fn(),
+    pipelineDeadLetterPush: jest.fn(),
   } as unknown as CacheProvider;
+}
+
+interface Store {
+  store: Map<string, string>;
+  getOrSetWithStampedeProtection: jest.Mock;
+  get: jest.Mock;
+  set: jest.Mock;
+  del: jest.Mock;
+}
+
+function makeStore(): Store {
+  const store = new Map<string, string>();
+  return {
+    store,
+    get: jest.fn(async (key: string) => store.get(key) ?? null),
+    set: jest.fn(async (key: string, value: string) => {
+      store.set(key, value);
+    }),
+    del: jest.fn(async (key: string) => {
+      const existed = store.has(key);
+      store.delete(key);
+      return existed;
+    }),
+    getOrSetWithStampedeProtection: jest.fn(
+      async <T>(key: string, _ttlMs: number, fetcher: () => Promise<T>): Promise<T> => {
+        const cached = store.get(key);
+        if (cached !== undefined) {
+          return JSON.parse(cached) as T;
+        }
+        const value = await fetcher();
+        store.set(key, JSON.stringify(value));
+        return value;
+      },
+    ),
+  };
 }
 
 function makePeriodReset(): PeriodResetService {
@@ -49,13 +86,23 @@ function makePeriodReset(): PeriodResetService {
   } as unknown as PeriodResetService;
 }
 
-function makeVersionService(): RankingCacheVersionService {
-  return {
-    getVersion: jest.fn().mockResolvedValue(0),
-    bumpVersion: jest.fn().mockResolvedValue(undefined),
-    bumpAllPeriods: jest.fn().mockResolvedValue(undefined),
-    versionKeyFor: jest.fn().mockReturnValue('ranking:version:all_time'),
+function makeVersionService(initialVersion = 0): {
+  service: RankingCacheVersionService;
+  bumpVersion: jest.Mock;
+} {
+  let version = initialVersion;
+  const bumpVersion = jest.fn(async () => {
+    version += 1;
+  });
+  const service = {
+    getVersion: jest.fn(async () => version),
+    bumpVersion,
+    bumpAllPeriods: jest.fn(async () => {
+      version += 1;
+    }),
+    versionKeyFor: jest.fn((period: RankingPeriod) => `ranking:version:${period}`),
   } as unknown as RankingCacheVersionService;
+  return { service, bumpVersion };
 }
 
 describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
@@ -83,9 +130,9 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
 
     const service = new LeaderboardService(
       repository as RankingRepositoryPort,
-      makeCache(),
+      makePassThroughCache(),
       makePeriodReset(),
-      makeVersionService(),
+      makeVersionService().service,
       makeLogger(),
     );
 
@@ -141,9 +188,9 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
 
     const service = new LeaderboardService(
       repository as RankingRepositoryPort,
-      makeCache(),
+      makePassThroughCache(),
       makePeriodReset(),
-      makeVersionService(),
+      makeVersionService().service,
       makeLogger(),
     );
 
@@ -195,9 +242,9 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
 
     const service = new LeaderboardService(
       repository as RankingRepositoryPort,
-      makeCache(),
+      makePassThroughCache(),
       makePeriodReset(),
-      makeVersionService(),
+      makeVersionService().service,
       makeLogger(),
     );
 
@@ -246,9 +293,9 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
 
     const service = new LeaderboardService(
       repository as RankingRepositoryPort,
-      makeCache(),
+      makePassThroughCache(),
       makePeriodReset(),
-      makeVersionService(),
+      makeVersionService().service,
       makeLogger(),
     );
 
@@ -262,5 +309,322 @@ describe('LeaderboardService.getGlobalLeaderboardCursor', () => {
 
     expect(result.entries[0].isTied).toBe(true);
     expect(result.entries[1].isTied).toBe(true);
+  });
+});
+
+describe('LeaderboardService.getUserPosition — cache hit / miss / version bump', () => {
+  function makePositionRepository(
+    overrides: Partial<RankingRepositoryPort> = {},
+  ): RankingRepositoryPort {
+    return {
+      getUserRanking: jest.fn(async (userId: string) =>
+        userId === 'u1'
+          ? {
+              userId: 'u1',
+              allTimeXp: 1234,
+              weeklyXp: 100,
+              monthlyXp: 250,
+              allTimeRank: 5,
+              weeklyRank: 2,
+              monthlyRank: 1,
+            }
+          : null,
+      ),
+      getUserRank: jest.fn(async (_userId: string, period: string) => {
+        if (period === 'all_time') return 5;
+        if (period === 'weekly') return 2;
+        if (period === 'monthly') return 1;
+        return null;
+      }),
+      getLatestRankSnapshots: jest.fn(async () => []),
+      getTotalParticipants: jest.fn(async () => 100),
+      getNextRankXp: jest.fn(async (_period: string, rank: number) => rank * 1000),
+      ...overrides,
+    } as unknown as RankingRepositoryPort;
+  }
+
+  function makePositionService(repo: RankingRepositoryPort, store: Store, version = 0) {
+    return new LeaderboardService(
+      repo,
+      store as unknown as CacheProvider,
+      makePeriodReset(),
+      makeVersionService(version).service,
+      makeLogger(),
+    );
+  }
+
+  it('cache miss → ranking repo → cache write with versioned key', async () => {
+    const repo = makePositionRepository();
+    const store = makeStore();
+    const service = makePositionService(repo, store, 3);
+
+    const result = await service.getUserPosition('u1', LeaderboardPeriodEnum.ALL_TIME);
+
+    expect(result).not.toBeNull();
+    expect(result?.rank).toBe(5);
+    expect(result?.xp).toBe(1234);
+
+    const keys = Array.from(store.store.keys());
+    expect(keys).toContain('pos:u1:all_time:v3');
+    expect(JSON.parse(store.store.get('pos:u1:all_time:v3') as string)).toMatchObject({
+      rank: 5,
+      xp: 1234,
+    });
+    expect(repo.getUserRanking).toHaveBeenCalledWith('u1');
+    expect(repo.getUserRank).toHaveBeenCalledWith('u1', 'all_time');
+  });
+
+  it('cache hit → returns the previously written value without re-querying the repository', async () => {
+    const repo = makePositionRepository();
+    const store = makeStore();
+    store.store.set(
+      'pos:u1:all_time:v3',
+      JSON.stringify({
+        rank: 9,
+        denseRank: 9,
+        percentile: 91,
+        percentileLabel: 'Top 10%',
+        xp: 500,
+        xpToNextRank: 1500,
+        nextRankXp: 2000,
+        trend: 'SAME',
+        trendAmount: null,
+      }),
+    );
+    const service = makePositionService(repo, store, 3);
+
+    const result = await service.getUserPosition('u1', LeaderboardPeriodEnum.ALL_TIME);
+
+    expect(result?.rank).toBe(9);
+    expect(result?.xp).toBe(500);
+    expect(repo.getUserRanking).not.toHaveBeenCalled();
+    expect(repo.getUserRank).not.toHaveBeenCalled();
+  });
+
+  it('version bump invalidates by switching to a new key (bypass stale cache)', async () => {
+    const repo = makePositionRepository();
+    const store = makeStore();
+    store.store.set(
+      'pos:u1:all_time:v3',
+      JSON.stringify({
+        rank: 9,
+        denseRank: 9,
+        percentile: 91,
+        percentileLabel: 'Top 10%',
+        xp: 500,
+        xpToNextRank: 1500,
+        nextRankXp: 2000,
+        trend: 'SAME',
+        trendAmount: null,
+      }),
+    );
+
+    const beforeBump = makePositionService(repo, store, 3);
+    const first = await beforeBump.getUserPosition('u1', LeaderboardPeriodEnum.ALL_TIME);
+    expect(first?.rank).toBe(9);
+
+    const service = makePositionService(repo, store, 4);
+
+    const second = await service.getUserPosition('u1', LeaderboardPeriodEnum.ALL_TIME);
+
+    expect(second?.rank).toBe(5);
+    expect(store.store.has('pos:u1:all_time:v4')).toBe(true);
+    expect(repo.getUserRanking).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns undefined for a user without ranking data and caches the miss', async () => {
+    const repo = makePositionRepository();
+    const store = makeStore();
+    const service = makePositionService(repo, store, 0);
+
+    const result = await service.getUserPosition('unknown-user', RankingPeriodEnum.DAILY);
+
+    expect(result).toBeUndefined();
+    const keys = Array.from(store.store.keys());
+    const dailyKey = keys.find((k) => k.startsWith('pos:unknown-user:daily:'));
+    expect(dailyKey).toBeDefined();
+    expect(JSON.parse(store.store.get(dailyKey as string) as string)).toBeNull();
+  });
+
+  it('uses the configured USER_RANK_CACHE_TTL stampede protection TTL', async () => {
+    const repo = makePositionRepository();
+    const store = makeStore();
+    const service = makePositionService(repo, store, 0);
+
+    await service.getUserPosition('u1', LeaderboardPeriodEnum.WEEKLY);
+
+    expect(store.getOrSetWithStampedeProtection).toHaveBeenCalledWith(
+      expect.stringContaining('pos:u1:weekly:'),
+      10_000,
+      expect.any(Function),
+    );
+  });
+});
+
+describe('LeaderboardService — versioned cache keys', () => {
+  it('embeds the current version in the leaderboard cache key', async () => {
+    const { service: versionService } = makeVersionService(3);
+    const repository = {
+      getLeaderboard: jest.fn().mockResolvedValue([]),
+      getTotalParticipants: jest.fn().mockResolvedValue(0),
+    } as unknown as RankingRepositoryPort;
+
+    const cache = makePassThroughCache();
+    const service = new LeaderboardService(
+      repository,
+      cache,
+      makePeriodReset(),
+      versionService,
+      makeLogger(),
+    );
+
+    await service.getGlobalLeaderboard({
+      period: LeaderboardPeriodEnum.WEEKLY,
+      limit: 20,
+      offset: 0,
+    });
+
+    expect(cache.getOrSetWithStampedeProtection).toHaveBeenCalledWith(
+      'lb:weekly:20:0:v3',
+      expect.any(Number),
+      expect.any(Function),
+    );
+  });
+
+  it('a version bump causes the next read to fetch fresh', async () => {
+    const { service: versionService, bumpVersion } = makeVersionService(0);
+    const repository = {
+      getLeaderboard: jest.fn().mockResolvedValue([]),
+      getTotalParticipants: jest.fn().mockResolvedValue(0),
+    } as unknown as RankingRepositoryPort;
+
+    const cache = makePassThroughCache();
+    const service = new LeaderboardService(
+      repository,
+      cache,
+      makePeriodReset(),
+      versionService,
+      makeLogger(),
+    );
+
+    await service.getGlobalLeaderboard({
+      period: LeaderboardPeriodEnum.WEEKLY,
+      limit: 20,
+      offset: 0,
+    });
+
+    const allCallsAfterFirst = (cache.getOrSetWithStampedeProtection as jest.Mock).mock.calls;
+    expect(allCallsAfterFirst.some(([key]: [string]) => key === 'lb:weekly:20:0:v0')).toBe(true);
+
+    await bumpVersion();
+
+    await service.getGlobalLeaderboard({
+      period: LeaderboardPeriodEnum.WEEKLY,
+      limit: 20,
+      offset: 0,
+    });
+
+    const allCallsAfterSecond = (cache.getOrSetWithStampedeProtection as jest.Mock).mock.calls;
+    expect(allCallsAfterSecond.some(([key]: [string]) => key === 'lb:weekly:20:0:v1')).toBe(true);
+  });
+
+  it('embeds the version in the total participants key', async () => {
+    const { service: versionService } = makeVersionService(5);
+    const repository = {
+      getLeaderboardCursorFirstPage: jest.fn().mockResolvedValue([]),
+      getTotalParticipants: jest.fn().mockResolvedValue(0),
+    } as unknown as RankingRepositoryPort;
+
+    const cache = makePassThroughCache();
+    const service = new LeaderboardService(
+      repository,
+      cache,
+      makePeriodReset(),
+      versionService,
+      makeLogger(),
+    );
+
+    await service.getGlobalLeaderboardCursor({
+      period: LeaderboardPeriodEnum.MONTHLY,
+      limit: 10,
+      cursorXp: null,
+      cursorCreatedAt: null,
+      cursorUserId: null,
+    });
+
+    expect(cache.getOrSetWithStampedeProtection).toHaveBeenCalledWith(
+      'total:monthly:v5',
+      expect.any(Number),
+      expect.any(Function),
+    );
+  });
+
+  it('falls back to version 0 when the cache lookup fails', async () => {
+    const versionService = {
+      getVersion: jest.fn().mockResolvedValue(0),
+      bumpVersion: jest.fn(),
+      bumpAllPeriods: jest.fn(),
+      versionKeyFor: jest.fn(),
+    } as unknown as RankingCacheVersionService;
+    const repository = {
+      getLeaderboard: jest.fn().mockResolvedValue([]),
+      getTotalParticipants: jest.fn().mockResolvedValue(0),
+    } as unknown as RankingRepositoryPort;
+
+    const cache = makePassThroughCache();
+    const service = new LeaderboardService(
+      repository,
+      cache,
+      makePeriodReset(),
+      versionService,
+      makeLogger(),
+    );
+
+    await expect(
+      service.getGlobalLeaderboard({
+        period: LeaderboardPeriodEnum.ALL_TIME,
+        limit: 10,
+        offset: 0,
+      }),
+    ).resolves.toBeDefined();
+    expect(cache.getOrSetWithStampedeProtection).toHaveBeenCalledWith(
+      'lb:all_time:10:0:v0',
+      expect.any(Number),
+      expect.any(Function),
+    );
+  });
+});
+
+describe('RankingCacheVersionService', () => {
+  it('reads stored versions, falls back to 0 on missing/error, and bumps via single Lua call', async () => {
+    const cache = makePassThroughCache();
+    (cache.get as jest.Mock).mockResolvedValueOnce(null);
+    const service = new RankingCacheVersionService(cache, makeLogger());
+
+    expect(service.versionKeyFor(RankingPeriod.WEEKLY)).toBe('ranking:version:weekly');
+    await expect(service.getVersion(RankingPeriod.WEEKLY)).resolves.toBe(0);
+
+    (cache.get as jest.Mock).mockResolvedValueOnce('12');
+    await expect(service.getVersion(RankingPeriod.WEEKLY)).resolves.toBe(12);
+
+    (cache.get as jest.Mock).mockRejectedValueOnce(new Error('redis down'));
+    await expect(service.getVersion(RankingPeriod.WEEKLY)).resolves.toBe(0);
+
+    (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mockResolvedValueOnce(8);
+    await service.bumpVersion(RankingPeriod.WEEKLY);
+    expect(cache.incrementCounterWithInitialTtlSeconds).toHaveBeenCalledWith(
+      'ranking:version:weekly',
+      expect.any(Number),
+    );
+
+    (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mockRejectedValueOnce(
+      new Error('redis down'),
+    );
+    await expect(service.bumpVersion(RankingPeriod.WEEKLY)).resolves.toBeUndefined();
+
+    (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mockClear();
+    (cache.incrementCounterWithInitialTtlSeconds as jest.Mock).mockResolvedValue(1);
+    await service.bumpAllPeriods();
+    expect(cache.incrementCounterWithInitialTtlSeconds).toHaveBeenCalledTimes(4);
   });
 });

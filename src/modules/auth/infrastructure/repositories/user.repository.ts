@@ -1,11 +1,17 @@
 import { Injectable } from '@nestjs/common';
-import type { UserRepositoryPort } from '@/modules/auth/domain/ports/user-repository.port';
+
+import { AccountLifecycleRepository } from './aggregates/account-lifecycle.repository';
+import { EmailVerificationRepository } from './aggregates/email-verification.repository';
+import { PasswordChangeRepository } from './aggregates/password-change.repository';
+import { PasswordResetTokensRepository } from './aggregates/password-reset-tokens.repository';
 import { UserIdentityRepository } from './aggregates/user-identity.repository';
 import { UserRegistrationRepository } from './aggregates/user-registration.repository';
-import { EmailVerificationRepository } from './aggregates/email-verification.repository';
-import { PasswordResetTokensRepository } from './aggregates/password-reset-tokens.repository';
-import { PasswordChangeRepository } from './aggregates/password-change.repository';
-import { AccountLifecycleRepository } from './aggregates/account-lifecycle.repository';
+
+import type {
+  IssueEmailVerificationOtpParams,
+  UserRepositoryPort,
+  VerifyEmailWithOtpParams,
+} from '@/modules/auth/domain/ports/user-repository.port';
 
 /**
  * Thin façade over the auth sub-repositories.
@@ -42,10 +48,6 @@ export class UserRepository implements UserRepositoryPort {
     return this.identity.findActiveIdentityById(userId);
   }
 
-  async isEmailAvailable(email: string) {
-    return this.identity.isEmailAvailable(email);
-  }
-
   async isUsernameAvailable(username: string) {
     return this.identity.isUsernameAvailable(username);
   }
@@ -63,20 +65,16 @@ export class UserRepository implements UserRepositoryPort {
     return this.registration.createUserWithPasswordHistory(params);
   }
 
-  async setEmailVerificationToken(userId: string, tokenHash: string, expiresAtIso: string) {
-    return this.emailVerification.setEmailVerificationToken(userId, tokenHash, expiresAtIso);
+  async issueEmailVerificationOtp(params: IssueEmailVerificationOtpParams) {
+    return this.emailVerification.issueEmailVerificationOtp(params);
   }
 
   async findActiveVerificationStatusByEmail(email: string) {
     return this.emailVerification.findActiveVerificationStatusByEmail(email);
   }
 
-  async findUserByActiveVerificationToken(tokenHash: string, nowIso: string) {
-    return this.emailVerification.findUserByActiveVerificationToken(tokenHash, nowIso);
-  }
-
-  async markEmailAsVerified(userId: string, nowIso: string) {
-    return this.emailVerification.markEmailAsVerified(userId, nowIso);
+  async verifyEmailWithOtp(params: VerifyEmailWithOtpParams) {
+    return this.emailVerification.verifyEmailWithOtp(params);
   }
 
   async getRecentPasswordHashes(userId: string, count: number) {

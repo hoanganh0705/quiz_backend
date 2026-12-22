@@ -681,26 +681,22 @@ export class PaymentRepository implements PaymentRepositoryPort {
   async getRefundAggregatesInTx(
     tx: PaymentTx,
     orderId: string,
-  ): Promise<{ committedRefundMinor: number; clawedBackCoins: number }> {
+  ): Promise<{ committedRefundMinor: number }> {
     const result = (await tx.execute(sql<{
       committedRefundMinor: string | number | null;
-      clawedBackCoins: string | number | null;
     }>`
       SELECT
-        COALESCE(SUM(amount_minor), 0) AS "committedRefundMinor",
-        COALESCE(SUM(clawback_coins), 0) AS "clawedBackCoins"
+        COALESCE(SUM(amount_minor), 0) AS "committedRefundMinor"
       FROM payment_refunds
       WHERE order_id = ${orderId}::uuid
         AND status IN ('requested', 'processing', 'completed')
     `)) as RawRowsResult<{
       committedRefundMinor: string | number | null;
-      clawedBackCoins: string | number | null;
     }>;
 
     const row = result.rows[0];
     return {
       committedRefundMinor: Number(row?.committedRefundMinor ?? 0),
-      clawedBackCoins: Number(row?.clawedBackCoins ?? 0),
     };
   }
 
@@ -716,29 +712,12 @@ export class PaymentRepository implements PaymentRepositoryPort {
         status: params.status,
         reason: params.reason,
         externalReference: params.externalReference ?? null,
-        coinClawbackTxId: params.coinClawbackTxId ?? null,
-        clawbackCoins: params.clawbackCoins,
-        unrecoveredCoins: params.unrecoveredCoins,
         initiatedByUserId: params.initiatedByUserId,
         metadata: params.metadata ?? {},
       })
       .returning();
 
     return mapRefundRow(row);
-  }
-
-  async attachRefundClawbackTxInTx(
-    tx: PaymentTx,
-    refundId: string,
-    coinClawbackTxId: string,
-  ): Promise<void> {
-    await tx
-      .update(paymentRefunds)
-      .set({
-        coinClawbackTxId,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(eq(paymentRefunds.refundId, refundId));
   }
 
   async findRefundByIdInTx(tx: PaymentTx, refundId: string): Promise<PaymentRefundRow | null> {
@@ -838,25 +817,6 @@ export class PaymentRepository implements PaymentRepositoryPort {
       .limit(params.limit);
 
     return rows.map((row) => mapAttemptRow(row));
-  }
-
-  async findFulfilledOrdersMissingCoinLedger(): Promise<
-    Array<{ orderId: string; userId: string }>
-  > {
-    const result = (await this.db.execute(sql<{ orderId: string; userId: string }>`
-      SELECT po.order_id AS "orderId", po.user_id AS "userId"
-      FROM payment_orders po
-      LEFT JOIN coin_transactions ct
-        ON ct.reference_type = 'payment_order'
-       AND ct.reference_id = po.order_id::text
-       AND ct.reason = 'COIN_PACK_PURCHASE'
-      WHERE po.order_type = 'coin_pack'
-        AND po.status IN ('fulfilled', 'partially_refunded', 'refunded')
-        AND ct.transaction_id IS NULL
-      LIMIT 200
-    `)) as unknown as RawRowsResult<{ orderId: string; userId: string }>;
-
-    return result.rows;
   }
 
   async findOrdersWithRefundSumDrift(): Promise<

@@ -3,13 +3,8 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 
 import { EMAIL_QUEUE_TOKENS } from '@/modules/email/email.constants';
-import { TOURNAMENT_QUEUE_TOKENS } from '@/modules/tournament/domain/ports';
 
-import type {
-  EmailQueueProbeDto,
-  QueueProbeDto,
-  TournamentQueueProbeDto,
-} from './dto/health-status.dto';
+import type { EmailQueueProbeDto, QueueProbeDto } from './dto/health-status.dto';
 
 interface BullmqClientLike {
   status?: string;
@@ -63,9 +58,6 @@ export class HealthQueueProbe {
     @Inject(EMAIL_QUEUE_TOKENS.QUEUE)
     private readonly emailQueue: QueueLike,
     @Optional()
-    @Inject(TOURNAMENT_QUEUE_TOKENS.QUEUE)
-    private readonly tournamentQueue?: QueueLike,
-    @Optional()
     @InjectPinoLogger(HealthQueueProbe.name)
     private readonly logger?: PinoLogger,
   ) {}
@@ -77,21 +69,6 @@ export class HealthQueueProbe {
 
   async probeEmailQueueWithStatus(): Promise<QueueProbeWithStatus> {
     return this.probeQueueWithStatus(this.emailQueue);
-  }
-
-  async probeTournamentQueue(): Promise<TournamentQueueProbeDto> {
-    if (!this.tournamentQueue) {
-      return { ...EMPTY_QUEUE_PROBE };
-    }
-    const { ok: _ok, ...dto } = await this.probeQueueWithStatus(this.tournamentQueue);
-    return dto;
-  }
-
-  async probeTournamentQueueWithStatus(): Promise<QueueProbeWithStatus | null> {
-    if (!this.tournamentQueue) {
-      return null;
-    }
-    return this.probeQueueWithStatus(this.tournamentQueue);
   }
 
   private async probeQueueWithStatus(queue: QueueLike): Promise<QueueProbeWithStatus> {

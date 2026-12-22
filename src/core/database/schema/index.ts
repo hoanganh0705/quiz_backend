@@ -42,10 +42,6 @@ export * from './chat/relations';
 export * from './notification/schema';
 export * from './notification/relations';
 
-// Tournament
-export * from './tournament/schema';
-export * from './tournament/relations';
-
 export * from './daily-challenge/schema';
 
 // Outbox
@@ -54,14 +50,16 @@ export * from './outbox/schema';
 // Dead-letter
 export * from './dead-letter/schema';
 
-export * from './coins/schema';
-export * from './coins/relations';
 
 export * from './storage/schema';
 
 // Payment
 export * from './payment/schema';
 export * from './payment/relations';
+
+// VIP
+export * from './vip/schema';
+export * from './vip/relations';
 
 // Support
 export * from './support/schema';

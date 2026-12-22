@@ -134,10 +134,15 @@ export class PeriodResetService {
    * Execute the reset process for a specific period.
    * Can be called directly for testing or manual resets.
    */
-  async executeReset(period: RankingPeriod, resetAt: Date): Promise<PeriodResetResult> {
+  async executeReset(
+    period: RankingPeriod,
+    resetAt: Date,
+    options?: { force?: boolean },
+  ): Promise<PeriodResetResult> {
     this.logger.info({
       event: 'period_reset_initiated',
       period,
+      force: options?.force === true,
       resetAt: resetAt.toISOString(),
     });
 
@@ -152,7 +157,7 @@ export class PeriodResetService {
       });
 
       // Perform the reset
-      const usersAffected = await this.rankingRepository.resetPeriod(period, resetAt);
+      const usersAffected = await this.rankingRepository.resetPeriod(period, resetAt, options);
       await this.cacheVersionService?.bumpVersion(period);
 
       // Emit reset completed event
@@ -194,7 +199,7 @@ export class PeriodResetService {
       resetAt: resetAt.toISOString(),
     });
 
-    return this.executeReset(period, resetAt);
+    return this.executeReset(period, resetAt, { force: true });
   }
 
   /**

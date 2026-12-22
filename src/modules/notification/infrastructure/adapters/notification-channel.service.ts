@@ -7,13 +7,17 @@ import type {
   Notification as DomainNotification,
 } from '../../domain/types/notification.types';
 import {
-  NOTIFICATION_REPOSITORY_PORT,
-  NOTIFICATION_PREFERENCES_REPOSITORY_PORT,
+  EMAIL_NOTIFICATION_DELIVERY_PORT,
   NOTIFICATION_DOMAIN_EVENT_BUS,
-  type NotificationRepositoryPort,
-  type NotificationPreferencesRepositoryPort,
-  type NotificationDomainEventBus,
+  NOTIFICATION_PREFERENCES_REPOSITORY_PORT,
+  NOTIFICATION_REPOSITORY_PORT,
+  PUSH_DELIVERY_PORT,
+  type EmailNotificationDeliveryPort,
   type NotificationChannelServiceInstance,
+  type NotificationDomainEventBus,
+  type NotificationPreferencesRepositoryPort,
+  type NotificationRepositoryPort,
+  type PushDeliveryPort,
 } from '../../domain/ports';
 import type { NotificationSentEvent } from '../../domain/events/notification.events';
 import { CACHE_PROVIDER, type CacheProvider } from '@/common/ports/cache.provider';
@@ -60,6 +64,12 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     @Optional()
     @Inject(TRANSACTIONAL_CONTEXT)
     private readonly transactionalContext?: TransactionalContext,
+    @Optional()
+    @Inject(PUSH_DELIVERY_PORT)
+    private readonly pushDelivery?: PushDeliveryPort,
+    @Optional()
+    @Inject(EMAIL_NOTIFICATION_DELIVERY_PORT)
+    private readonly emailDelivery?: EmailNotificationDeliveryPort,
   ) {}
 
   async invalidatePreferencesCache(userId: string): Promise<void> {
@@ -226,7 +236,7 @@ export class NotificationChannelService implements NotificationChannelServiceIns
 
     await this.publishNotificationSent(notification);
 
-    this.dispatchChannelDelivery(notification, channel, params);
+    await this.dispatchChannelDelivery(notification, channel, params);
   }
 
   private async publishNotificationSent(notification: DomainNotification): Promise<void> {
@@ -254,20 +264,20 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     this.eventBus?.emit(sentEvent);
   }
 
-  private dispatchChannelDelivery(
+  private async dispatchChannelDelivery(
     notification: DomainNotification,
     channel: NotificationChannel,
     params: { recipientEmail?: string; pushToken?: string },
-  ): void {
+  ): Promise<void> {
     switch (channel) {
       case 'in_app':
         this.sendInApp(notification);
         break;
       case 'email':
-        this.sendEmail(notification, params.recipientEmail);
+        await this.sendEmail(notification, params.recipientEmail);
         break;
       case 'push':
-        this.sendPush(notification, params.pushToken);
+        await this.sendPush(notification, params.pushToken);
         break;
     }
   }
@@ -316,8 +326,6 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     switch (category) {
       case 'achievement':
         return !prefs.achievementEnabled;
-      case 'tournament':
-        return !prefs.tournamentEnabled;
       case 'rank':
         return !prefs.rankEnabled;
       case 'friend':
@@ -365,10 +373,10 @@ export class NotificationChannelService implements NotificationChannelServiceIns
     });
   }
 
-  private sendEmail(
-    notification: { notificationId: string; userId: string },
+  private async sendEmail(
+    notification: DomainNotification,
     recipientEmail?: string,
-  ): void {
+  ): Promise<void> {
     if (!recipientEmail) {
       this.logger?.warn({
         event: 'email_notification_skipped_no_recipient',
@@ -379,18 +387,42 @@ export class NotificationChannelService implements NotificationChannelServiceIns
       return;
     }
 
-    this.logger?.info({
-      event: 'email_notification_queued',
-      notificationId: notification.notificationId,
-      userId: notification.userId,
-      channel: 'email',
-    });
+    if (!this.emailDelivery) {
+      this.logger?.warn({
+        event: 'email_notification_skipped_provider_unconfigured',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        channel: 'email',
+      });
+      return;
+    }
+
+    try {
+      await this.emailDelivery.send({
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        recipientEmail,
+        title: notification.title,
+        body: notification.message,
+        metadata: notification.metadata,
+      });
+      this.logger?.info({
+        event: 'email_notification_dispatched',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        channel: 'email',
+      });
+    } catch (error) {
+      this.logger?.error({
+        event: 'email_notification_dispatch_failed',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
-  private sendPush(
-    notification: { notificationId: string; userId: string },
-    pushToken?: string,
-  ): void {
+  private async sendPush(notification: DomainNotification, pushToken?: string): Promise<void> {
     if (!pushToken) {
       this.logger?.warn({
         event: 'push_notification_skipped_no_token',
@@ -401,11 +433,38 @@ export class NotificationChannelService implements NotificationChannelServiceIns
       return;
     }
 
-    this.logger?.info({
-      event: 'push_notification_queued',
-      notificationId: notification.notificationId,
-      userId: notification.userId,
-      channel: 'push',
-    });
+    if (!this.pushDelivery) {
+      this.logger?.warn({
+        event: 'push_notification_skipped_provider_unconfigured',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        channel: 'push',
+      });
+      return;
+    }
+
+    try {
+      await this.pushDelivery.send({
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        title: notification.title,
+        body: notification.message,
+        pushToken,
+        metadata: notification.metadata,
+      });
+      this.logger?.info({
+        event: 'push_notification_dispatched',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        channel: 'push',
+      });
+    } catch (error) {
+      this.logger?.error({
+        event: 'push_notification_dispatch_failed',
+        notificationId: notification.notificationId,
+        userId: notification.userId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 }

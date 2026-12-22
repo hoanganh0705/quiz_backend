@@ -125,8 +125,6 @@ export const createUsersDomain = (): SeedDomain => ({
           role: seed.role,
           settings: seed.settings,
           isVerified: true,
-          emailVerificationTokenHash: null,
-          emailVerificationExpiresAt: null,
           updatedAt: ctx.nowIso,
           emailVerifiedAt: ctx.nowIso,
         };
@@ -145,8 +143,6 @@ export const createUsersDomain = (): SeedDomain => ({
           username: sql`excluded.username`,
           role: sql`excluded.role`,
           isVerified: true,
-          emailVerificationTokenHash: null,
-          emailVerificationExpiresAt: null,
           emailVerifiedAt: sql`COALESCE(${users.emailVerifiedAt}, excluded.email_verified_at)`,
           updatedAt: ctx.nowIso,
         },

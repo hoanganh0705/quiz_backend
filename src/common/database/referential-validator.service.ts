@@ -2,8 +2,7 @@
  * Centralized referential existence checker.
  *
  * The polymorphic columns used across the schema
- * (`coin_transactions.reference_type` + `reference_id`,
- * `quiz_attempts.context_ref_id`) point to a closed set of
+ * (`quiz_attempts.context_ref_id`) point to a closed set of
  * aggregates that live in other modules. Without an explicit
  * application-side check, the only validation is the database FK
  * constraint, which surfaces as a generic 23503 error and only at
@@ -12,9 +11,8 @@
  *
  *   1. Callers get a typed domain error instead of a DB constraint
  *      failure.
- *   2. Hot paths (coins earned from attempts, daily challenges,
- *      badges) can cache the existence verdict in Redis to avoid a
- *      round-trip on every ledger row.
+ *   2. Hot paths (attempts, daily challenges, badges) can cache the
+ *      existence verdict in Redis to avoid a round-trip on every write.
  *
  * The cache is best-effort: a Redis outage degrades to the same
  * synchronous DB lookup, never a write that bypasses validation.
@@ -140,33 +138,8 @@ export class ReferentialValidatorService {
           .limit(1);
         return result.length > 0;
       }
-      case 'flair': {
-        const result = await executor
-          .select({ exists: sql<number>`1` })
-          .from(schema.userBadges)
-          .where(eq(schema.userBadges.userBadgeId, entity.id))
-          .limit(1);
-        return result.length > 0;
-      }
-      case 'tournament': {
-        const result = await executor
-          .select({ exists: sql<number>`1` })
-          .from(schema.tournaments)
-          .where(eq(schema.tournaments.tournamentId, entity.id))
-          .limit(1);
-        return result.length > 0;
-      }
-      case 'tip':
       case 'admin':
         return this.checkUser(entity.id, executor);
-      case 'suppress': {
-        const result = await executor
-          .select({ exists: sql<number>`1` })
-          .from(schema.quizzes)
-          .where(eq(schema.quizzes.quizId, entity.id))
-          .limit(1);
-        return result.length > 0;
-      }
     }
   }
 

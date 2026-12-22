@@ -2,7 +2,7 @@
  * Outbox payload shape validation.
  *
  * Producers insert outbox rows from application code, and consumers
- * downstream (XP outbox processors, ranking/coin/achievement
+ * downstream (XP outbox processors, ranking/achievement
  * dispatchers) trust the payload shape verbatim. A producer bug —
  * wrong field name, missing correlation id, mistyped amount — would
  * otherwise surface only when the consumer tries to use the field,

@@ -260,6 +260,7 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
                 quizVersionId: createdVersion.quizVersionId,
                 position: q.position,
                 questionText: q.questionText,
+                explanation: q.explanation,
                 imageUrl: q.imageUrl,
                 imagePublicId: q.imagePublicId,
                 createdAt: params.nowIso,
@@ -302,6 +303,7 @@ export class QuizVersionRepository implements QuizVersionRepositoryPort {
                 position: opt.position,
                 value: opt.value,
                 isCorrect: opt.isCorrect,
+                explanation: opt.explanation,
                 createdAt: params.nowIso,
               };
             })

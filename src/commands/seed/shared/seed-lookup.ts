@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm';
 import type { SeedTx } from '../infrastructure';
-import { badges, categories, quizzes, quizVersions, tags, users } from '@/core/database/schema';
+import { badges, categories, quizzes, quizVersions, users } from '@/core/database/schema';
 
 export class SeedLookup {
   constructor(private readonly tx: SeedTx) {}
@@ -24,16 +24,6 @@ export class SeedLookup {
       .limit(1);
 
     return row?.categoryId ?? null;
-  }
-
-  async tagIdBySlug(slug: string): Promise<string | null> {
-    const [row] = await this.tx
-      .select({ tagId: tags.tagId })
-      .from(tags)
-      .where(eq(tags.slug, slug))
-      .limit(1);
-
-    return row?.tagId ?? null;
   }
 
   async badgeIdBySlug(slug: string): Promise<string | null> {

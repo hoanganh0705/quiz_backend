@@ -50,10 +50,6 @@ export { SOCIAL_THROTTLE_VALUES, type SocialThrottleConfig } from './social-thro
 export { CHAT_THROTTLE_VALUES, type ChatThrottleConfig } from './chat-throttle.config';
 export { SEARCH_THROTTLE_VALUES, type SearchThrottleConfig } from './search-throttle.config';
 export {
-  TOURNAMENT_THROTTLE_VALUES,
-  type TournamentThrottleConfig,
-} from './tournament-throttle.config';
-export {
   ACHIEVEMENT_THROTTLE_VALUES,
   type AchievementThrottleConfig,
 } from './achievement-throttle.config';
@@ -64,7 +60,6 @@ export {
 export { googleOAuthConfig, type GoogleOAuthConfig } from './google-oauth.config';
 export { swaggerConfig, type SwaggerConfig } from './swagger.config';
 export { r2Config, type R2Config } from './r2.config';
-export { coinAdminConfig, type CoinAdminConfig } from './coin-admin.config';
 export { paymentConfig, type PaymentConfig } from './payment.config';
 export {
   retryQueueConfig,

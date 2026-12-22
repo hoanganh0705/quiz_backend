@@ -52,7 +52,9 @@ prod.env
 .agents/
 .agent/
 .claude/
+.codex/
 .cursor/
+.impeccable/
 agent/
 !skills-lock.json
 

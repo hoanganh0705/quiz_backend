@@ -91,18 +91,34 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
         .orderBy(desc(friendships.createdAt))
         .limit(1);
 
-      // eslint-disable-next-line local/no-soft-delete-leak
       const addresseeRows = await tx
-        .select({ username: users.username })
+        .select({
+          username: users.username,
+          displayName: userProfiles.displayName,
+          avatarUrl: userProfiles.avatarUrl,
+        })
         .from(users)
+        .leftJoin(userProfiles, eq(userProfiles.userId, users.userId))
         .where(eq(users.userId, addresseeId))
         .limit(1);
 
+      const addressee = addresseeRows[0];
+      const friendRequest: FriendRequest = {
+        ...rows[0],
+        ...(addressee
+          ? {
+              addresseeUsername: addressee.username,
+              addresseeDisplayName: addressee.displayName,
+              addresseeAvatarUrl: addressee.avatarUrl,
+            }
+          : {}),
+      };
+
       return {
         friendship: friendship,
-        friendRequest: rows[0],
+        friendRequest,
         requesterUsername: rows[0]?.requesterUsername ?? '',
-        addresseeUsername: addresseeRows[0]?.username ?? '',
+        addresseeUsername: addressee?.username ?? '',
       };
     });
   }
@@ -139,7 +155,6 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
   }
 
   async getFriendRequest(friendshipId: string): Promise<Friendship | null> {
-    // eslint-disable-next-line local/no-soft-delete-leak
     const [friendship] = await this.db
       .select()
       .from(friendships)
@@ -241,14 +256,12 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
       friendshipId: r.friendshipId,
       requesterId: r.requesterId,
       addresseeId: r.addresseeId,
-      // `requesterXxx` is the DTO field used by both the Sent and
-      // Incoming payloads. For the Sent list the recipient is the
-      // person the row should describe, so the addressee's profile
-      // is surfaced through these fields. (See `dto-adapters.ts#toFriendRequest`
-      // on the client.)
       requesterUsername: r.username,
       requesterDisplayName: r.displayName,
       requesterAvatarUrl: r.avatarUrl,
+      addresseeUsername: r.username,
+      addresseeDisplayName: r.displayName,
+      addresseeAvatarUrl: r.avatarUrl,
       createdAt: r.createdAt,
     }));
   }
@@ -454,6 +467,10 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
     if (candidateIds.length === 0) {
       return new Set();
     }
+    const candidateIdsArray = sql`ARRAY[${sql.join(
+      candidateIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    )}]::uuid[]`;
     const result = await this.db.execute<{ friend_id: string }>(sql`
       SELECT
         CASE WHEN requester_id = ${userId}::uuid THEN addressee_id ELSE requester_id END AS friend_id
@@ -461,8 +478,8 @@ export class FriendshipRepository implements FriendshipRepositoryPort {
       WHERE status = 'accepted'
         AND deleted_at IS NULL
         AND (
-          (requester_id = ${userId}::uuid AND addressee_id = ANY(${candidateIds}::uuid[]))
-          OR (addressee_id = ${userId}::uuid AND requester_id = ANY(${candidateIds}::uuid[]))
+          (requester_id = ${userId}::uuid AND addressee_id = ANY(${candidateIdsArray}))
+          OR (addressee_id = ${userId}::uuid AND requester_id = ANY(${candidateIdsArray}))
         )
     `);
     return new Set(result.rows.map((r) => r.friend_id));

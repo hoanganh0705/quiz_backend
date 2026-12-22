@@ -92,7 +92,7 @@ export class PaymentAdminController {
   @ApiAuthAction({
     summary: 'Retry fulfillment for a paid order (admin)',
     description:
-      'Retries coin fulfillment on orders stuck in fulfillment_failed or requires_review.',
+      'Retries order fulfillment on orders stuck in fulfillment_failed or requires_review.',
     operationId: 'adminRetryPaymentFulfillment',
   })
   @HttpCode(HttpStatus.OK)
@@ -113,8 +113,7 @@ export class PaymentAdminController {
   @Permissions(Permission.PAYMENT_REFUND)
   @ApiAuthAction({
     summary: 'Initiate a full or partial refund (admin)',
-    description:
-      'Atomically claws back proportional coins (preserving balance >= 0) and opens a processing refund record.',
+    description: 'Opens a processing refund record for a fulfilled or reviewable order.',
     operationId: 'adminInitiatePaymentRefund',
   })
   @HttpCode(HttpStatus.CREATED)
@@ -129,7 +128,6 @@ export class PaymentAdminController {
       amountMinor: body.amountMinor,
       reason: body.reason,
       refundMethod: body.refundMethod ?? 'manual_bank_transfer',
-      allowPartialClawback: body.allowPartialClawback ?? false,
       adminUserId: admin.sub,
       ipAddress: req.ip ?? null,
     });
@@ -164,7 +162,7 @@ export class PaymentAdminController {
   @Permissions(Permission.PAYMENT_CATALOG_MANAGE)
   @ApiAuthAction({
     summary: 'Create or upsert a payment product (admin)',
-    description: 'Creates or updates a coin pack / prepaid pass SKU in payment_products.',
+    description: 'Creates or updates a prepaid pass SKU in payment_products.',
     operationId: 'adminUpsertPaymentProduct',
   })
   @HttpCode(HttpStatus.CREATED)
@@ -197,7 +195,7 @@ export class PaymentAdminController {
   @Permissions(Permission.PAYMENT_CATALOG_MANAGE)
   @ApiAuthAction({
     summary: 'Update a payment product (admin)',
-    description: 'Updates price, active toggle, sort order, or coin grant configuration.',
+    description: 'Updates price, active toggle, sort order, or grant configuration.',
     operationId: 'adminUpdatePaymentProduct',
   })
   @HttpCode(HttpStatus.OK)

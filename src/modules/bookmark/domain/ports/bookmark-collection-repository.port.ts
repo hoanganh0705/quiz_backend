@@ -16,6 +16,8 @@ export interface BookmarkCollectionRepositoryPort {
 
   listCollectionsByUser(userId: string): Promise<BookmarkCollectionWithCountRow[]>;
 
+  countCollectionsByUser(userId: string): Promise<number>;
+
   createCollection(params: {
     userId: string;
     name: string;

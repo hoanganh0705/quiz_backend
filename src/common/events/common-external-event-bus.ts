@@ -71,7 +71,7 @@ const REDIS_CHANNEL = 'external:events';
  * The consumer side only needs `subscribe`, so it should inject
  * `EXTERNAL_EVENT_BUS_CONSUMER_PORT`. This split keeps producers from
  * accidentally depending on the subscription surface (and vice versa), and
- * matches the producer-side pattern used by Attempt / Tournament.
+ * matches the producer-side pattern used by Attempt.
  */
 export interface ExternalEventBusProducerPort {
   publishXpEarned(event: ExternalXpEarnedEvent): Promise<void>;
@@ -106,23 +106,19 @@ export interface ExternalEventBusPort
  * it through their own bookkeeping.
  *
  * **Idempotency.** Every published XP event MUST carry a deterministic
- * `idempotencyKey` (e.g. `${tournamentId}:${userId}:${rank}` for tournament
- * XP, `xp:${userId}:attempt:${attemptId}` for attempt XP). Downstream
- * consumers (`XpIngestionService`) trust this key verbatim and must not
- * derive their own. Producers that omit the key cause `publishXpEarned` to
- * throw, surfacing the bug at integration time rather than letting it pass
- * through to a duplicate XP grant on retry.
+ * `idempotencyKey` (e.g. `xp:${userId}:attempt:${attemptId}` for attempt
+ * XP). Downstream consumers (`XpIngestionService`) trust this key verbatim
+ * and must not derive their own. Producers that omit the key cause
+ * `publishXpEarned` to throw, surfacing the bug at integration time rather
+ * than letting it pass through to a duplicate XP grant on retry.
  */
 export interface ExternalXpEarnedEvent {
   readonly eventType: 'external.xp.earned';
   readonly userId: string;
   readonly amount: number;
-  readonly source: 'quiz_attempt' | 'tournament' | 'bonus' | 'achievement';
+  readonly source: 'quiz_attempt' | 'bonus' | 'achievement';
   readonly attemptId?: string;
-  readonly tournamentId?: string;
   readonly categoryId?: string;
-  /** Tournament finish rank — used as part of the idempotency key for tournament XP. */
-  readonly rank?: number;
   /** Achievement identifier — used as part of the idempotency key for achievement XP. */
   readonly achievementId?: string;
   /** Bonus identifier — used as part of the idempotency key for bonus XP. */
@@ -147,9 +143,7 @@ interface SerializedExternalEvent {
   amount: number;
   source: string;
   attemptId?: string;
-  tournamentId?: string;
   categoryId?: string;
-  rank?: number;
   achievementId?: string;
   bonusId?: string;
   timestamp: string;
@@ -548,9 +542,7 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
       amount: parsed.amount,
       source: parsed.source,
       attemptId: parsed.attemptId,
-      tournamentId: parsed.tournamentId,
       categoryId: parsed.categoryId,
-      rank: parsed.rank,
       achievementId: parsed.achievementId,
       bonusId: parsed.bonusId,
       timestamp,
@@ -560,12 +552,7 @@ export class CommonExternalEventBus implements ExternalEventBusPort, OnModuleIni
   }
 
   private isValidSource(value: string): value is ExternalXpEarnedEvent['source'] {
-    return (
-      value === 'quiz_attempt' ||
-      value === 'tournament' ||
-      value === 'bonus' ||
-      value === 'achievement'
-    );
+    return value === 'quiz_attempt' || value === 'bonus' || value === 'achievement';
   }
 
   // ---------------------------------------------------------------------------

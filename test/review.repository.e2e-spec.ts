@@ -198,7 +198,7 @@ describe('ReviewRepository (e2e)', () => {
         nowIso,
       });
 
-      expect(result).toBe(true);
+      expect(result.inserted).toBe(true);
       expect(await readCounter(reviewId)).toBe(1);
       expect(await readVoteCount(reviewId)).toBe(1);
     });
@@ -218,8 +218,8 @@ describe('ReviewRepository (e2e)', () => {
         nowIso,
       });
 
-      expect(first).toBe(true);
-      expect(second).toBe(false);
+      expect(first.inserted).toBe(true);
+      expect(second.inserted).toBe(false);
       expect(await readCounter(reviewId)).toBe(1);
       expect(await readVoteCount(reviewId)).toBe(1);
     });
@@ -238,7 +238,7 @@ describe('ReviewRepository (e2e)', () => {
         nowIso,
       });
 
-      expect(result).toBe(true);
+      expect(result.removed).toBe(true);
       expect(await readCounter(reviewId)).toBe(0);
       expect(await readVoteCount(reviewId)).toBe(0);
     });
@@ -260,8 +260,8 @@ describe('ReviewRepository (e2e)', () => {
         nowIso,
       });
 
-      expect(first).toBe(true);
-      expect(second).toBe(false);
+      expect(first.removed).toBe(true);
+      expect(second.removed).toBe(false);
       // After first remove: counter = 0, votes = 0. Second remove: no-op.
       expect(await readCounter(reviewId)).toBe(0);
       expect(await readVoteCount(reviewId)).toBe(0);
@@ -340,8 +340,8 @@ describe('ReviewRepository (e2e)', () => {
       // db.transaction()) — actually no, each call opens its own tx,
       // so they can interleave. Either way the final state is what
       // matters: counter == votes.
-      expect(add).toBe(false);
-      expect(remove).toBe(true);
+      expect(add.inserted).toBe(false);
+      expect(remove.removed).toBe(true);
 
       const counter = await readCounter(reviewId);
       const votes = await readVoteCount(reviewId);
@@ -401,7 +401,7 @@ describe('ReviewRepository (e2e)', () => {
             nowIso,
           });
 
-          expect(result).toBe(true);
+          expect(result.inserted).toBe(true);
 
           // Inside the same outer tx, before commit, the counter must
           // already be 1 (because both writes rode the same tx).

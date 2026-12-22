@@ -8,7 +8,6 @@ import {
   paymentWebhookEvents,
 } from './schema';
 import { users } from '../auth/schema';
-import { coinTransactions } from '../coins/schema';
 
 export const paymentProductsRelations = relations(paymentProducts, ({ many }) => ({
   orders: many(paymentOrders),
@@ -44,10 +43,6 @@ export const paymentRefundsRelations = relations(paymentRefunds, ({ one }) => ({
   attempt: one(paymentAttempts, {
     fields: [paymentRefunds.attemptId],
     references: [paymentAttempts.attemptId],
-  }),
-  coinClawbackTransaction: one(coinTransactions, {
-    fields: [paymentRefunds.coinClawbackTxId],
-    references: [coinTransactions.transactionId],
   }),
   initiatedByUser: one(users, {
     fields: [paymentRefunds.initiatedByUserId],

@@ -68,7 +68,7 @@ export abstract class BaseOutboxProcessor<T extends BaseOutboxRow = BaseOutboxRo
    */
   protected abstract readonly aggregateType: string;
 
-  /** Logger event-name prefix (e.g. `coin`, `attempt_xp`). */
+  /** Logger event-name prefix (e.g. `payment`, `attempt_xp`). */
   protected abstract readonly logPrefix: string;
 
   /**
